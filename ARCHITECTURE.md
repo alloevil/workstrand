@@ -1,0 +1,77 @@
+# Workstrand · 架构与数据模型
+
+## 从一条记录到可追溯的知识
+
+用户写下「#发布评审 和 @编辑甲 开会。决定先小范围试用。待办：周五收集反馈。」系统保留完整原文，归入发布评审，提取编辑甲、一条决策和一条任务。下次点击「补充后续」写下验证结果，两个事件通过 follows 关联。修正打字错误用「编辑」，会保留旧版。要修正误判，用「原文与依据 → 校正分类」，不用改动笔记。
+
+工作台以日期为入口，项目页展示长期脉络，知识关系导出面向其他应用。普通用户无需建立本体或维护关系表。
+
+## 运行方式及边界
+
+| 环境 | 存储 | 检索与提取 |
+| --- | --- | --- |
+| 单文件或私有站点 | localStorage，按浏览器和来源隔离 | 规则提取、原文和关键词匹配 |
+| 本机 Python 服务 | data/desk.sqlite3 | 同上，可选 Chat Completions 和 SAG CLI |
+| 体验示例 | 标签页内存 | 规则提取，绕开提交和模型接口 |
+
+工作台按日期将草稿暂存到 sessionStorage，关闭浏览器标签页后不能依赖其继续保留。语言与外观是浏览器偏好。桌面本地服务仅绑定 127.0.0.1。手机打开私有站点使用独立数据。跨设备迁移需导出并恢复 JSON，当前没有后台同步、多人权限或冲突合并。
+
+## 数据契约
+
+应用数据以记录为单位保存。核心对象和关系由工作记录派生，导出的版本标识为 workstrand/1。src/workspace.js 的 graph 函数输出 objects 和 relations 两个数组。
+
+| 对象 | 标识与字段 | 语义 |
+| --- | --- | --- |
+| Event | id, date, time, text, version | 工作事件。日期是发生日期，允许补记 |
+| Document | id, date, time, text, version | 手写或导入的 Wiki 文档 |
+| Project | project:名称 | 当前按名称归并，不自动合并别名 |
+| Person | person:姓名 | 文本提及，同名可能是不同人 |
+| Memory | 事件 ID、版本、起始偏移组成的 ID，kind, text, done, origin | 一句原文及分类。来源为 user、rule 或 model |
+| Evidence | note, version, start, end | 原文区间，采用 JavaScript UTF-16 码元，左闭右开 |
+
+关系包括 Event → belongsTo → Project、Event → mentions → Person、Event → references → Document、后续 Event → follows → 早先 Event、Memory → supportedBy → Evidence、Evidence → in → Event。后续只表示关联，不自动断言因果或取代先前决定。相同原句在同一条记录内只呈现一次。
+
+用 event.text.slice(evidence.start, evidence.end) 核对原文。项目知识页通过来源按钮打开原文并高亮句子。图导出仅覆盖当前版本。完整备份是记录数组，其中 versions 保存替换前的内容，corrections 记录按原句匹配的人工更正，closed 保存已完成的原句。编辑句子会改变匹配。删除一条记录同时移除该记录历史，数据库的短期备份可能仍有副本。
+
+## 写入与推理
+
+1. 输入预览和关联推荐只在当前页面执行，不调用模型。推荐使用项目名和有限的文本重叠，不能保证语义相关。
+2. 服务端接收工作区版本号和记录数组，以事务保存。版本冲突返回 409，避免静默覆盖。客户端保存前应留意并行打开的窗口。浏览器独立模式不提供多窗口合并。
+3. 生成任务按内容摘要标识。模型显式开启后，单个后台线程处理待整理项，旧请求只能更新摘要一致的记录。服务失效不阻塞手写日志。失败项可手动重试。
+4. 人工分类优先，其次是规则，最后是模型摘录。模型摘要是可出错的辅助材料。模型提出的条目和人物需要在原文中匹配。拒绝把没有证据的猜测当作可导出的事实。
+5. 模型只在本地服务配置后使用。自动整理发送单条记录及项目和日期。主动问答按需发送检索片段。SAG CLI 的决策服务由其独立配置控制。示例不调用上述接口。
+
+## 源码导航
+
+| 路径 | 职责 |
+| --- | --- |
+| src/shell.html | 页面、记录编辑、历史筛选、规则提取和数据适配 |
+| src/workspace.js | 工作区切换、原文、项目后续、版本与关系导出 |
+| src/interactions.js | 草稿、快捷键、相关推荐、手机导航、撤销 |
+| src/design.css、src/workspace.css | 主题变量、布局、响应式交互 |
+| src/en.json、build.py | 构建时生成双语界面，不翻译用户原文 |
+| configure.py | 可选的 Tk 桌面设置窗口 |
+| server.py | HTTP 回环服务、SQLite、模型和 SAG 适配 |
+| test_desk.py、test_graph.js | 离线测试，分别验证后端与双语领域逻辑 |
+
+## 组件选择和扩展条件
+
+基础版保留标准库。增强版使用 FastAPI、Pydantic、Microsoft Agent Framework、APScheduler。新页面采用 React 与 TypeScript，编辑器保留原生 JS。前端预构建包随源码分发。
+
+本版适用于文字日志。每次提交仍携带整个工作区，单次请求小于 32 MiB，备份最多保留十个工作区快照，浏览器配额通常更小。应先用代表性数据测量保存和搜索延迟。数据增长后优先改成按记录提交、增量索引和分页查询，再评估 SQLite FTS5 和中文分词。引入多人同步前必须设计身份验证、隔离、加密和冲突处理。MCP 写入、任意 YAML 本体、自动身份合并均尚未实现。
+
+## 开源准备
+
+打包使用明确文件清单，排除 config.json、数据库、真实笔记、令牌和宿主配置。发布前进一步检查示例、许可证、依赖分发条件和各平台实测结果。项目采用 Apache-2.0，第三方组件保留各自许可。
+
+## Derived views
+
+src/ontology.js contains extraction, graph export and a deterministic index over immutable rows. Each rebuild drops missing IDs and reuses unchanged extraction results. Each fact preserves source references. Topic membership means co-occurrence in a note, without assuming ownership. Optional aliases and reviewed arrays are saved through the existing note transaction. src/intelligence.js renders the bilingual projections. Demo and real rows never participate in the same projection. No extra database or background process is required.
+
+## Release 8 modules
+
+- memory_engine.py maintains a source journal, independent of automatic extraction, plus disposable FTS5 and vector indexes. A journal digest covers the previous digest, UTC timestamp, record ID and source snapshot. Deleted rows use a tombstone. Integrity is local and unauthenticated.
+- intelligence.py groups notes, validates exact quotes, hashes batches and rejects stale project updates. Jobs are persisted in SQLite. The manual synthesis and background jobs share the projection and validation functions. Current decision state depends on the source version and linked evidence snapshots.
+- enhanced.py is an optional localhost ASGI transport. server.py retains the portable transport and dispatches both through the same methods. probe.py uses only synthetic data. mcp_server.py offers opt-in stdio access.
+- The seven roles use shared read-only search, lookup and decision tools. The framework can make multiple tool calls, with a fallback to Chat Completions. Structured outputs are checked against scoped excerpts. The model never calls save or review endpoints.
+- src/ui.tsx renders the Agent, Decisions and Overview views. src/bridge.js mediates access to the original renderer, editor and storage paths. Bundled React notices are in THIRD_PARTY.txt.

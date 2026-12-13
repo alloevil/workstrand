@@ -1,0 +1,21 @@
+{
+  "MODEL_URL": "",
+  "MODEL_NAME": "",
+  "AUTO_EXTRACT": false,
+  "SEARCH_MODE": "sqlite",
+  "SAG_ROOT": "",
+  "SAG_JS": "",
+  "SERVER": "basic",
+  "AGENT_RUNTIME": "basic",
+  "AUTO_WIKI": false,
+  "SEMANTIC_FUSION": true,
+  "AUTO_DIGEST": false,
+  "WIKI_LANG": "zh",
+  "FUSION_EMBED": false,
+  "EMBED_URL": "",
+  "OWL_HERMIT_DIR": "",
+  "OWL_JAVA": "",
+  "OWL_SCHEMA": "",
+  "OWL_PROJECT": "",
+  "EMBED_NAME": ""
+}

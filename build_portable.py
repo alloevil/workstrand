@@ -1,0 +1,30 @@
+"""Build from an official embedded CPython distribution, with no third-party Python modules."""
+import hashlib, io, sys, zipfile, urllib.request
+from pathlib import Path
+BASE=Path(__file__).resolve().parent
+url='https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip'
+sha='90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
+files=['LICENSE','NOTICE','V15.md','deepfusion.py','owl_bridge.py','V14.md','check_jev.py','runtime_agent.py','runtime_pi.mjs','acceptance.py','portable.py','server.py','probe.py','memory_engine.py','intelligence.py','fusion.py','THIRD_PARTY.txt','PORTABLE.md','V13.md','V12.md','V11.md','V10.md','dist/index.html']
+def build(data,output):
+    if hashlib.sha256(data).hexdigest()!=sha:
+        raise ValueError('Unexpected runtime checksum')
+    with zipfile.ZipFile(io.BytesIO(data)) as embedded,zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as z:
+        for name in embedded.namelist():
+            body=embedded.read(name)
+            if name=='python314._pth':
+                body=b'python314.zip\r\n.\r\n..\r\n'
+            z.writestr('runtime/'+name,body)
+        for name in files:
+            z.write(BASE/name,name)
+        for cmd,flag in [('Start',''),('Model',' --model'),('SelfTest',' --test')]:
+            bat='@echo off\r\nsetlocal\r\npushd "%~dp0" || exit /b 1\r\n"runtime\\python.exe" -X utf8 -B "portable.py"'+flag+'\r\nset "rc=%errorlevel%"\r\npopd\r\n'
+            bat+=('pause' if cmd=='SelfTest' else 'if not "%rc%"=="0" pause')+'\r\nexit /b %rc%\r\n'
+            z.writestr(cmd+'.bat',bat)
+    with zipfile.ZipFile(output) as z:
+        assert not z.testzip()
+        assert set(['runtime/python.exe','runtime/python314.dll','runtime/LICENSE.txt','runtime/_sqlite3.pyd','runtime/sqlite3.dll','runtime/_ssl.pyd',*files])<=set(z.namelist())
+        assert not any(n.startswith(('data/','config.json','notes/')) for n in z.namelist())
+    print(output.name,hashlib.sha256(output.read_bytes()).hexdigest())
+if __name__=='__main__':
+    data=Path(sys.argv[1]).read_bytes() if len(sys.argv)>1 else urllib.request.urlopen(url,timeout=90).read()
+    build(data,BASE/'dist/Workstrand-Win64.zip')

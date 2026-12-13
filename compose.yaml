@@ -1,0 +1,17 @@
+# Native Linux only. Localhost stays bound to the host's loopback interface.
+services:
+  workstrand:
+    build: .
+    network_mode: host
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./data:/app/data
+      - ./config.json:/app/config.json:ro
+    environment:
+      - MODEL_KEY
+      - EMBED_KEY
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

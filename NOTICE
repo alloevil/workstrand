@@ -1,0 +1,5 @@
+Workstrand
+Copyright 2026 Workstrand contributors
+
+The web application includes React, React DOM and Scheduler. See THIRD_PARTY.txt.
+The Windows portable distribution also includes CPython. See runtime/LICENSE.txt.
