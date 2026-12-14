@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import {clips,linkPairs,ref} from './src/links.ts'
-import ontology from './src/ontology.js'
+import {clips,linkPairs,ref} from '../src/links.ts'
+import ontology from '../src/ontology.js'
 const note=(id,p,body)=>({id,p,body,day:'2026-12-10',title:id})
 const a=note('a','FAQ','风险：训练集的标注规则不一致')
 const b=note('b','Samples','风险：样本标签口径不统一')
@@ -34,7 +34,7 @@ const many=Array.from({length:250},(_,i)=>note('n'+i,'p'+i,a.body+i))
 assert.equal(links(many).length,100)
 console.log('Offline matching, cross-language pairs, exclusions, review history, model pairs and stale links OK')
 
-const {comparison}=await import('./src/links.ts')
+const {comparison}=await import('../src/links.ts')
 const poolOf=n=>Array.from({length:n},(_,i)=>({kind:'risk',id:i}))
 const windows=comparison(poolOf(55),poolOf(60))
 assert.equal(windows.length,9)

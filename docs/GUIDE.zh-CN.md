@@ -82,12 +82,12 @@
 用几条非敏感的中文问题确认 SAG 可以返回预期原文，尤其注意多段长文本和否定句。若服务不兼容或效果不理想，切回 sag-text 或 sqlite。工作台不会自动启动或下载 jevos。
 
 ## 自检
-python test_desk.py 使用临时数据库和模拟接口验证保存、并发版本冲突、模型失败重试、原文摘录过滤、SAG 参数和 Chat Completions 消息格式。
+python -m tests.test_desk 使用临时数据库和模拟接口验证保存、并发版本冲突、模型失败重试、原文摘录过滤、SAG 参数和 Chat Completions 消息格式。
 
 
 ## 开发与验证
 
-修改 React 组件后先运行 npm ci、npm run check 和 npm run build。随后运行 python3 build.py 生成 dist/index.html。运行 python3 test_desk.py 和 node test_graph.js 检查后端和中英文提取、版本、关系、证据区间。Node 只在开发测试时使用。
+修改 React 组件后先运行 npm ci、npm run check 和 npm run build。随后运行 python3 -m scripts.build 生成 dist/index.html。运行 python3 -m tests.test_desk 和 node tests/test_graph.js 检查后端和中英文提取、版本、关系、证据区间。Node 只在开发测试时使用。
 
 ## 日、周、月回顾
 
@@ -101,7 +101,7 @@ python test_desk.py 使用临时数据库和模拟接口验证保存、并发版
 
 每日简报在应用内计算，展示到期事项、近期会议和至少七天未更新且仍有待办的项目。日期相对记录当天解析。会议来自日志文字，未接入日历或后台推送。指标比较限于同一项目内名称和单位一致的显式数值，不判断变化原因。核心功能无需模型。
 
-开发验证依次运行 `python package_app.py`、`python test_desk.py`、`node test_graph.js`、`node test_intelligence.js`。Node 用于开发与测试，运行时无需 Node（独立 SAG 除外）。
+开发验证依次运行 `python -m scripts.package_app`、`python -m tests.test_desk`、`node tests/test_graph.js`、`node tests/test_intelligence.js`。Node 用于开发与测试，运行时无需 Node（独立 SAG 除外）。
 
 ## 让内网模型整理多条记录
 

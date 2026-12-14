@@ -1,10 +1,49 @@
 """Build from an official embedded CPython distribution, with no third-party Python modules."""
 import hashlib, io, sys, zipfile, urllib.request
 from pathlib import Path
-BASE=Path(__file__).resolve().parent
+BASE=Path(__file__).resolve().parents[1]
 url='https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip'
 sha='90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
-files=['workstrand.py','VERSION','RELEASE.md','docs/versions/V16.md','ontology.schema.json','docs/images/impact-zh.png','examples/quality.json','examples/impact.json','examples/impact.zh.json','LICENSE','NOTICE','docs/versions/V15.md','deepfusion.py','owl_bridge.py','docs/versions/V14.md','check_jev.py','runtime_agent.py','runtime_pi.mjs','acceptance.py','portable.py','server.py','probe.py','memory_engine.py','intelligence.py','fusion.py','THIRD_PARTY.txt','docs/PORTABLE.md','docs/versions/V13.md','docs/versions/V12.md','docs/versions/V11.md','docs/versions/V10.md','dist/index.html']
+files = [
+    'LICENSE',
+    'NOTICE',
+    'THIRD_PARTY.txt',
+    'VERSION',
+    'acceptance.py',
+    'check_jev.py',
+    'ontology.schema.json',
+    'portable.py',
+    'server.py',
+    'workstrand.py',
+    # backend
+    'backend/__init__.py',
+    'backend/deepfusion.py',
+    'backend/fusion.py',
+    'backend/intelligence.py',
+    'backend/memory_engine.py',
+    'backend/owl_bridge.py',
+    'backend/probe.py',
+    'backend/runtime_agent.py',
+    'backend/runtime_pi.mjs',
+    # dist
+    'dist/index.html',
+    # docs
+    'docs/PORTABLE.md',
+    'docs/RELEASE.md',
+    'docs/images/impact-zh.png',
+    'docs/versions/V10.md',
+    'docs/versions/V11.md',
+    'docs/versions/V12.md',
+    'docs/versions/V13.md',
+    'docs/versions/V14.md',
+    'docs/versions/V15.md',
+    'docs/versions/V16.md',
+    # examples
+    'examples/impact.json',
+    'examples/impact.zh.json',
+    'examples/quality.json',
+]
+
 def build(data,output):
     if hashlib.sha256(data).hexdigest()!=sha:
         raise ValueError('Unexpected runtime checksum')

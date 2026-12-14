@@ -1,6 +1,6 @@
 from pathlib import Path
 import re,json
-base=Path(__file__).resolve().parent
+base=Path(__file__).resolve().parents[1]
 src=base/'src'
 html=(src/'shell.html').read_text(encoding='utf8')
 for mark,file in [('/* WORKSPACE */','workspace.js'),('/* WORKSPACE_CSS */','workspace.css')]:

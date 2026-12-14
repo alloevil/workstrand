@@ -11,10 +11,13 @@ from mcp.client.stdio import stdio_client
 
 
 async def main():
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory() as tmp:
-        for filename in ('server.py','mcp_server.py','workstrand.py','memory_engine.py','intelligence.py','fusion.py','deepfusion.py'):
+        for filename in ('server.py','mcp_server.py','workstrand.py'):
             shutil.copy(root/filename, tmp)
+        (Path(tmp)/'backend').mkdir()
+        for filename in ('__init__.py','memory_engine.py','intelligence.py','fusion.py','deepfusion.py'):
+            shutil.copy(root/'backend'/filename, Path(tmp)/'backend')
         rows=json.loads((root/'examples/impact.json').read_text(encoding='utf8'))
         subprocess.run([sys.executable,'-c',
             'import server as s,sys,json; s.setup(); s.update(dict(rev=0,rows=json.load(sys.stdin)))'],

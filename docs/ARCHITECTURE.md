@@ -53,10 +53,10 @@
 | src/workspace.js | 工作区切换、原文、项目后续、版本与关系导出 |
 | src/interactions.js | 草稿、快捷键、相关推荐、手机导航、撤销 |
 | src/design.css、src/workspace.css | 主题变量、布局、响应式交互 |
-| src/en.json、build.py | 构建时生成双语界面，不翻译用户原文 |
+| src/en.json、scripts/build.py | 构建时生成双语界面，不翻译用户原文 |
 | configure.py | 可选的 Tk 桌面设置窗口 |
 | server.py | HTTP 回环服务、SQLite、模型和 SAG 适配 |
-| test_desk.py、test_graph.js | 离线测试，分别验证后端与双语领域逻辑 |
+| tests/test_desk.py、tests/test_graph.js | 离线测试，分别验证后端与双语领域逻辑 |
 
 ## 组件选择和扩展条件
 
@@ -74,8 +74,8 @@ src/ontology.js contains extraction, graph export and a deterministic index over
 
 ## Release 8 modules
 
-- memory_engine.py maintains a source journal, independent of automatic extraction, plus disposable FTS5 and vector indexes. A journal digest covers the previous digest, UTC timestamp, record ID and source snapshot. Deleted rows use a tombstone. Integrity is local and unauthenticated.
-- intelligence.py groups notes, validates exact quotes, hashes batches and rejects stale project updates. Jobs are persisted in SQLite. The manual synthesis and background jobs share the projection and validation functions. Current decision state depends on the source version and linked evidence snapshots.
-- enhanced.py is an optional localhost ASGI transport. server.py retains the portable transport and dispatches both through the same methods. probe.py uses only synthetic data. mcp_server.py offers opt-in stdio access.
+- backend/memory_engine.py maintains a source journal, independent of automatic extraction, plus disposable FTS5 and vector indexes. A journal digest covers the previous digest, UTC timestamp, record ID and source snapshot. Deleted rows use a tombstone. Integrity is local and unauthenticated.
+- backend/intelligence.py groups notes, validates exact quotes, hashes batches and rejects stale project updates. Jobs are persisted in SQLite. The manual synthesis and background jobs share the projection and validation functions. Current decision state depends on the source version and linked evidence snapshots.
+- backend/enhanced.py is an optional localhost ASGI transport. server.py retains the portable transport and dispatches both through the same methods. backend/probe.py uses only synthetic data. mcp_server.py offers opt-in stdio access.
 - The seven roles use shared read-only search, lookup and decision tools. The framework can make multiple tool calls, with a fallback to Chat Completions. Structured outputs are checked against scoped excerpts. The model never calls save or review endpoints.
 - src/ui.tsx renders the Agent, Decisions and Overview views. src/bridge.js mediates access to the original renderer, editor and storage paths. Bundled React notices are in THIRD_PARTY.txt.

@@ -1,7 +1,7 @@
 """Workstrand Windows localhost edition. Python 3.9+, standard library only."""
 import sys
-import memory_engine as mem
-import intelligence as intel
+from backend import memory_engine as mem
+from backend import intelligence as intel
 SELF=sys.modules[__name__]
 import hashlib
 import json
@@ -54,7 +54,7 @@ def setup():
         """)
         rows=state(c)['rows'] or []
         mem.setup(c,rows)
-        import deepfusion
+        from backend import deepfusion
         deepfusion.setup(c)
         intel.queue(SELF,c,rows)
     SIGNAL.set()
@@ -212,10 +212,10 @@ def dispatch(path,d):
         import workstrand
         return workstrand.dispatch(SELF,d)
     if path=='/deep-fusion':
-        import deepfusion
+        from backend import deepfusion
         return deepfusion.dispatch(SELF,d)
     if path=='/owl':
-        import owl_bridge
+        from backend import owl_bridge
         return owl_bridge.reason(SELF,d)
     if path=='/synthesis':
         return synthesis(d)
@@ -242,7 +242,7 @@ def dispatch(path,d):
         WIKI.set()
         return {'ok':True}
     if path=='/calibrate':
-        from probe import calibration
+        from backend.probe import calibration
         return calibration(SELF)
     if path=='/acceptance':
         import acceptance
@@ -250,7 +250,7 @@ def dispatch(path,d):
             return acceptance.jev()
         return acceptance.model(SELF) if d.get('model') is True else acceptance.test_host()
     if path=='/probe':
-        from probe import check
+        from backend.probe import check
         return check(SELF)
     raise ValueError('route')
 
@@ -289,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     if opt('SERVER')=='fastapi':
-        from enhanced import launch
+        from backend.enhanced import launch
         launch(SELF)
         sys.exit()
     setup()

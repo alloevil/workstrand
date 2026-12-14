@@ -3,9 +3,9 @@ import os, sys, threading, tempfile
 from unittest.mock import patch
 from pathlib import Path
 from http.server import HTTPServer
-import bench_agents as fake
+from scripts import bench_agents as fake
 import server as s
-from test_upgrade import entry
+from tests.test_upgrade import entry
 
 for mode in sys.argv[1:]:
     with tempfile.TemporaryDirectory() as root, HTTPServer(('127.0.0.1',0),fake.Model) as endpoint:

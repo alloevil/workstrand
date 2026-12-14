@@ -3,8 +3,8 @@ from pathlib import Path
 from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler,HTTPServer
 import server as s
-import intelligence as intel
-import memory_engine as mem
+from backend import intelligence as intel
+from backend import memory_engine as mem
 
 def entry(i,**kwargs):
     return dict(id='n'+str(i),p='FAQ',day='2026-12-03',title='文章内容评审',body='决定先试常见问题页。',**kwargs)
@@ -86,7 +86,7 @@ class TestUpgrade(unittest.TestCase):
             self.assertEqual(len(intel.summarize(s,rows,'knowledge','FAQ','zh',True)['items']),4)
             self.assertEqual(chat.call_count,3)
     def test_failed_reconciliation(self):
-        from fusion import reconcile
+        from backend.fusion import reconcile
         records=[mem.record(entry(i)) for i in range(3)]
         claims=[dict(text=str(i),refs=[dict(id=x['id'],quote='常见问题页')]) for i,x in enumerate(records)]
         invalid=['not json',[],[0,3],[0,True],[0,0],[1,2]]
@@ -136,7 +136,7 @@ class TestUpgrade(unittest.TestCase):
             chat.assert_not_called()
 
     def test_partitioned_fusion(self):
-        import fusion
+        from backend import fusion
         records=[mem.record(entry(i)) for i in range(162)]
         items=[dict(text='baseline '+str(i),refs=[dict(id=r['id'],quote='常见问题页')]) for i,r in enumerate(records)]
         items[0]['text']='specialkeyword first'
@@ -283,7 +283,7 @@ class TestUpgrade(unittest.TestCase):
         self.assertNotIn('identityLog',mem.record(now['rows'][0]))
 
     def test_identity_and_quantity_guards(self):
-        import fusion
+        from backend import fusion
         event=dict(batch='b1',person='person-A',project='FAQ',total=1,label='编辑乙（内容组）',name='编辑乙',
                    version=1,reason='private reviewer text',at='2026-12-12T10:00:00.000Z')
         rows=[{**entry(i),'body':'@编辑乙 对接试点'} for i in range(41)]
@@ -341,8 +341,8 @@ class TestUpgrade(unittest.TestCase):
     @unittest.skipUnless(os.getenv('TEST_PLUS'),'optional dependencies')
     def test_plus(self):
         from fastapi.testclient import TestClient
-        from enhanced import create_app,backup
-        from office import extract_text
+        from backend.enhanced import create_app,backup
+        from backend.office import extract_text
         import io,base64,docx
         doc=docx.Document()
         doc.add_paragraph('FAQ')

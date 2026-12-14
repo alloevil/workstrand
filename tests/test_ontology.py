@@ -6,7 +6,7 @@ from unittest.mock import patch
 import server
 import workstrand as ws
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 DAY = '2026-12-08'
 
 

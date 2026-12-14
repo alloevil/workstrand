@@ -65,7 +65,7 @@ def create_app(s):
             if path=='agent':
                 d=AgentQuery.model_validate(d).model_dump()
             if path=='document':
-                from office import extract_text
+                from backend.office import extract_text
                 return await run_in_threadpool(extract_text,d)
             result=await run_in_threadpool(s.dispatch,'/'+path,d)
         except Exception:

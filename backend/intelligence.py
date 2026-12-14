@@ -1,10 +1,10 @@
 """Evidence-bound agents and content-addressed, incremental wiki drafts."""
 import asyncio
-import fusion
+from backend import fusion
 import json
 import threading
 from collections import defaultdict
-import memory_engine as mem
+from backend import memory_engine as mem
 
 ROLES={
     'research':'根据问题检索原文、跨项目比较，找不到说明依据不足。',
@@ -353,7 +353,7 @@ def agent(s,d):
         mode=s.opt('AGENT_RUNTIME')
         if mode in ('pi','hermes') and used:
             try:
-                import runtime_agent
+                from backend import runtime_agent
                 text,counts=runtime_agent.run(s,mode,instruction,message,list(used.values()))
                 result=verify(text,list(used.values()))
                 runtime={'pi':'Pi Agent Core','hermes':'Hermes Agent'}[mode]

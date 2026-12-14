@@ -1,4 +1,4 @@
-import {infer} from './src/temporal.ts'
+import {infer} from '../src/temporal.ts'
 import assert from 'node:assert/strict'
 const note=(id,body,p='FAQ')=>({id,title:id,body,day:'2026-12-01',p})
 const a=note('a','负责人：编辑甲 | 2026-12-01 | 2026-12-08')
@@ -29,7 +29,7 @@ assert.equal(get([a,c]).derived.length,0)
 console.log('Temporal rules OK')
 
 // Merge two source-specific names, check inference, then reverse the batch.
-const {resolvePerson,identityUpdate,identityHistory,validIdentityLog,createIndex,graph,revise}=await import('./src/ontology.js').then(m=>m.default)
+const {resolvePerson,identityUpdate,identityHistory,validIdentityLog,createIndex,graph,revise}=await import('../src/ontology.js').then(m=>m.default)
 const owner=note('1','负责人：小编')
 const team=note('2','归属：编辑乙 | 内容组')
 const peer=note('3','归属：编辑乙 | 财务部','Events')
@@ -80,7 +80,7 @@ assert.equal(pages(original).length,3)
 assert.throws(()=>identityUpdate(original,undo,'batch5',now))
 console.log('Identity history, undo, project scope and parent inference OK')
 
-import {changes} from './src/temporal.ts'
+import {changes} from '../src/temporal.ts'
 const left=note('l','关系：试点 | 使用 | 平台 | 2026-12-02')
 const oldTeam=note('r0','关系：平台 | 维护方 | 内容组 | 2026-12-01 | 2026-12-08')
 const newTeam=note('r1','Relation: 平台 | 维护方 | 数据组 | 2026-12-08')
@@ -111,7 +111,7 @@ assert.equal(diff.updated.length,0)
 assert.equal(changes(after,get([left,newTeam,{...rule,versions:[rule]}])).updated.length,2)
 console.log('Custom temporal relations, interval intersections, conflicts and date comparison OK')
 
-import {createTemporalIndex} from './src/temporal.ts'
+import {createTemporalIndex} from '../src/temporal.ts'
 const tools=note('tool','多值关系：数据组 | 使用 | 软件A\nMulti relation: 数据组 | 使用 | 软件B\n多值规则：支持团队 | 使用 | 可用工具')
 const linked=[...rels,tools]
 const multiple=get(linked)

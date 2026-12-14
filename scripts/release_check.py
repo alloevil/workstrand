@@ -8,16 +8,34 @@ import stat
 import sys
 import zipfile
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parents[1]
 
 def manifest(script, key):
     nodes = ast.parse((BASE / script).read_text(encoding="utf-8")).body
     return set(next(ast.literal_eval(n.value) for n in nodes if isinstance(n, ast.Assign)
                     and getattr(n.targets[0], 'id', None) == key))
 
+def check_document_links(archive, files):
+    """Resolve local Markdown and embedded HTML links within each edition."""
+    import posixpath
+    from urllib.parse import unquote, urlsplit
+
+    links = re.compile(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"')
+    for name in sorted(files):
+        if not name.endswith('.md'):
+            continue
+        for match in links.finditer(archive.read(name).decode('utf-8')):
+            url = urlsplit(match[1] or match[2])
+            if url.scheme or url.netloc or not url.path:
+                continue
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(url.path)))
+            if target not in files:
+                raise ValueError(f'Missing link in {name}: {target}')
+
+
 def check(path):
     portable = path.name == 'Workstrand-Win64.zip'
-    files = manifest('build_portable.py','files') if portable else manifest('package_app.py','entries')
+    files = manifest('scripts/build_portable.py','files') if portable else manifest('scripts/package_app.py','entries')
     allowed = files | ({'Start.bat','Model.bat','SelfTest.bat'} if portable else set())
     reject = re.compile(r'(^|/)(\.git|\.openai|data|notes|\.env[^/]*|config\.json|__pycache__)(/|$)|\.(db|sqlite3?|log|pem|key|wsbk|bak)$', re.I)
     secret = re.compile(rb'-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_-]{25,}|/Users/[\w.-]+/|[A-Z]:\\Users\\[\w.-]+\\|[\w.-]+\.chatgpt\.site\b', re.I)
@@ -47,6 +65,7 @@ def check(path):
                 for key, val in json.loads(body).items():
                     if val and key.endswith(('_URL','_KEY','_NAME','_ROOT','_PROJECT','_SCHEMA','_JS','_DIR','_JAVA')):
                         raise ValueError('Nonempty sample setting: '+key)
+        check_document_links(archive, files)
     print(hashlib.sha256(path.read_bytes()).hexdigest(), ' '+path.name)
 
 if __name__=='__main__':

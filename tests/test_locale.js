@@ -1,4 +1,4 @@
-const {extract,dueDate}=require('./src/ontology')
+const {extract,dueDate}=require('../src/ontology')
 const assert=require('node:assert/strict')
 const fs=require('node:fs'),vm=require('node:vm')
 const script=fs.readFileSync('src/language.js','utf8')

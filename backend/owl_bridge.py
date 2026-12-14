@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
-import memory_engine as mem
+from backend import memory_engine as mem
 
 gate=threading.BoundedSemaphore(1)
 ID=r'<urn:workstrand:[cpn][0-9a-f]+>'

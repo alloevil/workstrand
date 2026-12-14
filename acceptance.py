@@ -47,7 +47,7 @@ def test_host():
     return json.loads(raw)
 
 def model(s):
-    import probe, intelligence
+    from backend import probe, intelligence
     begin=time.monotonic()
     flags=probe.check(s)
     flags.update(probe.calibration(s))

@@ -2,8 +2,8 @@
 import os, sys, json, threading, subprocess, tempfile, asyncio
 from pathlib import Path
 from http.server import HTTPServer,BaseHTTPRequestHandler
-import intelligence as intel
-from memory_engine import wire
+from backend import intelligence as intel
+from backend.memory_engine import wire
 
 schema=dict(name='look_up',description='Search notes',parameters=dict(type='object',properties=dict(query=dict(type='string')),required=['query']))
 record=dict(id='n1',title='FAQ',body='先验证常见问题页')

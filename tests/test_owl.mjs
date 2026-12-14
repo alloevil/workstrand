@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import {snapshotFacts} from './src/owl.ts'
-import {infer} from './src/temporal.ts'
+import {snapshotFacts} from '../src/owl.ts'
+import {infer} from '../src/temporal.ts'
 const rows=[
  '多值关系：校对台 | 类型 | 编辑工具 | 2026-12-08',
  'Multi relation: 编辑工具 | subclass | 软件',

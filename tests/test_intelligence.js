@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict')
-const {createIndex,extract,graph,dueDate}=require('./src/ontology')
+const {createIndex,extract,graph,dueDate}=require('../src/ontology')
 const day='2026-12-13'
 assert.equal(dueDate('下周三',day),'2026-12-16')
 assert.equal(dueDate('next Friday',day),'2026-12-18')

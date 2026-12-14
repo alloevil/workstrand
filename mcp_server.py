@@ -1,8 +1,8 @@
 """Explicitly launched stdio only. Grants a trusted host read-only access."""
 from mcp.server.fastmcp import FastMCP
 import server as s
-import intelligence as intel
-import memory_engine as mem
+from backend import intelligence as intel
+from backend import memory_engine as mem
 
 mcp=FastMCP('Workstrand')
 @mcp.tool()

@@ -6,10 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import deepfusion as deep
-import intelligence as intel
-import memory_engine as mem
-import owl_bridge as owl
+from backend import deepfusion as deep
+from backend import intelligence as intel
+from backend import memory_engine as mem
+from backend import owl_bridge as owl
 import server as s
 
 def claim(i,label=None):

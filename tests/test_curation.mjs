@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import {block,plan,validSection} from './src/curation.ts'
-import ontology from './src/ontology.js'
+import {block,plan,validSection} from '../src/curation.ts'
+import ontology from '../src/ontology.js'
 const {extract,revise}=ontology
 const source={id:'n',p:'FAQ',title:'评审',day:'2026-12-01',body:'决定：沿用样本\n待办：核对清单\n风险：数据不足'}
 const decision='决定：沿用样本'

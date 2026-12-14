@@ -25,7 +25,7 @@ def check(s):
     return out
 def calibration(s):
     """A single request with invented data only. Evaluate proposed groups, not extraction."""
-    from fusion import reconcile
+    from backend.fusion import reconcile
     claims=[
         '12 月 1 日已完成常见问题页试验。','12 月 2 日评审结论为通过。','12 月 3 日负责人为甲。','计划下周启动试点。',
         '12 月 2 日评审结论为未通过。','12 月 4 日负责人改为乙。','常见问题页测试于 12 月 1 日结束。','本周试点已经启动。'

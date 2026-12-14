@@ -56,7 +56,7 @@ SEARCH_MODE defaults to sqlite. The app filters notes in memory. For external do
 
 ## Development
 
-Run python3 build.py to regenerate dist/index.html. Run python3 test_desk.py and node test_graph.js for offline tests. Node is not needed for daily use. See ARCHITECTURE.md for the data contract. The current service is intended for single-user use. It stores ten previous snapshots and submits the entire workspace per save, limited to less than 32 MiB. There is no automatic multi-device sync.
+Run python3 -m scripts.build to regenerate dist/index.html. Run python3 -m tests.test_desk and node tests/test_graph.js for offline tests. Node is not needed for daily use. See ARCHITECTURE.md for the data contract. The current service is intended for single-user use. It stores ten previous snapshots and submits the entire workspace per save, limited to less than 32 MiB. There is no automatic multi-device sync.
 
 ## Period reviews
 
@@ -68,7 +68,7 @@ Try the demo or log “Vendor: Acme; Meeting with @EditorA tomorrow. Accuracy: 7
 
 The in-app briefing uses note dates and text, without calendar sync or background notifications. It flags projects with open tasks and no updates for at least seven days. Metric comparisons require matching names and units within a project. Verify context before drawing conclusions. No model is required.
 
-Run `python package_app.py`, `python test_desk.py`, `node test_graph.js` and `node test_intelligence.js` in order. Node is only needed for UI development and tests.
+Run `python -m scripts.package_app`, `python -m tests.test_desk`, `node tests/test_graph.js` and `node tests/test_intelligence.js` in order. Node is only needed for UI development and tests.
 
 ## Model drafts
 

@@ -1,7 +1,8 @@
 """Integration tests for evidence retrieval across disjoint windows and isolated diagnostics."""
 import json, unittest
 from unittest.mock import Mock,patch
-import acceptance, fusion
+import acceptance
+from backend import fusion
 
 class Bridge(unittest.TestCase):
     def run_case(self,phrases,kind='equivalent',vectors=False,fail=False,different=False):

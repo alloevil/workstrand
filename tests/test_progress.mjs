@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import {roadmap} from './src/progress.ts'
-import {discover,events} from './src/signals.ts'
-import ontology from './src/ontology.js'
+import {roadmap} from '../src/progress.ts'
+import {discover,events} from '../src/signals.ts'
+import ontology from '../src/ontology.js'
 const {extract}=ontology
 const zh=roadmap(a=>a), en=roadmap((a,b)=>b)
 const meta=rows=>rows.map(({id,state,page,args,newRelease})=>[id,state,page,args,newRelease])

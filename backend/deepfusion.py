@@ -4,9 +4,9 @@ import json
 import threading
 import re
 
-import fusion
-import intelligence as intel
-import memory_engine as mem
+from backend import fusion
+from backend import intelligence as intel
+from backend import memory_engine as mem
 
 _gate=threading.BoundedSemaphore(1)
 

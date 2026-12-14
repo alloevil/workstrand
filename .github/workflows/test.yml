@@ -19,8 +19,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
-      - run: node test_temporal.mjs
-      - run: node test_owl.mjs
+      - run: node tests/test_temporal.mjs
+      - run: node tests/test_owl.mjs
       - uses: actions/setup-java@v4
         if: runner.os == 'Linux'
         with:
@@ -28,37 +28,37 @@ jobs:
           java-version: '21'
       - run: python -m pip install owlready2==0.51
         if: runner.os == 'Linux'
-      - run: python test_v15.py
-      - run: node test_progress.mjs
-      - run: node test_links.mjs
-      - run: node test_curation.mjs
-      - run: python package_app.py
-      - run: python release_check.py dist/Workstrand.zip
-      - run: python test_service.py dist/Workstrand.zip
+      - run: python -m tests.test_v15
+      - run: node tests/test_progress.mjs
+      - run: node tests/test_links.mjs
+      - run: node tests/test_curation.mjs
+      - run: python -m scripts.package_app
+      - run: python -m scripts.release_check dist/Workstrand.zip
+      - run: python -m tests.test_service dist/Workstrand.zip
       - name: Exercise the bundled interpreter on Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python build_portable.py
-          python release_check.py dist/Workstrand-Win64.zip
+          python -m scripts.build_portable
+          python -m scripts.release_check dist/Workstrand-Win64.zip
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
-          python test_service.py dist/Workstrand-Win64.zip
+          python -m tests.test_service dist/Workstrand-Win64.zip
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Expand-Archive dist/Workstrand-Win64.zip 'portable test'
           & '.\portable test\runtime\python.exe' -X utf8 -B '.\portable test\portable.py' --test
-      - run: python test_ontology.py
-      - run: node test_locale.js
-      - run: python test_desk.py
-      - run: python test_v14.py
+      - run: python -m tests.test_ontology
+      - run: node tests/test_locale.js
+      - run: python -m tests.test_desk
+      - run: python -m tests.test_v14
       - run: python acceptance.py
-      - run: node test_graph.js
-      - run: node test_intelligence.js
-      - run: python test_upgrade.py
+      - run: node tests/test_graph.js
+      - run: node tests/test_intelligence.js
+      - run: python -m tests.test_upgrade
       - run: python -m pip install -r requirements-plus.txt
-      - run: python test_upgrade.py
+      - run: python -m tests.test_upgrade
         env:
           TEST_PLUS: "1"
-      - run: python test_mcp_ontology.py
+      - run: python -m tests.test_mcp_ontology
       - name: Stage tested Windows and standard packages
         if: runner.os == 'Windows' && hashFiles('VERSION') != ''
         uses: actions/upload-artifact@v4
@@ -107,4 +107,4 @@ jobs:
             exit 0
           fi
           gh release create "$TAG" --target "$GITHUB_SHA" --title "Workstrand $TAG" \
-            --notes-file ../RELEASE.md Workstrand.zip Workstrand-Win64.zip SHA256SUMS
+            --notes-file ../docs/RELEASE.md Workstrand.zip Workstrand-Win64.zip SHA256SUMS
