@@ -107,6 +107,7 @@ function capture(x){
    updates.push({v,update})
    return
   }
+  else if(!locked(v)&&engine.flow(v))k='todo'
   else if(r.exclude.test(v))return
   else if(reviewed.has(v)||closed.has(v)){k=reviewed.has(v)?'decision':'todo';origin='user'}
   else if(!r.relation.test(v)){
@@ -300,7 +301,7 @@ function periodWork(rows,start,end,project,today){
     changes.push({...c,x,workId:o.workId})
     touched.add(o.workId)
    }
-   if(!o.done&&(x.day>=start||touched.has(o.workId)))tasks.push({...o,x,n,carry:x.day<start})
+   if(!o.done&&(x.day>=start||touched.has(o.workId)||o.ready?.x.day>=start))tasks.push({...o,x,n,carry:x.day<start})
   }
  }
  return {...view,tasks,changes}

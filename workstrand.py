@@ -263,7 +263,7 @@ def agent_context(report, limit=20):
     for task in report['tasks']:
         if not task['done']:
             add('open', source=task['source'], workId=task['workId'], origin=task.get('origin', 'rule'),
-                **{k: task[k] for k in ('when', 'update') if k in task})
+                **{k: task[k] for k in ('when', 'update', 'state', 'flow', 'ready', 'followed') if k in task})
     selected, size = [], 0
     for fact in facts[:limit]:
         size += len(memory.wire(fact).encode())

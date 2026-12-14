@@ -21,7 +21,7 @@
 
 1. [Download the source ZIP](https://github.com/alloevil/workstrand/archive/refs/heads/main.zip) and extract it.
 2. Open `dist/index.html` in a browser with local storage enabled. No installation or AI model required.
-3. Choose **Try daily focus**, then **Project memory** to explore AI+CAD. In **Project questions**, choose a question and filter the source quotes. Under **Event history**, schedule a review or turn a verified condition into a task. Use fictional data only in the online demo. Reload to reset it.
+3. Choose **Try daily focus**, then **Project memory** to explore AI+CAD. In **Project questions**, choose **Who owes a response?** to log a follow-up or receipt. Check the sample delivery before logging a resumption under **What is blocked or ready to resume?** Under **Event history**, schedule a review or turn a verified condition into a task. Use fictional data only in the online demo. Reload to reset it.
 
 For daily use, choose a [release](https://github.com/alloevil/workstrand/releases/latest). Use the source ZIP or live demo for the newest features.
 

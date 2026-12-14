@@ -14,6 +14,23 @@ def _compile(pattern):
                       .replace('<past>', '|'.join(spec['past'])), re.I)
 
 
+_flows = [(mode, _compile(pattern), order.split('-')) for mode, pattern, order in spec['flow']]
+
+
+def flow(text):
+    if len(text) > 240 or conditional.search(text) or qualifier(text) or text.endswith(('?', '？')):
+        return None
+    plain = re.sub(r'^#[^\s，,。]+\s+', '', text).rstrip('。.！!').strip()
+    for mode, pattern, order in _flows:
+        match = pattern.match(plain)
+        if match:
+            value = dict(zip(order, (v.strip() for v in match.groups())))
+            if not all(value.values()) or value.get('actor', '').lower() in ('我', '我们', 'i', 'we'):
+                return None
+            return dict(mode=mode, **value)
+    return None
+
+
 _corrections = [_compile(spec[k]) for k in ('correction', 'retraction')]
 caveat = _compile(spec['caveat'])
 conditional = _compile(spec['conditional'])
@@ -94,8 +111,12 @@ def parse(text):
         match = pattern.match(normalized)
         if match:
             parts = dict(zip(order, match.groups()))
+            if 'actor' in parts:
+                return kind, parts['object'].strip(), '@' + parts['actor'].strip(), ''
+            if kind == 'resumed':
+                return kind, parts['object'].strip(), '@resume', ''
             name = parts['shortage'] + '不足' if 'shortage' in parts else parts['object']
-            obj, verb = _subject(name, parts.get('verb') or '', kind == 'resolved')
+            obj, verb = _subject(name, parts.get('verb') or '', kind in ('resolved', 'supplied'))
             return kind, obj, verb, parts.get('date', '')
     return None
 
@@ -148,6 +169,7 @@ def replay(scoped, evidence, ref):
 
     revives = ('reopened', 'corrected', 'returned')
     pending, contenders = [], defaultdict(list)
+    dependencies = defaultdict(list)
     conditions, activations = [], defaultdict(list)
 
     def flush():
@@ -175,7 +197,13 @@ def replay(scoped, evidence, ref):
                 deadline = previous
                 if deadline:
                     event['daysEarly'] = (date.fromisoformat(deadline) - date.fromisoformat(x['day'])).days
-            item.update(done=kind not in revives and kind != 'rescheduled', state=kind, update=event['source'])
+            if kind not in ('followed', 'rescheduled'):
+                item.pop('flow', None)
+                item.pop('ready', None)
+            if kind == 'followed':
+                item['followed'] = x['day']
+            item.update(done=kind not in revives and kind not in ('rescheduled', 'followed', 'resumed'),
+                        state=kind, update=event['source'])
         contenders.clear()
         pending.clear()
 
@@ -192,10 +220,19 @@ def replay(scoped, evidence, ref):
                 obj, verb = _subject(quote, risk=risk)
                 manual = quote in (x.get('closed') or []) and not risk
                 item = dict(done=manual, workId=work_id(x, kind, quote))
+                track = None if risk else flow(quote)
+                if track:
+                    obj = track['topic'].lower()
+                    verb = '@' + track.get('actor', 'resume').lower()
+                    item['flow'] = track
+                    if track.get('date') and (due := _due(track['date'], x['day'])):
+                        item['when'] = due
                 states[x['id'], quote] = item
                 if len(obj) >= 2:
                     entry = (x, quote, verb, manual, item, obj)
                     index[risk, obj].append(entry)
+                    if track and track.get('dependency'):
+                        dependencies[track['dependency'].lower()].append(entry)
                     suffix[risk, obj[-2:]].append(entry)
             link = x.get('activation')
             items = facts[x['id']]
@@ -226,7 +263,19 @@ def replay(scoped, evidence, ref):
                     continue
                 risk = kind == 'resolved'
                 def eligible(c):
-                    return (not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or verb == c[2])
+                    return ((not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or verb == c[2])
+                            and (kind != 'resumed' or c[4].get('flow', {}).get('dependency'))
+                            and (kind not in ('followed', 'received') or c[4].get('flow', {}).get('actor'))
+                            and (kind != 'completed' or not c[4].get('flow', {}).get('actor')))
+                if risk or kind == 'supplied':
+                    for c in dependencies[obj.removesuffix('不足')]:
+                        if (c[4]['done'] or not c[4].get('flow', {}).get('dependency')
+                                or instant(c[0]) == instant(x) or not eligible(c)):
+                            continue
+                        c[4]['ready'] = event['source']
+                        event['status'] = 'suggested'
+                    if kind == 'supplied':
+                        continue
                 link = next((b for b in x.get('eventLinks') or [] if b['text'] == text), None)
                 choices = [c for c in index[risk, obj] if eligible(c)]
                 if not choices or link:

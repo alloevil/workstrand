@@ -54,6 +54,8 @@ def evidence(row, updates=None):
                 elif text not in locked and not _patterns['relation'].match(text) and (update := ('unverified', '', '', '', reason) if reason else events.parse(text)):
                     if updates is not None:
                         updates[text] = update
+                elif text not in locked and events.flow(text):
+                    yield text, 'todo', 'rule'
                 elif _patterns['exclude'].search(text):
                     yield text, '', 'rule'
                 elif text in reviewed:

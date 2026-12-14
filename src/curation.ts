@@ -1,6 +1,6 @@
-type Fact={k:string,v:string,done?:boolean,when?:string,state?:string,workId?:string}
+type Fact={k:string,v:string,done?:boolean,flow?:{mode:string},ready?:unknown,when?:string,state?:string,workId?:string}
 type Language='zh'|'en'
-type Entry={id:string,day:string,version:number,kind:string,quote:string,verified:boolean,when?:string,state?:string,workId?:string}
+type Entry={id:string,day:string,version:number,kind:string,quote:string,verified:boolean,action?:string,when?:string,state?:string,workId?:string}
 type Section={schema:1,lang:Language,project:string,entries:Entry[]}
 type Note={id:string,title:string,p:string,day:string,body:string,wiki?:boolean,versions?:unknown[],curated?:Section,decisions?:{quote:string}[]}
 const labels:Record<Language,Record<string,string>>={
@@ -12,12 +12,21 @@ export function validSection(s?:Section){
   typeof a.id==='string'&&/^[a-z0-9-]+$/i.test(a.id)&&typeof a.day==='string'&&/^\d{4}-\d\d-\d\d$/.test(a.day)&&
   Number.isSafeInteger(a.version)&&a.version>0&&['decision','todo','risk','insight'].includes(a.kind)&&
   (a.when===undefined||typeof a.when==='string'&&/^\d{4}-\d\d-\d\d$/.test(a.when))&&
-  (a.state===undefined||['rescheduled','reopened','returned','corrected'].includes(a.state))&&
+  (a.action===undefined||['waiting','promise','blocked','ready'].includes(a.action))&&
+  (a.state===undefined||['rescheduled','reopened','returned','corrected','followed','resumed'].includes(a.state))&&
   (a.workId===undefined||typeof a.workId==='string')&&typeof a.quote==='string'&&!!a.quote.trim()&&!/[\r\n]/.test(a.quote)&&typeof a.verified==='boolean')
+}
+export function actionLabel(e:Pick<Entry,'state'|'action'>,lang:Language){
+ return e.state==='resumed'?(lang==='zh'?'已恢复推进':'Resumed'):
+  e.action==='ready'?(lang==='zh'?'可核对恢复':'Check readiness'):
+  e.action==='blocked'?(lang==='zh'?'受阻':'Blocked'):
+  e.state==='followed'?(lang==='zh'?'已催办，等待反馈':'Followed up, awaiting reply'):
+  e.action?(lang==='zh'?'等待反馈':'Awaiting reply'):''
 }
 export function line(e:Entry,lang:Language){
  const l=labels[lang]
- return '- '+l[e.kind]+(e.kind==='decision'?' · '+(e.verified?l.verified:l.pending):'')+' · '+e.quote+(e.when?' → '+e.when:
+ const tag=actionLabel(e,lang)
+ return '- '+l[e.kind]+(e.kind==='decision'?' · '+(e.verified?l.verified:l.pending):'')+' · '+e.quote+(tag?' · '+tag:'')+(e.when?' → '+e.when:
   ['returned','reopened'].includes(e.state||'')?(lang==='zh'?' · 期限待定':' · Date pending'):'')+'  ('+e.day+' · #'+e.id+' v'+e.version+')'
 }
 export function block(s:Section){
@@ -33,12 +42,12 @@ export function plan(rows:Note[],project:string,lang:Language,extract:(x:any)=>{
   if(x.wiki||x.p!==project)continue
   const blocked=(x.decisions||[]).filter(r=>['withdrawn','stale'].includes(status(x,r.quote)))
   const text=x.title+'\n'+x.body
-  for(const {k:kind,v:quote,done,state:phase,when,workId} of extract(x).items){
+  for(const {k:kind,v:quote,done,state:phase,when,workId,flow,ready} of extract(x).items){
    if(!['decision','todo','risk','insight'].includes(kind))continue
    const state=status(x,quote)
    if(done||!text.includes(quote)||/[\r\n]/.test(quote)||['withdrawn','stale'].includes(state)||
       blocked.some(r=>quote.includes(r.quote)||r.quote.includes(quote))){excluded++;continue}
-   entries.push({id:x.id,day:x.day,version:(x.versions?.length||0)+1,kind,quote,workId,state:phase,when:when||undefined,verified:kind==='decision'&&state==='confirmed'})
+   entries.push({id:x.id,day:x.day,version:(x.versions?.length||0)+1,kind,quote,workId,state:phase,action:ready?'ready':flow?.mode,when:when||undefined,verified:kind==='decision'&&state==='confirmed'})
   }
  }
  entries.sort((a,b)=>a.day===b.day?(a.id===b.id?0:a.id<b.id?-1:1):a.day>b.day?-1:1)
@@ -49,7 +58,7 @@ export function plan(rows:Note[],project:string,lang:Language,extract:(x:any)=>{
  const conflict=!!doc&&(docs.length!==1||!valid||old?.project!==project||at<0||at!==doc.body.lastIndexOf(before))
  const body=!doc?after:conflict?doc.body:doc.body.slice(0,at)+after+doc.body.slice(at+before.length)
  const prev=valid?old!.entries:[]
- const key=(e:Entry)=>JSON.stringify([e.id,e.version,e.day,e.kind,e.quote,e.verified,e.when,e.state])
+ const key=(e:Entry)=>JSON.stringify([e.id,e.version,e.day,e.kind,e.quote,e.verified,e.when,e.state,e.action])
  const minus=(a:Entry[],b:Entry[])=>{const set=new Set(b.map(key));return a.filter(e=>!set.has(key(e)))}
  const added=minus(entries,prev),removed=minus(prev,entries)
  const current=new Map(rows.map(x=>[x.id,x]))

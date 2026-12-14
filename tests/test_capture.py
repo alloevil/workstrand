@@ -25,6 +25,11 @@ class CaptureTest(unittest.TestCase):
 
     def test_event_parity(self):
         cases = [
+            ['示例科技承诺周五提供复核报告。','已催办示例科技的复核报告。','已收到示例科技的复核报告。'],
+            ['等待样本组反馈抽检结果。','已收到样本组的抽检结果。'],
+            ['智能审图验证因图纸样本不足暂停。','图纸样本已补齐。','智能审图验证已恢复推进。'],
+            ['Acme promised to send the checklist by Friday.', 'Followed up with Acme about the checklist.', 'Received the checklist from Acme.'],
+            ['Dimension validation is blocked by missing annotation samples.', 'Annotation samples are ready.', 'Dimension validation resumed.'],
             ['明天提交审图报告。','我把审图报告提交了。','更正，审图报告尚未提交。'],
             ['明天提交审图报告。','审图报告昨天就交了。','审图报告被退回，需要重新提交。'],
             ['明天提交审图报告。','同事猜测。审图报告已提交。','审图报告已经交上去了。'],
@@ -62,6 +67,41 @@ class CaptureTest(unittest.TestCase):
             self.assertTrue(report['events'])
         self.assertEqual(report['events'][0]['status'], 'waiting')
         self.assertEqual(report['events'][-1]['status'], 'invalid')
+
+    def test_follow_up_and_resume(self):
+        from backend.memory_engine import projected
+        from workstrand import agent_context
+
+        def note(i, text):
+            return dict(id=str(i), p='Pilot', title=text, body='', time='10:00', day=f'2026-12-{7+i:02}')
+
+        promise = note(0, '示例科技承诺周五提供复核报告')
+        paused = note(1, '尺寸验证因标注样本不足暂停')
+        supply = note(2, '标注样本已补齐')
+        rows = [promise, paused, supply, note(3, '已催办示例科技的复核报告')]
+        end = '2026-12-14'
+        report = analyze(rows, 'Pilot', end)
+        facts = {f['source']['note']: f for f in agent_context(report)['facts'] if f['kind'] == 'open'}
+        self.assertEqual(facts['0']['when'], '2026-12-11')
+        self.assertEqual(facts['0']['flow']['actor'], '示例科技')
+        self.assertEqual(facts['0']['followed'], '2026-12-10')
+        self.assertEqual(facts['1']['ready']['note'], '2')
+        view = projected(rows, today=end)
+        self.assertEqual(view['1']['workStates'][paused['title']]['ready']['note'], '2')
+        self.assertEqual(view['0']['workStates'][promise['title']]['followed'], '2026-12-10')
+        for override in [dict(p='Other'), dict(demo=True), dict(wiki=True), dict(title='听说标注样本已补齐')]:
+            task = analyze([paused, dict(supply, **override)], 'Pilot', end)['tasks'][0]
+            self.assertNotIn('ready', task)
+        rows.extend([note(4, '已收到示例科技的复核报告'), note(5, '尺寸验证已恢复推进')])
+        view = projected(rows, today=end)
+        self.assertIn(promise['title'], view['0']['closed'])
+        self.assertEqual(view['1']['workStates'][paused['title']]['state'], 'resumed')
+        facts = [f for f in agent_context(analyze(rows, 'Pilot', end))['facts'] if f['kind'] == 'open']
+        self.assertEqual(len(facts), 1)
+        self.assertEqual(facts[0]['source']['note'], '1')
+        self.assertEqual(facts[0]['state'], 'resumed')
+        self.assertNotIn('ready', facts[0])
+        self.assertNotIn('flow', facts[0])
 
     def test_condition_activation(self):
         gate = dict(id='g', title='📐 评审', body='如果公差补齐，明天提交验收报告', day='2026-12-07',
