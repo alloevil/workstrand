@@ -6,13 +6,13 @@ import json
 import re
 import urllib.request
 from backend import memory_engine as memory
+from backend.capture import evidence
 
 SCHEMA = "workstrand/ontology-1"
 BASE = {"dependsOn": "dependency", "owner": "single", "phase": "single"}
 LABELS = {"依赖": "dependsOn", "依賴": "dependsOn", "depends on": "dependsOn",
           "dependson": "dependsOn", "负责人": "owner", "負責人": "owner",
           "阶段": "phase", "階段": "phase", "owner": "owner", "phase": "phase"}
-TASK = re.compile(r'^(?:[-*]\s*)?(?:\[ \]|(?:待办|待辦|任务|任務|todo|to-do|task|action item|タスク|할 일|aufgabe|à faire|tarea)\s*[:：])', re.I)
 DECISION = re.compile(r'^(?:决定|決定|决策|決策|结论|結論|decision|결정|entscheidung|décision|decisión)\s*[:：]', re.I)
 REL = re.compile(r'^(关系|關係|relation|依赖|依賴|depends on|负责人|負責人|owner|阶段|階段|phase)\s*[:：](.+)$', re.I)
 
@@ -66,14 +66,6 @@ def _evidence(row, quote):
     return dict(note=row['id'], version=len(row.get('versions', []))+1, day=row['day'], quote=quote)
 
 
-def _sentences(text):
-    for line in text.splitlines():
-        if REL.match(line.strip()):
-            yield line.strip()
-        else:
-            yield from (v.strip() for v in re.split(r'[。！；;]|(?<=[.!?])\s+', line) if v.strip())
-
-
 def analyze(rows, project, day, *, changed="", extension=None):
     """One named project. Day selects effective records, never a historical database replay."""
     _day(day)
@@ -99,7 +91,6 @@ def analyze(rows, project, day, *, changed="", extension=None):
         explicit_decisions = set()
         uid = x['id']
         source = entity(uid, 'Note')
-        text = x['title']+'\n'+x['body']
         version = len(x.get('versions', []))+1
         def edge(a, relation, b, quote, start=x['day'], end=''):
             if len(edges) >= 12000:
@@ -115,8 +106,7 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 children[parent].append(uid)
         reviews = memory.states(x, pool)
         last = {v['quote']: v for v in x.get('decisions', [])}
-        corrections = {v['text']: v.get('kind') for v in reversed(x.get('corrections', []))}
-        for line in dict.fromkeys(_sentences(text)):
+        for line, kind, origin in dict.fromkeys(evidence(x)):
             m = REL.match(line)
             status = reviews.get(line, 'pending')
             if m:
@@ -142,19 +132,14 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 if modes[name] == 'dependency':
                     dependencies[b].append((a, i))
                 continue
-            if line not in corrections and (line.endswith(('?', '？')) or
-                    re.search('尚未决定|未确定|无需|不需要|是否',line)):
-                continue
-            kind = corrections.get(line, 'todo' if TASK.match(line) else
-                                   'decision' if DECISION.match(line) or line in reviews else None)
             if kind not in ('todo', 'decision'):
                 continue
             key = uid + ':' + str(version) + ':' + sha256(line.encode()).hexdigest()[:24]
-            evidence = _evidence(x, line)
+            source_ref = _evidence(x, line)
             if kind == 'todo':
                 task = entity(key, 'Task')
                 done = line in (x.get('closed') or [])
-                tasks.append(dict(id=task, done=done, source=evidence))
+                tasks.append(dict(id=task, done=done, source=source_ref, origin=origin))
                 edge(task, 'recordedIn', source, line)
                 if not done:
                     open_by_note[uid].append(task)
@@ -162,7 +147,7 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 explicit_decisions.add(line)
                 item = entity(key, 'Decision')
                 edge(item, 'recordedIn', source, line)
-                decisions.append(dict(id=item, state=status, source=evidence))
+                decisions.append(dict(id=item, state=status, source=source_ref, origin=origin))
         for quote, r in last.items():
             if not r.get('replacedBy'):
                 continue
@@ -216,6 +201,7 @@ def agent_context(report, limit=20):
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError('Limit must be 1..50')
     tasks = {v['id']: v['source'] for v in report['tasks'] if not v['done']}
+    origins = {(v['source']['note'], v['source']['quote']): v.get('origin', 'rule') for v in report['tasks']}
     facts = []
     total = 0
     def add(kind, **values):
@@ -234,7 +220,7 @@ def agent_context(report, limit=20):
         if item['state']=='confirmed':
             add('confirmed', source=item['source'])
     for src in tasks.values():
-        add('open', source=src)
+        add('open', source=src, origin=origins[src['note'], src['quote']])
     selected, size = [], 0
     for fact in facts[:limit]:
         size += len(memory.wire(fact).encode())

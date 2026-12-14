@@ -384,3 +384,51 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
 .languagePanel::backdrop{background:#14291f66}
 .langBtn{white-space:nowrap}
 @media(max-width:520px){.langBtn span{display:none}.langBtn{padding-inline:4px}}
+
+/* Capture, project evidence and the daily review share the journal palette. */
+.memoryNav{margin:0 0 14px;gap:8px}
+.memoryNav .line{background:var(--surface);font-size:13px}
+.memoryNav .focusJump{display:none}
+.draftFacts{background:var(--soft);border-radius:12px;padding:11px 14px;margin:4px 0 14px;overflow-wrap:anywhere;font-size:14px}
+.draftFacts b,.memoryProject,.memoryGuide>small:first-child{color:var(--focus)}
+.draftFact{display:flex;gap:9px;align-items:baseline;margin-top:7px}
+.draftFact .chip{flex:none;margin:0}
+.memoryGuide .memoryThread,.memoryPage .memoryThread{margin:20px 6px}
+.memoryThread>div{position:relative;border-left:2px solid var(--edge);padding:0 0 19px 18px}
+.memoryThread>div:last-child{padding-bottom:0;border-color:transparent}
+.memoryThread>div:before{content:"";position:absolute;left:-6px;top:.45em;width:10px;height:10px;border-radius:50%;background:var(--focus);box-shadow:0 0 0 4px var(--surface)}
+.memoryGuide .memoryThread :is(b,small){display:block;line-height:1.5}
+.memoryGuide .memoryThread b{font-size:14px;font-weight:600}
+.memoryGuide>small:first-child{font-weight:650}
+.memoryPage .memoryFact{padding:10px 0;overflow-wrap:anywhere}
+.memoryPage .memoryFact+.memoryFact{border-top:1px solid var(--edge)}
+.memoryFact .bar,.attentionActions{margin-top:6px}
+.memoryFact .line,.attentionActions button{font-size:13px;padding:4px 8px}
+.memoryPeople{margin-top:12px;color:var(--focus)}
+.memoryPage .card,.attention{overflow-wrap:anywhere}
+.memoryPage summary,.attention summary{cursor:pointer;font-size:14px;color:var(--focus);padding:8px 0}
+.journal .attention{scroll-margin:80px;padding:18px;background:var(--surface)}
+.attention h2{color:var(--focus);font-size:20px}
+.attention .count{color:var(--focus);background:var(--hover)}
+.attentionItem{border-top:1px solid var(--edge);margin-top:12px;padding-top:12px}
+.attentionItem>.bar{gap:4px 6px}
+.attentionItem strong{font-size:12px;border-radius:5px;padding:2px 6px;background:var(--wash);color:var(--review)}
+.attentionItem p{font-size:14px;line-height:1.5;margin:6px 0 0}
+.memoryProject,.memoryEvidence{font-size:12px;text-align:left;justify-content:flex-start;overflow-wrap:anywhere;padding:3px 0}
+.memoryProject{margin-left:auto;max-width:100%;font-weight:600}
+.memoryEvidence{font-variant-numeric:tabular-nums;color:var(--sub);flex-wrap:wrap}
+.memoryCompare{padding-left:10px;margin:4px 0;border-left:2px solid var(--edge);color:var(--sub)}
+.memoryCompare p{margin:0}
+.attentionActions .line{color:var(--focus);font-weight:600}
+.attentionActions .link{padding-inline:3px}
+.memoryRating{color:var(--sub);gap:4px}
+.memoryRating button{font-size:12px;padding:4px 9px;border-radius:5px}
+.memoryRating button[aria-pressed=true]{color:var(--focus);background:var(--hover);font-weight:700}
+.memoryFact p{white-space:pre-line}
+@media(max-width:980px){
+ .memoryNav .focusJump{display:inline-flex}
+ .memoryNav{gap:5px}
+ .memoryNav .line{padding:6px 8px}
+ .attentionActions button{min-height:36px}
+ .draftFacts{padding:10px}
+}

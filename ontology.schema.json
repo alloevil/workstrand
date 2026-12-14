@@ -112,6 +112,13 @@
         },
         "source": {
           "$ref": "#/$defs/source"
+        },
+        "origin": {
+          "enum": [
+            "rule",
+            "model",
+            "user"
+          ]
         }
       },
       "additionalProperties": false
@@ -137,6 +144,13 @@
         },
         "source": {
           "$ref": "#/$defs/source"
+        },
+        "origin": {
+          "enum": [
+            "rule",
+            "model",
+            "user"
+          ]
         }
       },
       "additionalProperties": false

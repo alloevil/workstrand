@@ -1,6 +1,7 @@
 
 let practice=false,real,practiceData
 function switchWorkspace(){
+ if(globalThis.workstrandDemo){location.reload();return}
  if(busy)return
  if(practice&&draft&&!confirm('切换工作区会清空当前输入框，继续吗？'))return
  if(!practice){

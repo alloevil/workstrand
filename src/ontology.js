@@ -52,45 +52,83 @@ function identityUpdate(rows,action,batch,at){
  return rows.map(x=>changes.has(x)?{...x,identityLog:[...(x.identityLog||[]),...changes.get(x)]}:x)
 }
 const cache=new WeakMap()
+const capturePolicy=globalThis.workstrandCapture||require('../backend/capture.json')
+const captureRegex=spec=>Object.fromEntries(Object.entries(spec).map(([k,v])=>[k,new RegExp(v,'i')]))
+const capturePatterns=captureRegex(Object.fromEntries(Object.entries(capturePolicy).filter(([,v])=>typeof v==='string')))
+const captureLabels=captureRegex(capturePolicy.labels),captureSignals=captureRegex(capturePolicy.signals)
+const captureKind=(patterns,text)=>Object.keys(patterns).find(k=>patterns[k].test(text))||''
+function matchProject(text,known){
+ const tag=text.match(/(?:^|\s)#([^\s，。；：,;:]+)/u)?.[1]
+ if(tag)return tag
+ const inline=text.match(/(?:项目名称|项目名|^项目|^project)\s*[:：]\s*([^，,。\n；;]{1,60})/im)?.[1]?.trim()
+ if(inline)return inline
+ const candidates=new Set(text.match(/\b[A-Za-z][A-Za-z0-9]+(?:\+[A-Za-z][A-Za-z0-9]+)+\b/g)||[])
+ const lower=text.toLowerCase()
+ for(const p of known){
+  if(!p||p==='*')continue
+  const key=p.toLowerCase()
+  let i=-1
+  while((i=lower.indexOf(key,i+1))!==-1){
+   if(/^[a-z0-9]/.test(key)&&/[a-z0-9]/.test(lower[i-1]||''))continue
+   if(/[a-z0-9]$/.test(key)&&/[a-z0-9]/.test(lower[i+p.length]||''))continue
+   candidates.add(p);break
+  }
+ }
+ const names=[...candidates].filter(p=>![...candidates].some(q=>p.length<q.length&&q.toLowerCase().includes(p.toLowerCase())))
+ if(new Set(names.map(p=>p.toLowerCase())).size!==1)return ''
+ return known.find(p=>p.toLowerCase()===names[0].toLowerCase())||names[0]
+}
 function extract(x){
  if(cache.has(x))return cache.get(x)
  let t=x.title+'\n'+x.body, ai=x.knowledge
- let people=[...new Set([...(t.match(/(?:^|\s|[，：、])@[\p{L}\p{N}_·-]+/gu)||[]).map(v=>v.split('@')[1]),...(ai?.people||[])])]
- let items=[]
- function put(k,v,origin='rule'){
-  v=v.trim()
-  if(!v||items.some(y=>y.k===k&&y.v===v))return
-  items.push({k,v,origin,done:k==='todo'&&(x.closed||[]).includes(v)})
- }
- const parts=[...new Set(t.split(/[\n。！；;]|(?<=[.!?])\s+/).map(s=>s.trim()).filter(Boolean))]
- for(let s of parts){
-  const user=x.corrections?.find(c=>c.text===s)
-  if(user){if(user.kind)put(user.kind,s,'user');continue}
-  if(/尚未决定|未确定|无需|不需要|是否|[？?]$/.test(s))continue
-  if(/^(?:[-*]\s*)?\[x\]|^(?:已完成|已解决)/i.test(s))continue
-  if(/^(?:not decided|no decision|no action|completed|done)\b/i.test(s))continue
-  const explicit=s.match(/^(?:[-*]\s*)?([^:：]{1,32}?)\s*[:：]/u)?.[1]?.toLowerCase()
-  if(explicit){
-   const tags={
-    decision:['决定','決定','决策','決策','结论','結論','decision','결정','entscheidung','décision','decisión'],
-    todo:['待办','待辦','任务','任務','todo','to-do','task','action item','タスク','할 일','aufgabe','à faire','tarea'],
-    risk:['风险','風險','阻塞','问题','問題','risk','リスク','위험','risiko','risque','riesgo'],
-    insight:['经验','經驗','lesson','insight','教訓','교훈','erkenntnis','leçon','lección']
+ let people=[...new Set([...(t.match(/(?:^|\s|[，：、])@[\p{L}\p{N}_·-]+/gu)||[]).map(v=>v.split('@')[1]),...(Array.isArray(ai?.people)?ai.people.filter(v=>typeof v==='string'):[])])]
+ const parts=[],items=[],seen=new Set()
+ const corrections=new Map((x.corrections||[]).map(c=>[c.text,c.kind]))
+ const reviewed=new Set((x.decisions||[]).map(r=>r.quote))
+ const closed=new Set(x.closed||[])
+ const locked=v=>corrections.has(v)||reviewed.has(v)||closed.has(v)
+ const model=Object.keys(captureLabels).flatMap(k=>(Array.isArray(ai?.[k])?ai[k].slice(0,20):[])
+   .filter(q=>typeof q==='string'&&q.trim().length>=2).map(q=>[q.trim(),k]))
+ const r=capturePatterns
+ const saved=[...new Set([...corrections.keys(),...reviewed,...closed])]
+ function consume(v){
+  if(!v||seen.has(v))return
+  seen.add(v);parts.push(v)
+  let k='',origin='rule'
+  if(corrections.has(v)){k=corrections.get(v);origin='user'}
+  else if(r.exclude.test(v))return
+  else if(reviewed.has(v)||closed.has(v)){k=reviewed.has(v)?'decision':'todo';origin='user'}
+  else if(!r.relation.test(v)){
+   k=captureKind(captureLabels,v)||captureKind(captureSignals,v)
+   if(!k){
+    // Keep exact source spans. A competing or overlapping suggestion is ambiguous.
+    const spans=new Map(saved.filter(q=>q&&v.includes(q)).map(q=>[q,'user']))
+    for(const [q,kind] of model){
+     if(!v.includes(q)||locked(q))continue
+     spans.set(q,spans.has(q)&&spans.get(q)!==kind?'':kind)
+    }
+    const overlap=(q,s)=>v.indexOf(q)<v.indexOf(s)+s.length&&v.indexOf(s)<v.indexOf(q)+q.length
+    for(const [q,kind] of spans){
+     if(!kind||(q!==v&&seen.has(q)))continue
+     if(kind==='user'){consume(q);continue}
+     if([...spans.keys()].some(s=>q!==s&&overlap(q,s)))continue
+     if(q!==v){seen.add(q);parts.push(q)}
+     items.push({k:kind,v:q,origin:'model',done:false})
+    }
    }
-   const key=Object.keys(tags).find(k=>tags[k].includes(explicit))
-   if(key){put(key,s);continue}
-   if(['depends on','依赖','依賴','关系','關係','relation','owner','负责人','負責人','phase','阶段','階段'].includes(explicit))continue
   }
-  const enKind=/\b(?:to[- ]?do|task:|action item|next step|follow up|promised to|due by|we need to)\b/i.test(s)?'todo':/\b(?:risk|blocked|blocker|delay)\b/i.test(s)?'risk':/\b(?:decision|decided|agreed to|we chose)\b/i.test(s)?'decision':/\b(?:lesson|insight|learned|root cause)\b/i.test(s)?'insight':''
-  if(enKind){put(enKind,s);continue}
-  let k=/^(决定|决策|结论)[:：]/.test(s)?'decision':/^(风险|阻塞|问题)[:：]/.test(s)?'risk':/待办|TODO|承诺|答应|截止|下一步|跟进|计划|需要|明天|下周|^\s*[-*]?\s*\[ \]/i.test(s)?'todo':/风险|阻塞|卡点|未解决|延期|问题[:：]|瓶颈/.test(s)?'risk':/决定|决策|敲定|确定|达成一致|结论|最终采用|确认采用|明确采用|定为|同意采用/.test(s)?'decision':/经验|教训|复盘|注意事项|解决方案|根因|心得|踩坑/.test(s)?'insight':''
-  if(k)put(k,s)
+  if(k)items.push({k,v,origin,done:k==='todo'&&closed.has(v)})
  }
- if(ai)for(let k of ['decision','todo','risk','insight'])for(let v of ai[k]||[]){
-  let s=parts.find(s=>v&&s.includes(v))
-  if(s&&!items.some(o=>o.v===s)&&!x.corrections?.some(c=>c.text===s))put(k,s,'model')
+ for(const raw of t.split(/\r?\n/)){
+  if(r.relation.test(raw.trim())){consume(raw.trim());continue}
+  for(const part of raw.split(r.sentence)){
+   const s=part.trim()
+   if(locked(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s)
+   else for(const unit of s.split(r.clause))consume(unit.trim())
+  }
  }
  const names=[...t.matchAll(/(?:机构|厂商|公司|组织|vendor|company|org)\s*[:：]\s*([^，。；;,\n]{1,60})/gi)].map(m=>m[1].trim())
+ for(const m of t.matchAll(/(?:联系|约见|约|与|和|对接)\s*([\u4e00-\u9fff]{2,10}?(?:科技|软件|公司|研究院|事业部|部门|中心|部))(?=交流|沟通|对接|联系|讨论|开会|进行|评审|确认|安排|达成|[，。；\s]|$)/g))names.push(m[1])
  const organizations=[...new Set([...names,...(Array.isArray(ai?.organizations)?ai.organizations:[]).filter(v=>typeof v==='string'&&v&&t.includes(v))])]
  for(const line of t.split(/\r?\n/)){
   const m=line.match(/^\s*(负责人|owner|归属|team)\s*[:：]\s*@?([^|]+?)(?:\s*\||$)/i)
@@ -149,7 +187,7 @@ function relativeDay(base,n){
  return d.toISOString().slice(0,10)
 }
 function dueDate(t,base){
- const explicit=t.match(/\b(\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?/)
+ const explicit=t.match(/(?:^|[^\d])(\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?/)
  if(explicit){
   const [y,m,d]=explicit.slice(explicit[1]?1:4,explicit[1]?4:7)
   const s=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
@@ -194,7 +232,7 @@ function createIndex(){
   }
   for(const x of list){
    seen.add(x.id)
-   const sig=JSON.stringify([x.title,x.body,x.closed,x.knowledge,x.aliases,x.corrections,x.p,x.identityLog,x.versions?.length])
+   const sig=JSON.stringify([x.title,x.body,x.closed,x.knowledge,x.aliases,x.corrections,x.p,x.identityLog,x.decisions,x.versions?.length])
    if(memo.get(x.id)?.sig!==sig)memo.set(x.id,{sig,...analyzeEvent(x)})
    const {f,meetings:ms,measures}=memo.get(x.id)
    const project=pageFor('project',x.p)
@@ -232,4 +270,4 @@ function createIndex(){
   return {pages:[...pages.values()],tasks:tasks.sort((a,b)=>(a.when||'z').localeCompare(b.when||'z')),meetings:meetings.sort((a,b)=>a.when.localeCompare(b.when)),stale,changes}
  }
 }
-if(typeof module!=='undefined')module.exports={validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
+if(typeof module!=='undefined')module.exports={relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}

@@ -32,7 +32,12 @@ jobs:
       - run: node tests/test_progress.mjs
       - run: node tests/test_links.mjs
       - run: node tests/test_curation.mjs
+      - run: node tests/test_memory.js
+      - run: node scripts/evaluate_memory.mjs
+      - run: python -m tests.test_capture
       - run: python -m scripts.package_app
+      - run: python -m scripts.build_demo
+      - run: git diff --exit-code -- src/ui.bundle.js dist/index.html
       - run: python -m scripts.release_check dist/Workstrand.zip
       - run: python -m tests.test_service dist/Workstrand.zip
       - name: Exercise the bundled interpreter on Windows
