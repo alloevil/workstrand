@@ -40,10 +40,36 @@ function Picker({w,initial,change}:{w:any,initial:string,change:(a:string,b:stri
  <div className="bar">{[[t('昨天','Yesterday'),'day',w.date(-1)],[t('上周','Last week'),'week',w.date(-7)],[t('上月','Last month'),'month',w.monthShift(w.today,-1)],[t('近 7 天','Last 7 days'),'range',w.date(-6)],[t('近 30 天','Last 30 days'),'range',w.date(-29)]].map(([s,m,d])=><button className="soft" key={s} onClick={()=>change(d,w.today,m)}>{s}</button>)}</div>
  <div className="bar customPeriod"><input aria-label={t('开始日期','From')} type="date" value={a} onChange={e=>start(e.target.value)}/>–<input aria-label={t('结束日期','To')} type="date" value={b} onChange={e=>end(e.target.value)}/><button className="primary" disabled={!a||!b||b<a} onClick={()=>change(a,b,'range')}>{t('查看','View')}</button></div></div>
 }
+function FirstEntry({w,empty}:{w:any,empty:boolean}){
+ const t=w.word
+ return <div className="firstEntry" role="region" aria-labelledby="firstTitle">
+  <h2 id="firstTitle">{t('写下第一条工作记录','Write your first entry')}</h2>
+  <p>{t('写一句今天的进展，或填入示例再修改。点「保存记录」后，就能按项目回看决定和待办。','Write a quick update or edit the example. Save the entry to track decisions and tasks by project.')}</p>
+  <div className="bar">
+   {empty?<button className="primary" onClick={w.fillExample}>{t('填入示例','Insert example')}</button>
+    :<button className="line" onClick={()=>document.getElementById('note')?.focus()}>{t('继续编辑','Continue writing')}</button>}
+   <button className="link" onClick={()=>w.openFeature(7,{evolution:true,firstDecision:true},true)}>{t('看决策示例','View demo')} <span aria-hidden="true">→</span></button>
+  </div>
+ </div>
+}
+function EntryGuide({w}:Props){
+ const t=w.word
+ const steps=[
+  [t('#网站改版','#Redesign'),t('用 # 加项目名，空一格再写进展。','Start with # and a project name, then a space.')],
+  [t('决定：先压缩图片。','Decision: Compress images first.'),t('在「决策中心」查原文和后续变化。','Open Decisions to see the source and later changes.')],
+  [t('待办：周五复测。','TODO: Retest Friday.'),t('完成后，在首页「待跟进」里打勾。','Check it off under Open tasks on Home.')]
+ ]
+ return <div className="card entryGuide"><h2>{t('一条记录怎么写','What to write')}</h2>
+  {steps.map(([example,help],i)=><div key={i}><b>{example}</b><p>{help}</p></div>)}
+  <small>{t('这些标记都可选。也可以只写一句话。','All tags are optional. Plain text works too.')}</small>
+ </div>
+}
 export function Home({w}:Props){
  const t=w.word,{a,b,period,day,logs,today}=w
  const [picker,toggle]=useState(false)
  const daily=period==='day',list=logs.filter((x:any)=>x.day>=a&&x.day<=b&&(daily||!w.periodProject||x.p===w.periodProject))
+ const first=daily&&!w.practice&&!w.rows.length
+ const single=daily&&!w.practice&&logs.length===1&&list.length===1
  const days=[...new Set<string>(list.map((x:any)=>x.day))]
  const facts=(daily?logs:list).flatMap((x:any)=>w.extract(x).items.map((o:any,n:number)=>({...o,x,n})))
  const tasks=facts.filter((o:any)=>o.k==='todo'&&!o.done),decisions=facts.filter((o:any)=>o.k==='decision')
@@ -75,30 +101,38 @@ export function Home({w}:Props){
  {picker&&<Picker w={w} initial={day} change={(l,r,m)=>m==='range'?w.selectRange(l,r):w.goPeriod(m,l)}/>}
  <div className="deskCols"><div className="journalMain">
  {daily?<>{day===today&&!!logs.length&&<button className="briefCard" onClick={()=>w.nav(6)}>{I('star')}<span><b>{w.label[6]}</b><small>{w.overviewText()}</small></span>{I('right')}</button>}
- <div className="week">{week.map(d=><button key={d} className={day===d?'primary':''} aria-label={d} onClick={()=>w.changeDate(d)}><small>{w.weekday(d)}</small><b>{+d.slice(-2)}</b>{logs.some((x:any)=>x.day===d)&&<i className="pip"/>}</button>)}</div>
+ {first?<FirstEntry w={w} empty={!text}/>:<div className="week">{week.map(d=><button key={d} className={day===d?'primary':''} aria-label={d} onClick={()=>w.changeDate(d)}><small>{w.weekday(d)}</small><b>{+d.slice(-2)}</b>{logs.some((x:any)=>x.day===d)&&<i className="pip"/>}</button>)}</div>}
+ {single&&<div className="firstLinks bar">
+  <b>{t('第 1 条记录','First entry')}</b>
+  <button className="link" onClick={()=>w.trace(list[0].id)}>{t('查看原文与分类','Review source and labels')}</button>
+  {!!decisions.length&&<button className="link" onClick={()=>w.goDesk(7,{project:list[0].p||'*'})}>{t('查看决策','View decisions')}</button>}
+  {!!tasks.length&&<button className="link" onClick={()=>w.archive('','','','todo')}>{t('查看待办','View tasks')}</button>}
+ </div>}
  <div className="card compose"><div className="row paperLabel"><span className="grow">{I('edit')} {w.paperTitle()}</span>
  <select aria-label={t('记录模板','Templates')} defaultValue="" onChange={e=>{w.captureTemplate(e.target.value);e.target.value=''}}><option value="">/ {t('模板','Templates')}</option>{['meeting','choice','retro'].map((k,i)=><option key={k} value={k}>{[t('会议','Meeting'),t('决策','Decision'),t('复盘','Retro')][i]}</option>)}</select>
  <button className="focusWrite" onClick={()=>setFocus(!focus)}>{I(focus?'fold':'expand')}{focus?t('退出专注','Exit focus'):t('专注','Focus')}</button></div>
- <textarea id="note" defaultValue={w.noteDraft} onInput={e=>w.write(e.currentTarget.value)} placeholder={t('记录进展、决定或待办，可用 #项目 和 @姓名…','Log a decision, risk or task. Use #project and @name…')}/>
+ <textarea id="note" aria-label={t('工作记录','Work entry')} defaultValue={w.noteDraft} onInput={e=>w.write(e.currentTarget.value)} placeholder={first?t('#网站改版 首页加载慢。\n决定：先压缩图片。\n待办：周五复测。','#Redesign The homepage loads slowly.\nDecision: Compress images first.\nTODO: Retest Friday.'):t('记录进展、决定或待办，可用 #项目 和 @姓名…','Log a decision, risk or task. Use #project and @name…')}/>
  {!!text.trim()&&<div className="preview">{inProject||t('未分类','Unassigned')} {[...new Set<string>(info.items.map((o:any)=>o.k))].map(k=><span className={'chip '+k} key={k}>{w.allKinds[k]}</span>)}{info.people.map((v:string)=><span key={v} className="chip">@{v}</span>)}</div>}
  <div className="row wrap"><select aria-label={t('项目','Project')} value={w.project} onChange={e=>w.choose(e.target.value)}><option value="">＃ {t('项目','Project')}</option>{[...new Set<string>([...w.projects,w.project].filter(Boolean))].map(p=><option key={p}>{p}</option>)}<option value="!">{t('＋ 新项目','＋ New project')}</option></select>
- <button className="soft" onClick={w.linkDoc}>{I('link')}{w.get(w.linked)?.title.slice(0,10)||t('关联 Wiki','Link Wiki')}</button><div className="grow"/><span id="saved" className="desktop muted"/><button className="primary" onClick={w.add}>{I('plus')}{t('记录','Save')}</button></div></div>
+ {first&&<small className="firstStorage">{w.here?t('本机 SQLite','Local SQLite'):t('仅此浏览器','This browser only')}</small>}<button className="soft" onClick={w.linkDoc}>{I('link')}{w.get(w.linked)?.title.slice(0,10)||t('关联 Wiki','Link Wiki')}</button><div className="grow"/><span id="saved" className="desktop muted"/><button className="primary" onClick={w.add}>{I('plus')}{first?t('保存记录','Save entry'):t('记录','Save')}</button></div></div>
  {related.map(x=><button key={x.id} className="cite" onClick={()=>w.source(x.id)}>{x.title} · {x.day}</button>)}
  <div className="bar below"><button className="link" onClick={w.help}>{I('star')}{w.autoAI?t('内网模型自动整理','Automatic extraction'):t('自动整理规则','How it works')}</button><div className="grow"/><small>Ctrl + Enter</small></div>
- <div className="row title"><h2>{day===today?t('今日动态','Today'):t('当日动态','Entries')}</h2><span className="count">{list.length}</span><div className="grow"/><button className="link" onClick={()=>w.report(1)}>{t('生成日报','Daily report')}</button></div>
+ {first&&<p className="firstTip">{(w.autoAI||w.config.autoWiki)?t('已开启自动整理，保存的记录可能发送到配置的模型。','Automatic processing is on. Saved notes may go to the configured model.'):t('「看决策示例」只打开临时工作区。「填入示例」会写入草稿，保存后才计入个人日志。','The demo is separate. An inserted example becomes a personal entry only when you save it.')}</p>}
+ {!first&&<><div className="row title"><h2>{day===today?t('今日动态','Today'):t('当日动态','Entries')}</h2><span className="count">{list.length}</span><div className="grow"/><button className="link" onClick={()=>w.report(1)}>{t('生成日报','Daily report')}</button></div>
  {list.map((x:any)=><article key={x.id} className="entry" style={{'--c':w.color(x.p)} as any}><div className="row wrap"><time>{x.time}</time><Tags w={w} x={x}/><div className="grow"/><button aria-label={t('编辑记录','Edit entry')} onClick={()=>w.edit(x.id)}>{I('edit')}</button></div><h3 onClick={()=>w.trace(x.id)}>{x.title}</h3><p>{x.body}</p>{x.knowledge?.summary&&<p className="welcome">{x.knowledge.summary}</p>}<div className="bar entryLinks"><button className="link" onClick={()=>w.trace(x.id)}>{t('原文与依据','Evidence')}</button><button className="link" onClick={()=>w.follow(x.id)}>{t('补充后续','Follow up')}</button>{w.get(x.link)&&<button className="link" onClick={()=>w.edit(x.link)}>{w.get(x.link).title}</button>}</div></article>)}
- {!list.length&&<div className="starter">{!logs.length&&!w.practice?<><h3>{t('从一句话开始','Start with a sentence')}</h3><button className="line" onClick={w.fillExample}>{t('填入示例','Insert example')}</button><button className="link" onClick={w.switchWorkspace}>{t('浏览示例工作区','Explore demo')}</button></>:<button className="link" onClick={()=>w.archive()}>{t('查看有记录的日期','Browse previous dates')}</button>}</div>}</>:<>
+ {!list.length&&<div className="starter"><button className="link" onClick={()=>w.archive()}>{t('查看有记录的日期','Browse previous dates')}</button></div>}</>}</>:<>
  <div className="bar periodFilters"><select aria-label={t('筛选项目','Filter project')} value={w.periodProject} onChange={e=>w.periodFilter(e.target.value)}><option value="">{t('全部项目','All projects')}</option>{w.projects.map((p:string)=><option key={p}>{p}</option>)}</select><div className="grow"/>{!w.practice&&<button className="line" onClick={()=>w.modelDraft(false)}>{t('AI 报告','AI report')}</button>}<button className="primary" onClick={w.summarizePeriod}>{period==='week'?t('生成周报','Weekly report'):period==='month'?t('生成月报','Monthly report'):t('生成回顾','Summarize')}</button></div>
  <div className="periodStats">{[t('记录天数','Active days'),t('记录','Entries'),t('决策','Decisions'),t('待跟进','Open tasks')].map((label,j)=><div key={j}><b>{[days.length,list.length,decisions.length,tasks.length][j]}</b><small>{label}</small></div>)}</div>
  {period==='month'&&<div className="card monthPanel"><Calendar w={w} anchor={day} list={list} choose={w.changeDate}/></div>}
  <div className="agenda">{(period==='week'?week:days).map(d=><div key={d} className="agendaDay"><button className="agendaDate" onClick={()=>w.changeDate(d)}><b>{w.weekday(d)}</b><small>{w.shortDate(d)}</small></button><div className="grow wide">{list.filter((x:any)=>x.day===d).map((x:any)=><div className="agendaItem" key={x.id}><Tags w={w} x={x}/><button className="readPeriod" onClick={()=>w.trace(x.id)}>{x.time} · {x.title}</button></div>)}{!days.includes(d)&&<button className="emptyDay" onClick={()=>w.changeDate(d)}>{t('补记','Add entry')}</button>}</div></div>)}</div>
  {!list.length&&<p>{t('这段时间没有记录','No entries in this period.')}</p>}</>}
  </div>
- <div className="deskRail">{panel(t('待跟进','Open tasks'),tasks)}
+ <div className="deskRail">{first?<EntryGuide w={w}/>:<>{panel(t('待跟进','Open tasks'),tasks)}
  {daily?<><div className="card agent"><h2>Agent {t('助手','')}</h2><div className="ask"><textarea id="q" placeholder={t('搜索记录或向知识库提问…','Ask your workspace…')} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();w.ask()}}}/><div className="row"><small className="grow">{w.backend}</small><button className="primary" aria-label={t('提交','Ask')} onClick={w.ask}>{I('up')}</button></div></div>
  <button className="full" onClick={()=>w.report(7)}>{t('生成本周周报','Weekly report')}</button><button className="full" onClick={()=>w.report(0)}>{t('提取未完成待办','Find open tasks')}</button></div>
  <div className="card"><h2>{t('近期文档','Recent documents')}</h2>{w.rows.filter((x:any)=>x.wiki).slice(0,4).map((x:any)=><button key={x.id} className="cite" onClick={()=>w.edit(x.id)}>{x.title}</button>)}<button className="link" onClick={()=>w.nav(2)}>{t('全部文档','Documents')}</button></div></>:<>{panel(t('关键决策','Decisions'),decisions)}<button className="line" onClick={()=>w.archive(w.periodProject,a,b)}>{t('在历史中筛选','Filter history')}</button></>}
- {w.here&&<label className="sub"><input id="ai" type="checkbox"/>{t('用配置的模型整理报告和检索结果','Use model for reports and search')}</label>}<small id="status">{w.statusText()}</small></div></div></div>
+ </>}
+ {w.here&&!first&&<label className="sub"><input id="ai" type="checkbox"/>{t('用配置的模型整理报告和检索结果','Use model for reports and search')}</label>}<small id="status">{w.statusText()}</small></div></div></div>
 }
 
 export function History({w}:Props){
