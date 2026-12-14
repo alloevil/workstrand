@@ -125,7 +125,9 @@
             "rescheduled",
             "completed",
             "reopened",
-            "cancelled"
+            "cancelled",
+            "corrected",
+            "returned"
           ]
         },
         "update": {
@@ -134,6 +136,9 @@
         "when": {
           "type": "string",
           "format": "date"
+        },
+        "workId": {
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -254,6 +259,9 @@
         },
         "update": {
           "$ref": "#/$defs/source"
+        },
+        "workId": {
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -280,7 +288,11 @@
             "cancelled",
             "resolved",
             "unverified",
-            "conditional"
+            "conditional",
+            "corrected",
+            "returned",
+            "checked",
+            "unchecked"
           ]
         },
         "status": {
@@ -294,7 +306,8 @@
             "blocked",
             "waiting",
             "invalid",
-            "ignored"
+            "ignored",
+            "manual"
           ]
         },
         "when": {
@@ -313,10 +326,24 @@
           ]
         },
         "reason": {
-          "enum": ["reported", "denied", "speculative", "planned", "verification", "context"]
+          "enum": [
+            "reported",
+            "denied",
+            "speculative",
+            "planned",
+            "verification",
+            "context"
+          ]
         },
         "daysEarly": {
           "type": "integer"
+        },
+        "workId": {
+          "type": "string"
+        },
+        "day": {
+          "type": "string",
+          "format": "date"
         }
       },
       "additionalProperties": false

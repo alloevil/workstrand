@@ -141,3 +141,38 @@ for(const id of ['a','z']){
  const duplicate=row(1,'明天提交审图报告',{id})
  assert.equal(project([a,duplicate,{...closed,id:'m'}]).tasks.length,2)
 }
+
+const sunday=row(-1,'明天提交审图报告。',{id:'sun'})
+const monday=row(0,'审图报告延期至周五。',{id:'mon'})
+const tuesday=row(1,'我把审图报告提交了。')
+const wednesday=row(2,'更正，审图报告尚未提交。')
+const thread=[sunday,monday,tuesday,wednesday]
+const inWeek=end=>d.periodWork(thread,day,end,'Pilot','2026-12-13')
+const carried=inWeek(day).tasks[0]
+assert.equal(carried.carry,true)
+assert.equal(carried.when,'2026-12-11')
+assert.equal(inWeek(tuesday.day).tasks.length,0)
+assert.equal(inWeek(wednesday.day).tasks[0].workId,carried.workId)
+assert.equal(inWeek(wednesday.day).tasks[0].when,carried.when)
+assert.equal(d.periodWork(thread,day,wednesday.day,'Other',wednesday.day).tasks.length,0)
+const returned=project([...thread.slice(0,3),row(2,'审图报告被退回，需要重新提交。')])
+assert.equal(returned.tasks.length,1)
+assert.equal(returned.tasks[0].when,'')
+assert.equal(returned.tasks[0].workId,carried.workId)
+assert.equal(new Set(returned.events.map(e=>e.workId)).size,1)
+assert.equal(task([{...sunday,title:'修订标题',versions:[{}]}]).workId,carried.workId)
+assert.notEqual(task([{...sunday,id:'new'}]).workId,carried.workId)
+for(const text of ['同事猜测。审图报告已提交。','审图报告已提交。以上仅为假设。','审图报告已提交。\n以上未经核实。','审图报告已提交。以上为模拟场景，非真实进度。']){
+ assert.equal(project([sunday,row(0,text,{title:'工作记录'})]).tasks.length,1,text)
+}
+for(const text of ['审图报告已经交上去了。','我把审图报告提交了。','审图报告昨天就交了。']){
+ assert.equal(project([sunday,row(0,text)]).tasks.length,0,text)
+}
+const check={quote:'明天提交审图报告',day:tuesday.day,at:tuesday.day+'T12:00:00Z',done:true}
+const manualNote={...sunday,closed:[check.quote],checks:[check]}
+assert.equal(project([manualNote],0).tasks.length,1)
+assert.equal(project([manualNote],1).tasks.length,0)
+assert.equal(project([manualNote],1).events[0].type,'checked')
+assert.equal(d.periodWork([manualNote],day,tuesday.day,'Pilot',tuesday.day).changes.length,1)
+assert.equal(project([manualNote,wednesday]).events[0].status,'conflict')
+console.log('Cross-week carry, stable work IDs, retraction, return, check history and caveats passed')

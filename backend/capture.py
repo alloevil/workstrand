@@ -26,6 +26,10 @@ def evidence(row, updates=None):
     model = [(q.strip(), kind) for kind in _labels if isinstance(ai, dict) and isinstance(ai.get(kind), list)
              for q in ai[kind][:20] if isinstance(q, str) and q.strip()]
     heading = events.qualifier(row['title'])
+    content = row['title'] + '\n' + row['body']
+    context = 'context' if events.caveat.search(content) else next((
+        reason for s in map(str.strip, _patterns['sentence'].split(content))
+        if s and not events.correction(s) and not events.parse(s) and (reason := events.qualifier(s))), None)
     for i, raw in enumerate((row['title'] + '\n' + row['body']).splitlines()):
         if _patterns['relation'].match(raw.strip()):
             yield raw.strip(), 'relation', 'rule'
@@ -35,9 +39,10 @@ def evidence(row, updates=None):
             if not sentence:
                 continue
             # Preserve previously reviewed, corrected or completed sentence keys.
-            reason = events.qualification(sentence, heading if i else None)
+            reason = events.qualification(sentence, context or (heading if i else None))
             units = [sentence] if (
-                sentence in locked or reason or events.conditional.search(sentence)
+                sentence in locked or reason or events.correction(sentence) or events.conditional.search(sentence)
+                or (events.parse(sentence) or ('',))[0] == 'returned'
                 or _kind(_labels, sentence) or sentence.endswith(('?', '？'))
             ) else _patterns['clause'].split(sentence)
             for part in units:

@@ -50,7 +50,7 @@ function removeItem(id){if(confirm(deleteMessage())){if(practice||!local)localTr
 function matches(q){let terms=q.toLowerCase().split(/\s+/).filter(Boolean);return data.filter(x=>terms.every(t=>[x.title,x.body,x.p,x.day,x.knowledge?.summary,...extract(x).people,...extract(x).items.map(y=>y.v)].join(' ').toLowerCase().includes(t)))}
 function search(){findOverlay()}
 let seq=0,legacyAgent=false
-async function run(q,list,txt,sag=false){let use=$('ai')?.checked,n=++seq;query=q;refs=list.map(x=>x.id);answer=txt||'没有匹配的本地记录';legacyAgent=true;page=3;render();scrollTo(0,0)
+async function run(q,list,txt,sag=false,localOnly=false){let use=!localOnly&&$('ai')?.checked,n=++seq;query=q;refs=list.map(x=>x.id);answer=txt||'没有匹配的本地记录';legacyAgent=true;page=3;render();scrollTo(0,0)
 if(local&&!practice&&(sag||use)){let base=answer;answer+='\n\n正在处理…';render();try{let r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q,ids:list.map(x=>x.id),rev,lang:globalThis.WSLocale.output('answer'),txt:txt.slice(0,16000),sag,use})});let v=await r.json();if(n!==seq)return;answer=[v.reply,base,v.evidence,v.error].filter(Boolean).join('\n\n')}catch{if(n!==seq)return;answer=base+'\n本地服务连接失败'}if(page===3)render()}}
 function ask(){return askAgent()}
 function report(n){let end=n===1&&page===0?day:today,start=n===7?date(-((new Date(today+'T12:00:00').getDay()+6)%7)):end
@@ -95,7 +95,8 @@ function pendingTasks(x){return extract(x).items.filter(y=>y.k==='todo'&&!y.done
 async function flip(id,n){
  let x=get(id),v=extract(x).items[n].v,s=new Set(x.closed||[])
  if(s.has(v))s.delete(v);else s.add(v)
- return save(data.map(y=>x===y?{...x,closed:[...s]}:y))
+ const check={quote:v,day:today,at:new Date().toISOString(),done:s.has(v)}
+ return save(data.map(y=>x===y?{...x,closed:[...s],checks:[...(x.checks||[]),check]}:y))
 }
 function changeDate(d){period="day";remember();day=d;recall();modal.close();nav(0)}
 function archive(p='',a='',b='',k='',q=''){
@@ -128,6 +129,7 @@ function normalize(rows){
  return rows.map(x=>{
  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||typeof x.day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time??''].every(v=>typeof v==='string'))throw Error()
  const k=x.knowledge
+ if(x.checks!=null&&(!Array.isArray(x.checks)||x.checks.some(r=>!r||typeof r.quote!=='string'||typeof r.done!=='boolean'||!/^\d{4}-\d\d-\d\d$/.test(r.day)||!Number.isFinite(Date.parse(r.at)))))throw Error()
  if(x.activation!=null&&(!x.parent||![x.activation.version,x.activation.offset,x.activation.length].every(Number.isSafeInteger)||x.activation.version<1||x.activation.offset<0||x.activation.length<1))throw Error()
  if(x.eventLinks!=null&&(!Array.isArray(x.eventLinks)||x.eventLinks.some(b=>!b||![b.text,b.id].every(s=>typeof s==='string')||![b.version,b.offset,b.length].every(Number.isSafeInteger)||b.version<1||b.offset<0||b.length<1)))throw Error()
  if(x.ignoredEvents!=null&&(!Array.isArray(x.ignoredEvents)||x.ignoredEvents.some(v=>typeof v!=='string')))throw Error()

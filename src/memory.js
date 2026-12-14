@@ -36,7 +36,7 @@ function workMemory(rows, today, domain) {
    }
   }
   info.items.forEach((o,n)=>{
-   const source={...ref(x,o.v,n),origin:o.origin},state=status(x,o.v)
+   const source={...ref(x,o.v,n),origin:o.origin,workId:o.workId},state=status(x,o.v)
    if(o.k==='decision'){
     const decision={...source,state}
     if(state==='withdrawn'||state==='stale'){
@@ -60,6 +60,15 @@ function workMemory(rows, today, domain) {
  for(const event of view.events)projects.get(event.source.x.p).events.push(event)
  for(const p of projects.values()){
   p.events.reverse()
+  for(const x of p.notes){
+   const items=extract(x).items
+   for(const c of x.checks||[]){
+    const n=items.findIndex(o=>o.k==='todo'&&o.v===c.quote)
+    if(n<0||c.day>today)continue
+    p.events.push({source:ref(x,c.quote,n),type:c.done?'checked':'unchecked',status:'manual',workId:items[n].workId,day:c.day,at:c.at})
+   }
+  }
+  p.events.sort((a,b)=>(b.day||b.source.x.day).localeCompare(a.day||a.source.x.day)||(b.at||'').localeCompare(a.at||''))
   p.review=[]
   p.reviewAlerts=new Map()
   for(const event of p.events){
@@ -134,8 +143,8 @@ function projectAnswer(project,today,kind,filter=''){
  const needle=filter.trim().normalize('NFKC').toLowerCase()
  const matches=s=>s.v.normalize('NFKC').toLowerCase().includes(needle)
  const result=[]
- function add(source,state,when='',related=null,before=''){
-  if(matches(source)||(related&&matches(related)))result.push({source,state,when,related,before})
+ function add(source,state,when='',related=null,before='',changed=''){
+  if(matches(source)||(related&&matches(related)))result.push({source,state,when,related,before,changed})
  }
  const day=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10)
  if(kind==='tasks'||kind==='week'||kind==='overdue'){
@@ -150,13 +159,17 @@ function projectAnswer(project,today,kind,filter=''){
  }else if(kind==='changes'||kind==='progress'){
   const start=day(-6)
   for(const e of project.events){
+   if(e.status==='manual'){
+    if(kind!=='progress'||e.day>=start)add(e.source,e.type,'',null,'',e.day)
+    continue
+   }
    if(e.status!=='applied'&&e.status!=='activated')continue
    const activated=e.status==='activated'
    const source=activated?e.target:e.source
    if(kind==='progress'&&source.x.day<start)continue
    add(source,activated?'activated':e.type,e.when,activated?e.source:e.target,e.before)
   }
-  result.sort((a,b)=>b.source.x.day.localeCompare(a.source.x.day))
+  result.sort((a,b)=>(b.changed||b.source.x.day).localeCompare(a.changed||a.source.x.day))
  }else if(kind==='decisions'){
   for(const d of project.decisions)if(d.state==='confirmed')add(d,'confirmed')
  }else if(kind==='risks'){

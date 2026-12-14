@@ -44,3 +44,10 @@ for(const body of ['用户手写',doc.body.replace('核对清单','手写修正'
 assert.ok(run([doc,{...doc,id:'two'},source]).conflict)
 assert.equal(run([source,{...doc,curated:undefined}]).doc,undefined)
 console.log('Wiki plans, versioning, changed sources, hand edits and review states OK')
+
+const earlier={...source,title:'Notes',body:'明天提交审图报告'}
+const delay={...earlier,id:'delay',day:'2026-12-02',body:'审图报告延期至周五'}
+const view=ontology.replayEvents([earlier,delay],delay.day)
+const highlights=plan([earlier,delay],'FAQ','zh',view.extract,status)
+assert.equal(highlights.next.entries[0].workId,view.events[0].workId)
+assert.match(highlights.body,/2026-12-04/)

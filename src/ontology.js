@@ -96,6 +96,7 @@ function capture(x){
  const r=capturePatterns
  const saved=[...new Set([...corrections.keys(),...reviewed,...closed])]
  const heading=engine.qualifier(x.title)
+ const context=engine.caveat.test(t)?'context':t.split(r.sentence).map(s=>s.trim()).filter(s=>s&&!engine.correction(s)&&!engine.parse(s)).map(engine.qualifier).find(Boolean)
  function consume(v,reason){
   if(!v||seen.has(v))return
   seen.add(v);parts.push(v)
@@ -133,8 +134,8 @@ function capture(x){
   if(r.relation.test(raw.trim())){consume(raw.trim());continue}
   for(const part of raw.split(r.sentence)){
    const s=part.trim()
-   const reason=engine.qualification(s,line&&heading)
-   if(locked(s)||reason||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s,reason)
+   const reason=engine.qualification(s,context||(line&&heading))
+   if(locked(s)||reason||engine.correction(s)||engine.parse(s)?.type==='returned'||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s,reason)
    else for(const unit of s.split(r.clause))consume(unit.trim())
   }
  }
@@ -234,7 +235,7 @@ function createIndex(){
  const memo=new Map()
  return function index(rows,now,view=replayEvents(rows,now)){
   const pages=new Map(),tasks=[],meetings=[],stale=[],changes=[],seen=new Set()
-  const list=rows.filter(x=>!x.wiki).sort((a,b)=>(b.day+b.time).localeCompare(a.day+a.time))
+  const list=rows.filter(x=>!x.wiki&&x.day<=now).sort((a,b)=>(b.day+b.time).localeCompare(a.day+a.time))
   function pageFor(type,name,person){
    const key=type+':'+(person?.key||name)
    if(!pages.has(key))pages.set(key,{key,type,name,person,notes:[],facts:new Map(),metrics:new Map()})
@@ -281,4 +282,27 @@ function createIndex(){
   return {pages:[...pages.values()],tasks:tasks.sort((a,b)=>(a.when||'z').localeCompare(b.when||'z')),meetings:meetings.sort((a,b)=>a.when.localeCompare(b.when)),stale,changes}
  }
 }
-if(typeof module!=='undefined')module.exports={replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
+// Reconstruct from eligible prior entries, then filter the changes shown.
+// The original notes remain available locally but are never added to a model request.
+function periodWork(rows,start,end,project,today){
+ const cutoff=end<today?end:today
+ const pool=rows.filter(x=>!x.wiki&&x.day<=cutoff&&(!project||x.p===project))
+ const view=replayEvents(pool,cutoff),tasks=[],changes=[]
+ const touched=new Set()
+ for(const e of view.events){
+  if(e.source.x.day>=start&&e.status==='applied'&&e.workId)touched.add(e.workId)
+ }
+ for(const x of pool){
+  for(const [n,o] of view.extract(x).items.entries()){
+   if(o.k!=='todo')continue
+   for(const c of x.checks||[]){
+    if(c.quote!==o.v||c.day<start||c.day>cutoff)continue
+    changes.push({...c,x,workId:o.workId})
+    touched.add(o.workId)
+   }
+   if(!o.done&&(x.day>=start||touched.has(o.workId)))tasks.push({...o,x,n,carry:x.day<start})
+  }
+ }
+ return {...view,tasks,changes}
+}
+if(typeof module!=='undefined')module.exports={periodWork,replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}

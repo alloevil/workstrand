@@ -76,9 +76,10 @@ export function Home({w}:Props){
  const first=daily&&!w.practice&&!w.rows.length
  const single=daily&&!w.practice&&logs.length===1&&list.length===1
  const days=[...new Set<string>(list.map((x:any)=>x.day))]
- const getFacts=daily?w.extract:w.replayEvents(list,b<today?b:today).extract
+ const scope=daily?null:w.periodWork(logs,a,b,w.periodProject,today)
+ const getFacts=daily?w.extract:scope.extract
  const facts=(daily?logs:list).flatMap((x:any)=>getFacts(x).items.map((o:any,n:number)=>({...o,x,n})))
- const tasks=facts.filter((o:any)=>o.k==='todo'&&!o.done),decisions=facts.filter((o:any)=>o.k==='decision')
+ const tasks=daily?facts.filter((o:any)=>o.k==='todo'&&!o.done&&o.x.day<=today):scope.tasks,decisions=facts.filter((o:any)=>o.k==='decision')
  const weekStart=w.bounds(day,'week')[0],week=Array.from({length:7},(_,j)=>w.shift(weekStart,j))
  const I=(k:string)=><Icon w={w} k={k}/>
  const current=period==='month'?t('本月','This month'):period==='week'?t('本周','This week'):t('今天','Today')
@@ -101,7 +102,7 @@ export function Home({w}:Props){
  },[text,inProject])
  const stamp=(d:string)=>w.shortDate(d,{year:'numeric',month:'short',day:'numeric'})
  const panel=(title:string,items:any[])=> <div className="card"><div className="row"><h2 className="grow">{title} <span className="count">{items.length}</span></h2>{daily&&<button className="link" onClick={()=>w.archive('','','','todo')}>{t('全部','All')}</button>}</div>
- {items.slice(0,daily?5:items.length).map(o=><div className="quickTask" key={o.x.id+o.n}>{o.k==='todo'?<label><input type="checkbox" checked={false} onChange={()=>w.taskFlip(o.x.id,o.n)}/>{o.v}</label>:<p>{o.v}</p>}<button className="link" onClick={()=>w.trace(o.x.id,o.n)}>{o.x.p} · {o.x.day}</button></div>)}{!items.length&&<small>{t('暂无内容','Nothing here yet')}</small>}</div>
+ {items.slice(0,daily?5:items.length).map(o=><div className="quickTask" key={o.x.id+o.n}>{o.k==='todo'&&daily?<label><input type="checkbox" checked={false} onChange={()=>w.taskFlip(o.x.id,o.n)}/>{o.v}</label>:<p>{o.v}{o.carry&&<small> · {t('上期转入','Carried over')}</small>}{o.when&&' → '+o.when}</p>}<button className="link" onClick={()=>w.trace(o.x.id,o.n)}>{o.x.p} · {o.x.day}</button></div>)}{!items.length&&<small>{t('暂无内容','Nothing here yet')}</small>}</div>
  return <div className="journal"><div className="row"><h1 className="grow">{t('工作日志','Work log')}</h1><div className="switcher">{['day','week','month'].map((m,i)=><button className={period===m?'chosen':''} key={m} onClick={()=>w.goPeriod(m)}>{[t('日','Day'),t('周','Week'),t('月','Month')][i]}</button>)}</div></div>
  <div className="row periodNav"><button className="pickDate" aria-label={t('选择日期或范围','Pick a date or range')} aria-expanded={picker} onClick={()=>toggle(!picker)}>{I('day')}{daily?stamp(day):period==='month'?w.shortDate(day,{year:'numeric',month:'long'}):stamp(a)+' – '+stamp(b)} ⌄</button><div className="grow"/><div className="row moves"><button className="line" aria-label={t('上一时段','Previous period')} onClick={()=>w.turnPeriod(-1)}>{I('left')}</button><button className="line" onClick={()=>w.goPeriod(period==='range'?'day':period,today)}>{current}</button><button aria-label={t('下一时段','Next period')} className="line" onClick={()=>w.turnPeriod(1)}>{I('right')}</button></div></div>
  {picker&&<Picker w={w} initial={day} change={(l,r,m)=>m==='range'?w.selectRange(l,r):w.goPeriod(m,l)}/>}

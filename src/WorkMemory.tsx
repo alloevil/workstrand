@@ -75,6 +75,8 @@ export function FocusList({w}:Props){
 }
 
 export const eventLabels=(t:any):Record<string,string>=>({
+ corrected:t('已更正完成状态','Completion retracted'),returned:t('已退回，期限待定','Returned for revision'),
+ checked:t('手动完成','Checked'),unchecked:t('撤销勾选','Unchecked'),
  rescheduled:t('调整期限','Rescheduled'),resolved:t('风险解除','Risk resolved'),
  completed:t('任务完成','Task completed'),cancelled:t('任务取消','Task cancelled'),
  reopened:t('重新开启','Task reopened'),unverified:t('消息待核实','Unverified report'),conditional:t('等待条件','Waiting for a condition')
@@ -82,6 +84,7 @@ export const eventLabels=(t:any):Record<string,string>=>({
 function EventHistory({w,events}:{w:any,events:any[]}){
  const t=w.word, labels=eventLabels(t)
  const states:Record<string,string>={
+  manual:t('手动操作','Manual action'),
   activated:t('已转为待办','Task created'),
   stale:t('原记录已变更，请重新关联','Source changed. Relink to continue.'),
   conflict:t('同时出现冲突，请忽略有误的事件','Conflicting updates. Ignore the incorrect event.'),
@@ -104,9 +107,10 @@ function EventHistory({w,events}:{w:any,events:any[]}){
  function card(e:any){
   const {source,target}=e
   const alert=w.memory.projects.get(source.x.p)?.reviewAlerts.get(e)
-  return <div className="memoryFact" ref={e===selected?active:undefined} tabIndex={-1} key={JSON.stringify([source.x.id,source.v])}>
-   <div className="bar"><b>{labels[e.type]}</b><small>{e.reason&&reasons[e.reason]+' · '}{states[e.status]}</small></div>
+  return <div className="memoryFact" ref={e===selected?active:undefined} tabIndex={-1} key={JSON.stringify([source.x.id,source.v,e.at])}>
+   <div className="bar"><b>{labels[e.type]}</b>{e.day&&<small>{e.day}</small>}<small>{e.reason&&reasons[e.reason]+' · '}{states[e.status]}</small></div>
    <p>{source.v}</p><Evidence w={w} source={source}/>
+   {e.workId&&<small>{t('工作项','Item')} · {e.workId.split(':')[0].slice(-6)+'/'+e.workId.slice(-8)}</small>}
    {target&&<div className="memoryCompare">
     <small>{e.status==='activated'?t('新待办','New task'):t('关联原文','Linked entry')}</small><p>{target.v}</p><Evidence w={w} source={target}/>
    </div>}
@@ -196,8 +200,8 @@ function ProjectQuestions({w,p}:Props&{p:string}){
   </div>
   <p className="sub" role="status">{results.length?t('匹配记录 ','Matching entries ')+results.length:t('未找到匹配依据。可调整问题或关键词。','No matching evidence. Try a different question or keyword.')}</p>
   {kind==='owners'&&w.memory.projects.get(p).owners.some((r:any,i:number,a:any[])=>r.name!==a[0].name)&&<p>{t('有多位负责人同时生效，请核对任期。','Multiple owners overlap. Check their effective dates.')}</p>}
-  {results.slice(0,limit).map(({source,state,when,related,before}:any,i:number)=><div className="memoryFact" key={i}>
-   <div className="bar"><b>{names[state]}</b>{when&&<small>{before&&before+' → '}{when}</small>}<Evidence w={w} source={source}/></div>
+  {results.slice(0,limit).map(({source,state,when,related,before,changed}:any,i:number)=><div className="memoryFact" key={i}>
+   <div className="bar"><b>{names[state]}</b>{changed&&<small>{changed}</small>}{when&&<small>{before&&before+' → '}{when}</small>}<Evidence w={w} source={source}/></div>
    <p>{source.v}</p>
    {related&&<div className="memoryCompare"><p>{related.v}</p><Evidence w={w} source={related}/></div>}
    {kind==='review'&&<button className="line" onClick={()=>w.reviewEvent(source)}>{t('核对事件','Review event')}</button>}
@@ -215,6 +219,7 @@ export function MemoryPage({w,p}:Props&{p:string}){
   return <div key={JSON.stringify([o.x.id,o.v])} className="memoryFact">
    <p>{o.v}</p><div className="bar">
     <Evidence w={w} source={o}/>
+    {o.workId&&<small>{t('工作项','Item')} · {o.workId.split(':')[0].slice(-6)+'/'+o.workId.slice(-8)}</small>}
     {o.state&&<button className="line" onClick={()=>w.decisionForm(o.x.id,o.n)}>{w.decisionLabel(o.state)}</button>}
     {o.when&&<small>{t('到期 ','Due ')}{o.when}</small>}
     {o.start&&<small>{t('计划周起始日 ','Week of ')}{o.start}</small>}
