@@ -1,0 +1,18 @@
+{
+  "sentence": "[\\n。！；;]|(?<=[.!?])\\s+",
+  "clause": "[，,]\\s*(?=(?:暂时放弃|优先推进|暂缓|改为|决定|确定采用|计划|下一步|明天|后天|下周|周[一二三四五六日]|今天要|需要|请|待办|风险|已完成|无需|不需要|we (?:postponed|prioritized|switched to|will|decided|agreed|chose)|we'll|tomorrow|next week|by (?:mon|tue|wed|thu|fri|sat|sun)|follow up|todo:|risk:))",
+  "relation": "^(?:关系|關係|relation|依赖|依賴|depends on|负责人|負責人|owner|归属|team|阶段|階段|phase)\\s*[:：]",
+  "exclude": "尚未确定|没必要|不再需要|尚未达成一致|暂不决定|还没确定|未作决定|计划已取消|已跟进|已提交|已交付|\\b(?:we (?:didn't|haven't) (?:decide|agree)|we will not|we won't|we don't need to|no longer need to|undecided|resolved|completed)\\b|尚未决定|还没决定|未确定|未决定|没有决定|没决定|未达成一致|尚无结论|无需|不需要|不用再|是否|考虑是否|已取消|已经完成|已完成|已解决|尚在讨论|[？?]$|^(?:[-*]\\s*)?\\[x\\]|\\b(?:not (?:yet )?decided|no decision|no action|no need|not required|already completed|did not decide|haven't decided|still discussing|cancelled|canceled)\\b|^(?:completed|done)\\b",
+  "labels": {
+    "decision": "^(?:[-*]\\s*)?(?:决定|決定|决策|決策|结论|結論|decision|결정|entscheidung|décision|decisión)\\s*[:：]",
+    "todo": "^(?:[-*]\\s*)?(?:\\[ \\]|(?:待办|待辦|任务|任務|todo|to-do|task|action item|タスク|할 일|aufgabe|à faire|tarea)\\s*[:：])",
+    "risk": "^(?:[-*]\\s*)?(?:风险|風險|阻塞|问题|問題|risk|リスク|위험|risiko|risque|riesgo)\\s*[:：]",
+    "insight": "^(?:[-*]\\s*)?(?:经验|經驗|lesson|insight|教訓|교훈|erkenntnis|leçon|lección)\\s*[:：]"
+  },
+  "signals": {
+    "decision": "决定|决策|敲定|确定采用|达成一致|结论|最终采用|确认采用|明确采用|定为|同意采用|优先推进|暂时放弃|暂缓|改为|\\b(?:decided|agreed to|we chose|we agreed|we switched to|we postponed|we prioritized)\\b",
+    "risk": "风险|阻塞|卡点|未解决|延期|问题[:：]|瓶颈|\\b(?:risk|blocked|blocker|delay)\\b",
+    "todo": "^把[^，。！？]{1,30}(?:发给|交给|提交给)|待办|承诺|答应|截止|下一步|跟进|计划(?!书|表)|需要|明天|下周|后天|周[一二三四五六日](?:前|要|联系|约|复测|确认|提交|交付|完成)|\\b(?:to[- ]?do|next step|follow up|promised to|due by|we need to|we will|we'll|i will|i'll|i need to|please (?:send|review|call|check))\\b",
+    "insight": "经验|教训|复盘|注意事项|解决方案|根因|心得|踩坑|\\b(?:lesson|insight|learned|root cause)\\b"
+  }
+}

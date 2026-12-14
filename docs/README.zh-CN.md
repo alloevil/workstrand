@@ -4,23 +4,26 @@
 
 <p align="center">
   <a href="../README.md">English</a> · <strong>简体中文</strong> &nbsp; | &nbsp;
+  <a href="https://alloevil.github.io/workstrand/?lang=zh"><b>在线体验</b></a> ·
   <a href="https://github.com/alloevil/workstrand/releases/latest">下载</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="GUIDE.zh-CN.md">使用指南</a> ·
   <a href="versions/V16.md#work-ontology-api-and-sdk">Python SDK 与 MCP</a>
 </p>
 
-**为什么从测试全部页面改成先测常见问题页？** 事脉按项目整理工作日志、决定和后续进展。打开内置示例的时间线，就能看到团队因文章分类尚未统一而缩小了测试范围。点开任一决定，都能回到当时的原文。
+**昨天决定了什么，今天该跟进谁？** 事脉在本地整理工作日志。用日常语言记下进展，保存前就能核对项目、决定和待办。每条提醒都能回到原文。
 
-![示例时间线保留了原测试计划、撤回原因和先测试常见问题页的替代决定。](images/decision-zh.png)
+[打开中文演示](https://alloevil.github.io/workstrand/?lang=zh) · [查看完整案例和评测](MEMORY.md#中文)
+
+![在演示中输入一条日志，核对提取结果，完成待办，再从项目记忆回看原文。](images/memory.gif)
 
 ## 快速开始
 
 1. [下载源码 ZIP](https://github.com/alloevil/workstrand/archive/refs/heads/main.zip) 并完整解压。
 2. 用允许本地存储的浏览器打开 `dist/index.html`。无需安装软件或接入模型。
-3. 点「看决策示例」打开上图的时间线。点「查看原文」核对记录，点「返回我的工作区」退出临时示例。
+3. 点「体验今日关注」进入临时示例，再点「项目记忆」查看 AI+CAD。点日期回看原文。在线演示仅供虚构数据使用，刷新后重置。
 
-日常使用建议从[发布页](https://github.com/alloevil/workstrand/releases/latest)下载适合自己的版本。
+下列[发布包](https://github.com/alloevil/workstrand/releases/latest)适合日常使用。体验最新功能请使用上方源码或在线演示。
 
 | 版本 | 启动方式 |
 | --- | --- |

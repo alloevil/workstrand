@@ -42,6 +42,12 @@ seed.push(...[
   {...event,at:date(-5)+'T10:00:00',state:'withdrawn',reason,replacedBy:'trial-b'}]},
   {...base,id:'trial-b',day:date(-5),title:next,body:reason,parent:'trial-a',replaces:{id:'trial-a',quote:prev}})
 }
+seed.push(...[
+ ['scope',-18,word('图纸评审启动','Drawing review kickoff'),word('与机械部讨论了 AI+CAD，先梳理图纸检查项。','We mapped drawing checks with the design team.')],
+ ['scope2',-10,word('首轮试点','First pilot'),word('决定：优先推进自动标注。','Decision: We prioritized automatic dimensioning.')],
+ ['scope3',-3,word('试点范围调整','Pilot scope review'),word('暂缓自动标注，优先推进智能审图，明天联系示例科技确认样本。','We postponed automatic dimensioning, we prioritized drawing review. TODO: Confirm the samples tomorrow.')],
+ ['scope4',0,word('样本核对','Sample audit'),word('已核对首批样本。风险：两份图纸缺少公差。','Reviewed the first batch. Risk: Two drawings have missing tolerances.')]
+].map(([id,n,title,body])=>({id,p:'AI+CAD',title,body,time:'10:00',day:date(n),wiki:false,demo:true})))
 const indexNotes=createIndex()
 let knowledge,priorRows,indexDate,inDemo,topic='',topicType='',topicQuery=''
 function refreshIndex(){

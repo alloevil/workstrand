@@ -21,7 +21,9 @@ catalog=json.loads((src/'en.json').read_text(encoding='utf8'))
 en=transform(body,catalog)
 left=[l[:80] for l in en.splitlines() if not keep(l) and re.search('[一-龥]',l.replace('中文',''))]
 if left: raise ValueError('Missing English translation: '+str(left))
-extra='\n'.join((src/name).read_text(encoding='utf8') for name in ['ontology.js','interactions.js','decisions.js','intelligence.js','bridge.js'])
+extra='\n'.join((src/name).read_text(encoding='utf8') for name in ['ontology.js','memory.js','interactions.js','decisions.js','intelligence.js','bridge.js'])
+policy=(base/'backend/capture.json').read_text(encoding='utf8')
+extra='globalThis.workstrandCapture='+json.dumps(json.loads(policy),ensure_ascii=False)+';\n'+extra
 body=body.replace('\ninit()','\n'+extra+'\ninit()')
 en=en.replace('\ninit()','\n'+extra+'\ninit()')
 from workstrand import analyze

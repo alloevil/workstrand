@@ -4,23 +4,26 @@
 
 <p align="center">
   <strong>English</strong> · <a href="docs/README.zh-CN.md">简体中文</a> &nbsp; | &nbsp;
+  <a href="https://alloevil.github.io/workstrand/"><b>Try the demo</b></a> ·
   <a href="https://github.com/alloevil/workstrand/releases/latest">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/GUIDE.md">Guide</a> ·
   <a href="docs/versions/V16.md#work-ontology-api-and-sdk">Python SDK &amp; MCP</a>
 </p>
 
-**Why did we narrow the test to the FAQ?** Workstrand is a local-first journal that keeps project notes, decisions and follow-ups together. In the built-in demo, the team dropped a site-wide test because article categories varied. Open either decision to read the original entry.
+**What did we decide yesterday, and who needs a follow-up today?** Workstrand is a local-first journal. Write in plain language, check the suggested project, decisions and tasks, then follow each reminder back to the original note.
 
-![The demo timeline shows the withdrawn plan, its reason and the replacement decision to test the FAQ first.](docs/images/decision-en.png)
+[Open a fictional workspace](https://alloevil.github.io/workstrand/) · [Walk through the case and inspect the evaluation](docs/MEMORY.md)
+
+![Capture a note, check the suggested task, complete a follow-up and open the original entry from project memory.](docs/images/memory.gif)
 
 ## Quick start
 
 1. [Download the source ZIP](https://github.com/alloevil/workstrand/archive/refs/heads/main.zip) and extract it.
 2. Open `dist/index.html` in a browser with local storage enabled. No installation or AI model required.
-3. Select **View demo** to open the timeline above. Choose **Open source** on a decision, then **My workspace** to leave the temporary demo.
+3. Choose **Try daily focus**, then **Project memory** to explore AI+CAD. Select a date to see the source. Use fictional data only in the online demo. Reload to reset it.
 
-For daily use, choose a [release](https://github.com/alloevil/workstrand/releases/latest) for your computer.
+For daily use, choose a [release](https://github.com/alloevil/workstrand/releases/latest). Use the source ZIP or live demo for the newest features.
 
 | Edition | Start |
 | --- | --- |

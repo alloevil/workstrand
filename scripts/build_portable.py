@@ -17,6 +17,8 @@ files = [
     'workstrand.py',
     # backend
     'backend/__init__.py',
+    'backend/capture.json',
+    'backend/capture.py',
     'backend/deepfusion.py',
     'backend/fusion.py',
     'backend/intelligence.py',

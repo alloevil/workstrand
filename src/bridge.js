@@ -59,9 +59,26 @@ function desk(){
  const key='workstrand.trash'
  const trash=()=>practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
  mount=window.WorkstrandUI.mount(center,{
+  memory:page===0||page===4?workMemory(rows,today,{extract,dueDate,relativeDay,status:decisionStatus}):null,
+  rateReminder:async (alert,useful)=>{
+   const note=alert.source.x
+   if(busy||sandbox!==practice||revision!==rev||get(note.id)!==note)return false
+   const ratings=(note.ratings||[]).filter(r=>r.id!==alert.id)
+   if(alert.useful!==useful)ratings.push({id:alert.id,day:today,useful})
+   return save(data.map(x=>x===note?{...x,ratings}:x))
+  },
+  reminder:async (alert,until)=>{
+   const note=alert.source.x
+   if(busy||sandbox!==practice||revision!==rev||get(note.id)!==note)return false
+   const reminders=(note.reminders||[]).filter(r=>r.id!==alert.id)
+   if(until)reminders.push({id:alert.id,until})
+   const ok=await save(data.map(x=>x===note?{...x,reminders}:x))
+   if(ok)tip(until?word('已移至稍后查看','Moved to set aside'):word('提醒已恢复','Reminder restored'))
+   return ok
+  },
   ...journalState(rows),impactExample:globalThis.impactExample?.[uiLocale.startsWith('zh')?'zh':'en'],language:globalThis.WSLocale,page,args,rev:revision,here,model,config:here?runtimeState:{},today,word,decisionLabel,decisionStatus,decisionForm,
   checked,topicName,reportArchive,category,taskFlip,reviewChange,allKinds,resolveName,snapshotTopic,downloadTopic,modelDraft,
-  topicKey:topic,chooseTopic:key=>{topic=key},hosted:!local&&!standalone,
+  topicKey:topic,chooseTopic:key=>{topic=key},publicDemo:!!globalThis.workstrandDemo,hosted:!globalThis.workstrandDemo&&!local&&!standalone,
   openFeature:(n,opts,demo)=>{
     if(demo&&!practice)switchWorkspace()
     if(n===4)return book(practice?demoProject:undefined,opts.tab)

@@ -21,3 +21,5 @@ Workstrand-check.json
 Workstrand-OWL-*.json
 *.wsbackup
 dist/*.zip
+
+dist/demo/

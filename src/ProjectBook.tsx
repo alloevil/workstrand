@@ -1,3 +1,4 @@
+import {MemoryPage} from './WorkMemory'
 import React,{useState} from 'react'
 import {line,type Plan} from './curation'
 
@@ -58,9 +59,9 @@ export function ProjectBook({w,rows,p,choices,summary}:{w:any,rows:any[],p:strin
   <div className="deskCols bookDesk"><div>
   <div className="card mutedPaper"><div className="row wrap"><h2 className="grow">{name(p)}</h2><button className="link" onClick={()=>w.projectHistory('')}>{t('查看历史','History')}</button></div>
   <div className="bar">{[['timeline',list.length],['decision',facts.filter(a=>a.k==='decision').length],['todo',tasks.length],['risk',facts.filter(a=>a.k==='risk').length]].map(([k,v])=><button className="line" key={k} onClick={()=>show(String(k))}>{k==='todo'?t('待办中','Open tasks'):k==='timeline'?t('记录','Entries'):w.allKinds[k]} · {v}</button>)}</div></div>
-  <div className="bar signalFilters"><button aria-pressed={tab==='maintain'} className={tab==='maintain'?'active':'line'} onClick={()=>show('maintain')}>{t('维护 Wiki','Maintain Wiki')}{changed?' · '+(conflict?t('需检查','Check'):added.length+removed.length):''}</button>
+  <div className="bar signalFilters"><button className={tab==='memory'?'active':'line'} aria-pressed={tab==='memory'} onClick={()=>show('memory')}>{t('项目记忆','Project memory')}</button><button aria-pressed={tab==='maintain'} className={tab==='maintain'?'active':'line'} onClick={()=>show('maintain')}>{t('维护 Wiki','Maintain Wiki')}{changed?' · '+(conflict?t('需检查','Check'):added.length+removed.length):''}</button>
   {Object.keys(w.allKinds).map(k=><button key={k} aria-pressed={tab===k} className={tab===k?'active':''} onClick={()=>show(k)}>{w.allKinds[k]}</button>)}</div>
-  {tab==='maintain'?<>{maint}<Revision w={w} docs={docs.filter(x=>p&&x.p===p&&!x.curated)} entries={next.entries}/></>:['timeline','progress'].includes(tab)?<>
+  {tab==='memory'?<MemoryPage w={w} p={p}/>:tab==='maintain'?<>{maint}<Revision w={w} docs={docs.filter(x=>p&&x.p===p&&!x.curated)} entries={next.entries}/></>:['timeline','progress'].includes(tab)?<>
    {!list.length&&<p>{t('该项目暂无记录。','No records in this project.')}</p>}
    {list.map(x=><article className="card" key={x.id}><div className="bar"><small>{x.day} · {x.time}</small>{ids.has(x.parent)&&<button className="link" onClick={()=>w.source(x.parent)}>{t('接续','Follows')} · {ids.get(x.parent).title}</button>}</div>
    <h3>{x.title}</h3><p className="bookText">{tab==='progress'?w.extract(x).summary:x.knowledge?.summary||x.body}</p><div className="bar">{link(x)}<button className="line" onClick={()=>w.follow(x.id)}>{t('补充后续','Follow up')}</button></div></article>)}</>:<>

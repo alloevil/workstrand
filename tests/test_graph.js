@@ -4,7 +4,7 @@ const html=fs.readFileSync('dist/index.html','utf8')
 for(const lang of ['en','zh']){
  const code=html.split('id="'+lang+'-app">')[1].split('</script>')[0]
  const source=fs.readFileSync('src/ontology.js','utf8')
- const ctx={}
+ const ctx={workstrandCapture:require('../backend/capture.json')}
  vm.runInNewContext(source,ctx)
  let note={id:'n1',title:'评审 @甲',body:'决定先试验。TODO: Call @EditorA. Risk: Delay.',p:'P'}
  const info=ctx.extract(note)
@@ -67,7 +67,7 @@ for (const lang of ['zh','en']) {
  const script=html.split('id="'+lang+'-app">')[1].split('</script>')[0]
  const fill=script.slice(script.indexOf('function fillExample()'),script.indexOf('function follow(id)'))
  const guess=script.slice(script.indexOf('function guess(t)'),script.indexOf('function pendingTasks'))
- const ctx={draft:'',project:'',linked:'',projects:()=>[],word:(zh,en)=>lang==='zh'?zh:en,
+ const ctx={workstrandCapture:require('../backend/capture.json'),draft:'',project:'',linked:'',projects:()=>[],word:(zh,en)=>lang==='zh'?zh:en,
   $:()=>({focus(){},dispatchEvent(){}}),remember(){},Event:class {}}
  vm.runInNewContext(fs.readFileSync('src/ontology.js','utf8')+'\n'+guess+fill,ctx)
  ctx.fillExample()

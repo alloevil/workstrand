@@ -6,7 +6,7 @@ function detectLanguage(raw){
  const code=tag.split('-')[0]
  return Object.hasOwn(names,code)?code:'en'
 }
-const selected=detectLanguage(localStorage.getItem('workstrand.language')||navigator.language)
+const selected=detectLanguage(localStorage.getItem('workstrand.language')||(globalThis.workstrandDemo?'en':navigator.language))
 const english=selected!=='zh'
 const uiLocale=selected==='zh'?'zh-CN':selected==='en'?'en-US':selected
 const localeTable=catalogs[selected]||{}
