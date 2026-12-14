@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import re
 import urllib.request
-import memory_engine as memory
+from backend import memory_engine as memory
 
 SCHEMA = "workstrand/ontology-1"
 BASE = {"dependsOn": "dependency", "owner": "single", "phase": "single"}
