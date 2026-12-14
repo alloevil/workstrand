@@ -28,7 +28,7 @@ seed.push(...[
  ['variant-b',-10,word('内容归档','Archive'),word('复查入库规范','Check intake rules'),word('风险：样本标签标准不统一。','Risk: Sample labels follow different standards.')],
  ['supply',-10,word('内容归档','Archive'),word('交付要求','Delivery requirements'),word('厂商：示例供应商。\n风险：活动资料离线时无法下载。\n经验：交付前核对离线清单。','Vendor: Acme; Risk: Event files unavailable offline. Lesson: Check the offline manifest.')],
  ['guide-pack',-4,demoProject,word('试点准备','Pilot preparation'),word('风险：活动资料离线时无法下载。\n经验：交付前核对离线清单。','Risk: Event files unavailable offline. Lesson: Check the offline manifest.')],
- ['review3',-12,word('内容归档','Archive'),word('补充样本','Add samples'),word('待办：明天复核样本。','TODO: Check samples tomorrow.')]
+ ['review3',-16,word('内容归档','Archive'),word('补充样本','Add samples'),word('待办：明天复核样本。','TODO: Check samples tomorrow.')]
 ].map(([id,n,p,title,body])=>({id,day:date(n),time:'11:00',p,title,body,demo:true,wiki:false})))
 // Fictional review trail; the two directions of a replacement must agree.
 {
@@ -44,6 +44,10 @@ seed.push(...[
 }
 seed.push(...[
  ['delivery-alias',-6,word('交付简称','Delivery shorthand'),word('别名：小示 = 示例科技','Alias: SC = SampleCo')],
+ ['report-start',-10,word('首版约定','Initial agreement'),word('示例科技承诺','SampleCo promised to send the review report by ')+date(-6)+word('提供复核报告。','.')],
+ ['report-shift',-8,word('调整交期','Revised delivery'),word('复核报告改到','The review report was moved to ')+date(-4)+word('。','.')],
+ ['review-chain',-4,word('评审依赖','Review dependencies'),word('依赖：技术评审 | 复核报告\n依赖：试点排期 | 技术评审','Depends on: Technical review | Review report\nDepends on: Pilot scheduling | Technical review')],
+ ['today-report',0,word('验收材料','Acceptance material'),word('待办：今天提交验收报告。','TODO: Submit the acceptance report today.')],
  ['vendor-promise',-5,word('交付约定','Delivery plan'),word('示例科技说','SampleCo said they will send the review report by ')+date(-2)+word('前会把复核报告发我。','.')],
  ['blocked-work',-4,word('验证暂停','Validation paused'),word('尺寸验证因标注样本不足暂停。','Dimension validation is blocked by missing annotation samples.')],
  ['supply',0,word('补充样本','Additional samples'),word('标注样本已补齐。','Annotation samples are ready.')],

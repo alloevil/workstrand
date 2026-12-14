@@ -1,5 +1,6 @@
 // Rebuild from live, scoped notes. No reminder or summary can overwrite a source.
 function workMemory(rows, today, domain) {
+ const attention=typeof module!=='undefined'?require('./attention'):{analyzeAttention,orderAttention}
  const {dueDate,relativeDay,status}=domain
  const view=domain.view||(typeof module!=='undefined'?require('./ontology').replayEvents:replayEvents)(rows,today)
  const {extract}=view
@@ -17,12 +18,14 @@ function workMemory(rows, today, domain) {
    if(!source.workId||source.x.reminders?.some(r=>r.id===previous)||source.x.ratings?.some(r=>r.id===previous))return previous
    return JSON.stringify([kind,source.x.p,source.workId,related&&key(related),when])
   }
-  const due=['today','tomorrow','overdue'].includes(type)
+  const advance=type==='schedule'||type==='stalled'
+  const delivery=type==='expect'||(advance&&source.flow?.actor)
+  const due=['today','tomorrow','overdue'].includes(type)||(advance&&when&&!delivery)
   const old=due&&['overdue','today'].map(identity).find(k=>source.x.reminders?.some(v=>v.id===k)||source.x.ratings?.some(v=>v.id===k))
-  const id=old||identity(due?'overdue':type==='expect'?'chase':type)
+  const id=old||identity(due?'overdue':delivery?'chase':type)
   const event=source.x.reminders?.find(v=>v.id===id)
   const until=event?.until||''
-  const useful=source.x.ratings?.find(v=>v.id===id)?.useful
+  const useful=source.x.ratings?.find(v=>v.id===id&&(!v.day||v.day<=today))?.useful
   const item={id,type,rank,source,related,when,until,useful}
   const scheduledOnly=type==='conditional'||(type==='risk'&&source.x.day<relativeDay(today,-6))
   if(!scheduledOnly||until)alerts.push(item)
@@ -100,6 +103,12 @@ function workMemory(rows, today, domain) {
     add(type,1,list[type==='priority'?split-1:0],list[split])
    }
   }
+  attention.analyzeAttention(p,today,extract,ref)
+  function checkSchedule(task){
+   const info=task.insight
+   if(info?.inversion||info?.slips.length>=2)add('schedule',2,task,task.update,task.when)
+   else if(info?.idle)add('stalled',4,task,task.update,task.when)
+  }
   const old=new Map(p.changes.filter(r=>r.state==='withdrawn').map(r=>[r.x.id,r]))
   for(const task of p.tasks){
    const prior=old.get(task.x.parent)
@@ -115,25 +124,21 @@ function workMemory(rows, today, domain) {
     if(task.followed&&task.followed>relativeDay(today,-3))continue
     const late=task.when?task.when<=today:touched<=relativeDay(today,task.followed?-3:-7)
     if(late||task.when===relativeDay(today,1))add(late?'chase':'expect',late?1:3,task,task.update,task.when)
+    else checkSchedule(task)
     continue
    }
    if(task.when&&task.when<=today)add(task.when===today?'today':'overdue',task.when===today?2:0,task,task.update,task.when)
    else if(task.when&&task.when===relativeDay(today,1))add('tomorrow',3,task,task.update,task.when)
    else if(task.start&&today>=task.start)add('week',3,task,null,task.start)
    else if(p.name&&!task.when&&!task.start&&touched<=relativeDay(today,-7))add('quiet',4,task,task.update,touched)
+   else checkSchedule(task)
   }
   for(const risk of p.risks)add('risk',3,risk)
  }
- alerts.sort((a,b)=>a.rank-b.rank||a.when.localeCompare(b.when)||b.source.x.day.localeCompare(a.source.x.day)||a.id.localeCompare(b.id))
  for(const a of alerts)(a.until==='dismissed'||a.until>today?hidden:active).push(a)
- // Reserve a slot for each project before repeating a project at the same urgency.
- const seen=new Set(), primary=[], rest=[]
- for(const a of active){
-  const k=JSON.stringify([a.rank,a.source.x.p])
-  ;(seen.has(k)?rest:primary).push(a)
-  seen.add(k)
- }
- const ordered=primary.concat(rest).sort((a,b)=>a.rank-b.rank)
+ const ordered=attention.orderAttention(active)
+ for(const p of projects.values())p.attention=[]
+ for(const a of ordered)projects.get(a.source.x.p).attention.push(a)
  const brief={inspection:0,waiting:0,blocked:0,ready:0,changes:[]}
  const yesterday=relativeDay(today,-1)
  for(const p of projects.values()){
@@ -180,7 +185,14 @@ function projectAnswer(project,today,kind,filter=''){
   if(matches(source)||(related&&matches(related)))result.push({source,state,when,related,before,changed})
  }
  const day=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10)
- if(kind==='tasks'||kind==='week'||kind==='overdue'){
+ if(kind==='attention'){
+  for(const a of project.attention){
+   const {source,related,when,insight:i}=a
+   const refs=[source,related,i?.idle?.evidence,i?.inversion,i?.inversion?.update,
+    ...(i?.paths.flatMap(path=>path.edges)||[]),...(i?.slips.map(e=>e.source)||[])]
+   if(refs.some(r=>r&&matches(r)))result.push({source,related,when,state:a.type,alert:a})
+  }
+ }else if(kind==='tasks'||kind==='week'||kind==='overdue'){
   const end=day(6)
   for(const task of project.tasks){
    if(kind==='overdue'&&(!task.when||task.when>=today))continue
