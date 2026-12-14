@@ -1,6 +1,6 @@
 # Workstrand 16 · Windows x64 便携版
 
-详见 [V16 使用说明](V16.md)。本机进度页支持运行自检并导出结果。
+详见 [V16 使用说明](versions/V16.md)。本机进度页支持运行自检并导出结果。
 
 1. 将整个 ZIP 解压到本机有写权限的独立文件夹。不要在压缩包内直接运行。无需系统 Python、Node、管理员安装或联网下载。
 2. 双击 Start.bat。若浏览器未自动打开，访问 http://127.0.0.1:8765/ 。运行期间保留窗口，按 Ctrl+C 退出。遇到端口占用请先关闭另一份 Workstrand。双击 SelfTest.bat 可在临时目录测试 Python、SQLite 和日志校验。

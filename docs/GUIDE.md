@@ -1,10 +1,10 @@
 # Workstrand user guide
 
-[Quick start](README.en.md) · [中文指南](GUIDE.md) · [Data model](ARCHITECTURE.md)
+[Quick start](../README.md) · [中文指南](GUIDE.zh-CN.md) · [Data model](ARCHITECTURE.md)
 
 ## Languages and impact
 
-Use the language button to select interface, AI answers and manual AI report languages. Save edits before switching. Open Decisions → Impact for the [project analysis example](V16.md#work-ontology-api-and-sdk). The single-file preview shows sample data for this view. Start the local service to use your own projects.
+Use the language button to select interface, AI answers and manual AI report languages. Save edits before switching. Open Decisions → Impact for the [project analysis example](versions/V16.md#work-ontology-api-and-sdk). The single-file preview shows sample data for this view. Start the local service to use your own projects.
 
 ## Three-minute tour
 
@@ -36,11 +36,23 @@ For a quick preview open dist/index.html directly in a modern browser that allow
 
 Drafts are isolated by day and browser tab. Save important work before closing the tab. The project graph export contains the current event text, derived facts and source offsets. It is not a restorable backup.
 
+## Windows model setup
+
+For the Python edition, use the steps below. For the portable build, use [Model.bat](PORTABLE.md#english).
+
+Use an approved OpenAI Chat Completions compatible service.
+
+1. Stop any running instance. Run `settings.bat --en` from the extracted folder. The graphical launcher requires Tk.
+2. Enter the full endpoint (usually ending in `/v1/chat/completions`), model ID and optional key. Select `sqlite` search and the `basic` runtime. Leave automatic extraction and automatic Wiki drafts off for the first test.
+3. Select **Test model**, then **Save and start**. Try **Week → AI report** with fictional entries and verify the quotes against their sources.
+
+The launcher passes the key to the current process only. If required, enter it again at the next launch. [Configuration without Tk](#run)
+
 ## Optional integrations
 
 Set MODEL_URL to the complete approved Chat Completions endpoint, MODEL_NAME to its model ID, and provide MODEL_KEY only when required. Test with a synthetic message first. The settings window passes the key to the launched service for that session only. Model extraction defaults to off. AUTO_EXTRACT sends new or changed work notes, including applicable restored notes, to the configured model. It sends at most 14,000 characters of note text per request. Manual model queries can also send search results and file paths. Verify all model output.
 
-SEARCH_MODE defaults to sqlite. The app filters notes in memory. For external documents, prepare the separate SAG CLI and indexed folder, set SAG_ROOT and select sag-text or sag-fast for literal matching. Windows npm wrappers require SAG_JS to point at the underlying JS entry. Use sag-deep only after validating the decision endpoint. Local jevos is optional and not bundled. See README.md for the full setup and check_jev.py for a synthetic Chinese smoke test.
+SEARCH_MODE defaults to sqlite. The app filters notes in memory. For external documents, prepare the separate SAG CLI and indexed folder, set SAG_ROOT and select sag-text or sag-fast for literal matching. Windows npm wrappers require SAG_JS to point at the underlying JS entry. Use sag-deep only after validating the decision endpoint. Local jevos is optional and not bundled. See [local setup](GUIDE.zh-CN.md#选配本地-jevos-v5) for the full setup and check_jev.py for a synthetic Chinese smoke test.
 
 ## Development
 
@@ -79,4 +91,4 @@ AUTO_WIKI processes existing project logs as well as future updates and caches m
 
 ## Previous versions
 
-[V14 local checks, Wiki revisions and recursive rules](V14.md) · [V13 Wiki maintenance and temporal inference](V13.md) · [V12 related issues and partitions](V12.md) · [V11 progress and examples](V11.md) · [V10 guide](V10.md) · [V9 evaluation](V9.md) · [Portable Windows x64](PORTABLE.md)
+[V14 local checks, Wiki revisions and recursive rules](versions/V14.md) · [V13 Wiki maintenance and temporal inference](versions/V13.md) · [V12 related issues and partitions](versions/V12.md) · [V11 progress and examples](versions/V11.md) · [V10 guide](versions/V10.md) · [V9 evaluation](versions/V9.md) · [Portable Windows x64](PORTABLE.md)

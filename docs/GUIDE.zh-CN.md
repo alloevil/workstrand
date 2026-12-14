@@ -1,10 +1,10 @@
 # Workstrand 事脉使用指南
 
-[快速开始](README.md) · [English guide](GUIDE.en.md) · [数据模型](ARCHITECTURE.md)
+[快速开始](README.zh-CN.md) · [English guide](GUIDE.md) · [数据模型](ARCHITECTURE.md)
 
 ## 语言和影响分析
 
-点顶栏的语言按钮分别选择界面、AI 回答和手动 AI 报告语言。切换前保存未提交的内容。进入「决策中心 → 影响分析」选择项目和生效日，[按示例记录依赖](V16.md)。离线 HTML 只能浏览影响分析样例，个人项目请启动本机服务。
+点顶栏的语言按钮分别选择界面、AI 回答和手动 AI 报告语言。切换前保存未提交的内容。进入「决策中心 → 影响分析」选择项目和生效日，[按示例记录依赖](versions/V16.md)。离线 HTML 只能浏览影响分析样例，个人项目请启动本机服务。
 
 ## 三分钟试用
 
@@ -39,6 +39,18 @@
     风险：旧文章缺少示例。
 
 “项目知识”按项目自动展示决策、待办、风险、经验和相关人员。勾选已完成的待办，点击日期核对原文。项目名带空格时用下拉菜单选择。“历史回顾”可点蓝点日期、按月跳转、筛选类型、检索多关键词、补记或汇总当前结果。若使用手机，月历在历史页右上角。规则按句识别，待办以原文文字匹配，改写该句后需重新确认状态。
+
+## Windows 模型配置
+
+以下适用于 Python 版。便携版请用 [Model.bat](PORTABLE.md)。
+
+已安装 Python 且有兼容 OpenAI Chat Completions 的内网服务时，可直接从这里开始。
+
+1. 先关闭已运行的工作台，双击 `settings.bat`。图形设置需要 Tk。
+2. 填写完整接口地址（通常以 `/v1/chat/completions` 结尾）、模型 ID 和按需提供的密钥。检索选 `sqlite`，Agent 运行框架选 `basic`。首次保留两个自动选项关闭。
+3. 点「测试模型连接」，成功后点「保存设置并启动」。用虚构记录试一次「周 → AI 报告」，对照原文检查引文。
+
+图形设置只将密钥传给本次进程。需要密钥时，下次从 `settings.bat` 启动并重新输入。无 Tk 时可用[配置文件](#开启内网模型)。
 
 ## 开启内网模型
 使用图形设置，或将 config.example.json 复制成 config.json。在本机填写 MODEL_URL（完整的内网 Chat Completions 地址，通常以 /v1/chat/completions 结尾）和 MODEL_NAME。需要令牌时在启动进程的环境变量 MODEL_KEY 中设置。不要在网页、聊天或共享文件中填入密钥。若支持 HTTPS 请使用受信任的内网证书。配置后重启。默认不自动向模型发数据。
@@ -105,4 +117,4 @@ Windows 运行 settings.bat ，填写完整的 /v1/chat/completions 地址、模
 
 ## 历史版本
 
-[V14 递归推理、Wiki 修订与本机验收](V14.md) · [V13 Wiki 维护与时态推理](V13.md) · [V12 相似问题与分区比对](V12.md) · [V11 产品进度与示例](V11.md) · [V10 试用与升级](V10.md) · [V9 功能和评估](V9.md) · [Windows 便携版](PORTABLE.md) · [第八版升级和 Windows 离线安装](UPGRADE.md) · [开发与测试](CONTRIBUTING.md)
+[V14 递归推理、Wiki 修订与本机验收](versions/V14.md) · [V13 Wiki 维护与时态推理](versions/V13.md) · [V12 相似问题与分区比对](versions/V12.md) · [V11 产品进度与示例](versions/V11.md) · [V10 试用与升级](versions/V10.md) · [V9 功能和评估](versions/V9.md) · [Windows 便携版](PORTABLE.md) · [第八版升级和 Windows 离线安装](UPGRADE.md) · [开发与测试](CONTRIBUTING.md)

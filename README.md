@@ -1,80 +1,63 @@
-# Workstrand 事脉 · 本地工作日志与决策追踪
+<p align="center">
+  <img src="docs/images/strand-en.svg" width="100%" alt="Workstrand — a local-first work journal that tracks why decisions change">
+</p>
 
-**上周为什么改了方案？谁来跟进？** Workstrand 把工作日志里的决定、待办和后续进展按项目归在一起。点开一条决定，可以读到当时的原话、撤回原因和替代方案。
+<p align="center">
+  <strong>English</strong> · <a href="docs/README.zh-CN.md">简体中文</a> &nbsp; | &nbsp;
+  <a href="https://github.com/alloevil/workstrand/releases/latest">Download</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/GUIDE.md">Guide</a> ·
+  <a href="docs/versions/V16.md#work-ontology-api-and-sdk">Python SDK &amp; MCP</a>
+</p>
 
-[**下载源码 ZIP**](https://github.com/alloevil/workstrand/archive/refs/heads/main.zip) · [Windows 内网配置](#windows-内网配置) · [使用指南](GUIDE.md) · [English](README.en.md)
+**Why did we narrow the test to the FAQ?** Workstrand is a local-first journal that keeps project notes, decisions and follow-ups together. In the built-in demo, the team dropped a site-wide test because article categories varied. Open either decision to read the original entry.
 
-[![跨平台测试](https://github.com/alloevil/workstrand/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/alloevil/workstrand/actions/workflows/test.yml) · [Apache-2.0](LICENSE) · Python 3.9+ · 简中、English 及六种预览语言
+![The demo timeline shows the withdrawn plan, its reason and the replacement decision to test the FAQ first.](docs/images/decision-en.png)
 
-**V16** · [正式版本与 Windows 免安装包](https://github.com/alloevil/workstrand/releases) · [工作本体与影响分析](V16.md) · [Python SDK / MCP](V16.md#work-ontology-api-and-sdk)
+## Quick start
 
-图纸变更后，需要复核哪些工作？在「决策中心 → 影响分析」选择变更对象，沿依赖查看每一级的原文依据。可直接试用内置样例。本机版支持分析自己的项目。
+1. [Download the source ZIP](https://github.com/alloevil/workstrand/archive/refs/heads/main.zip) and extract it.
+2. Open `dist/index.html` in a browser with local storage enabled. No installation or AI model required.
+3. Select **View demo** to open the timeline above. Choose **Open source** on a decision, then **My workspace** to leave the temporary demo.
 
-## 第一次使用
+For daily use, choose a [release](https://github.com/alloevil/workstrand/releases/latest) for your computer.
 
-1. **解压 ZIP**，进入含有 `start.bat` 的文件夹。先体验可直接双击 `dist/index.html`。打算长期使用，按下表启动本机版。
-2. **点「填入示例」**，把示例改成自己的进展。输入框下方会预览识别到的项目和分类。
-3. **点「保存记录」**，再点「查看决策」或「查看待办」。以后按 Ctrl / ⌘ + Enter 即可保存。
+| Edition | Start |
+| --- | --- |
+| Windows x64 portable | Extract `Workstrand-Win64.zip` and run `Start.bat`. Python is bundled. The build is unsigned. |
+| Python 3.9+ | Extract `Workstrand.zip`. Double-click `start.bat` on Windows or run `sh start.sh` on macOS or Linux. |
 
-![Workstrand 中文工作台，填入示例后预览网站改版项目、一项决策和一条待办](docs/images/start-zh.png)
+Open [your local workspace](http://127.0.0.1:8765/). Keep the terminal open while you work. Press Ctrl+C to stop the server.
 
-只想看看效果？点 **「看决策示例」** 进入临时工作区。返回时个人草稿还在。「填入示例」则会写入当前草稿，保存后成为个人记录。
+## Write one entry
 
-## 选择运行方式
-
-| 使用场景 | 解压后怎么启动 | 数据存在哪里 |
-| --- | --- | --- |
-| 离线体验 | 用浏览器打开 `dist/index.html`，允许本地存储 | 当前浏览器，清除站点数据可能丢失记录 |
-| Windows 个人工作台 | 双击 `start.bat` | 本机 `data/desk.sqlite3` |
-| macOS / Linux | 在解压目录执行 `sh start.sh` | 本机 `data/desk.sqlite3` |
-
-本机基础版需要 Python 3.9 或更新版本，使用标准库和预构建界面。无需安装 Node.js、数据库服务或模型。启动后打开 [本机工作台](http://127.0.0.1:8765/)，保留终端窗口，按 Ctrl + C 停止。
-
-## 怎样从一条记录追踪到一周的进展？
-
-在工作台直接写下这三行。项目和分类标记都可以省略。
+Paste this into **Home** and choose **Save entry**.
 
 ```text
-#网站改版 首页加载慢。
-决定：先压缩图片。
-待办：周五复测。
+#Redesign The homepage loads slowly.
+Decision: Compress images first.
+TODO: Retest Friday.
 ```
 
-| 想知道什么 | 在哪里看 |
-| --- | --- |
-| 周五还要做什么？ | 首页「待跟进」列出复测任务，完成后打勾。 |
-| 复测后怎么办？ | 在原记录点「补充后续」，写下结果。点项目名查看前后两条记录。 |
-| 哪些决定后来改了？ | 在「决策中心 → 演变时间线」打开原文，核对撤回原因和替代决定。补充后续不会自动作废旧决定。 |
-| 这周做了什么？ | 切到「周」，筛选项目，点「生成周报」。内置规则可离线汇总，接入模型后还可选「AI 报告」。 |
+- **Track the result.** Find the retest under **Open tasks**. Use **Follow up** on the entry to attach the result to the original note.
+- **Review a change.** In **Decisions → Impact**, follow the sample from Scope to Checklist to Launch. Start the local server to analyze your own project's dependencies.
+- **Write a weekly update.** In **Week**, filter by project and choose **Weekly report**. The built-in summary works offline.
 
-### 为什么只测试常见问题页？
+<details>
+<summary>See the editor before saving</summary>
 
-在内置的虚构示例里，项目组原计划测试所有页面。由于文章分类尚未统一，项目组撤回了原方案，决定先收集常见问题页的反馈。下面的时间线保留了两次决定和修改理由。[查看示例原始数据](src/intelligence.js)
+![The Redesign draft with a decision and a task detected before saving.](docs/images/start-en.png)
 
-![决策演变时间线，原测试范围、撤回理由和替代决定均可回到原文核对](docs/images/decision-zh.png)
+</details>
 
-## Windows 内网配置
+## Where your notes live
 
-已安装 Python 且有兼容 OpenAI Chat Completions 的内网服务时，可直接从这里开始。
+The preview uses browser storage. Clearing it can erase entries. The personal server listens on loopback and stores notes in `data/desk.sqlite3`. **The two workspaces do not sync.** To migrate, choose **Data → Back up JSON** in the original workspace. Back up the destination before restoring, because restore replaces its data.
 
-1. 先关闭已运行的工作台，双击 `settings.bat`。图形设置需要 Tk。
-2. 填写完整接口地址（通常以 `/v1/chat/completions` 结尾）、模型 ID 和按需提供的密钥。检索选 `sqlite`，Agent 运行框架选 `basic`。首次保留两个自动选项关闭。
-3. 点「测试模型连接」，成功后点「保存设置并启动」。用虚构记录试一次「周 → AI 报告」，对照原文检查引文。
+Keep the database, snapshots and ordinary JSON backups private. They are unencrypted. [Optional AI features](docs/GUIDE.md#optional-integrations) send selected content to your configured endpoint. Automatic extraction and Wiki drafts are off by default.
 
-图形设置只将密钥传给本次进程。需要密钥时，下次从 `settings.bat` 启动并重新输入。无 Tk 时可用[配置文件](GUIDE.md#开启内网模型)。
+## Explore further
 
-## 常见问题
+[Windows model setup](docs/GUIDE.md#windows-model-setup) · [Languages](docs/GUIDE.md#languages-and-impact) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) · [Report an issue](https://github.com/alloevil/workstrand/issues)
 
-**必须接入大模型吗？** 工作日志、待办、决策追踪、知识专题和规则周报都可以离线使用。模型用于可选的摘要、问答和报告草稿。引用能定位原文，结论仍需核对。
-
-**哪些数据会发送给模型？** 默认关闭自动提取与自动 Wiki。手动 AI 报告会发送所选内容，自动提取可能发送新增、修改或恢复的记录，自动 Wiki 还可处理历史项目日志。只使用获准处理这些资料的接口。[数据范围与可选检索](UPGRADE.md)
-
-**切换到本机版后，为什么之前的日志不见了？** 浏览器与 SQLite 各自保存。先在原工作区选「数据管理 → 备份 JSON」，再到目标工作区恢复。恢复会替换目标数据，请先备份。知识关系 JSON 仅供分析。
-
-**能给整个团队共用吗？** Workstrand 面向个人。基础服务只监听本机，没有多人权限和跨设备自动同步。SQLite、历史快照和普通 JSON 备份均为明文，请存放在受保护的目录。
-
-## 进一步了解
-
-[完整使用指南](GUIDE.md) · [架构与数据模型](ARCHITECTURE.md) · [V15 时态查询和知识复核](V15.md) · [开发与测试](CONTRIBUTING.md) · [反馈问题](https://github.com/alloevil/workstrand/issues)
-
-提交问题时请用虚构记录复现，移除密钥、内网地址和个人工作资料。
+[Cross-platform tests](https://github.com/alloevil/workstrand/actions/workflows/test.yml) &nbsp; [Apache-2.0](LICENSE)

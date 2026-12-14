@@ -2,7 +2,7 @@
 
 ## V16 只读工作本体
 
-[工作本体数据契约](ontology.schema.json) 对当前项目按生效日期生成只读视图。原有 workstrand/1 导出继续可用。界面、Python 和 MCP 的影响分析共享 [workstrand.py](workstrand.py)，使用[同一套证据和边界](V16.md#semantics)。
+[工作本体数据契约](../ontology.schema.json) 对当前项目按生效日期生成只读视图。原有 workstrand/1 导出继续可用。界面、Python 和 MCP 的影响分析共享 [workstrand.py](../workstrand.py)，使用[同一套证据和边界](versions/V16.md#semantics)。
 
 ## 从一条记录到可追溯的知识
 
