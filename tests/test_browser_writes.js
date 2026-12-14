@@ -8,7 +8,7 @@ function openTab(storage,lang,locks){
  const code=html.split('id="'+lang+'-app">')[1].split('</script>')[0]
  const messages=[],els={}
  const ctx={
-  localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
+  window:new EventTarget(),localStorage:{removeItem:k=>storage.delete(k),getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
   navigator:{locks},english:lang==='en',uiLocale:lang,location:{protocol:'file:'},
   innerWidth:1200,document:{addEventListener(){},getElementById:id=>els[id]??={},querySelector:()=>({})},
   setInterval(){},heading:{},center:{},rail:{style:{}},modal:{close(){}},
@@ -18,11 +18,11 @@ function openTab(storage,lang,locks){
  return {...ctx,messages,dialogs:()=>{
   let form
   ctx.modal={open:true,replaceChildren(){},close(){this.open=false}}
-  ctx.window={WorkstrandUI:{dialog:(el,w)=>{form=w;return {unmount(){}}}}}
+  ctx.window.WorkstrandUI={dialog:(el,w)=>{form=w;return {unmount(){}}}}
   return ()=>form
  },editSample:async note=>{
   let form
-  ctx.window={WorkstrandUI:{editor:(el,w)=>{form=w}}}
+  ctx.window.WorkstrandUI={editor:(el,w)=>{form=w}}
   ctx.modal={replaceChildren(){},showModal(){},close(){}}
   ctx.sample=note
   vm.runInNewContext('practice=true;data=[sample];edit(sample.id)',ctx)
@@ -64,8 +64,8 @@ async function verify(lang,useLock){
  await restore(a,[{...second,reminders:[{id:'a',until:'dismissed'}]}])
  assert.equal(JSON.parse(storage.get('sagdesk1'))[0].id,'b')
  await a.removeItem('b')
- assert.equal(storage.get('sagdesk1'),'[]')
- assert.equal(JSON.parse(storage.get('workstrand.trash'))[0].note.id,'b')
+ assert.deepEqual(JSON.parse(storage.get('sagdesk1')).rows,[])
+ assert.equal(JSON.parse(storage.get('sagdesk1')).trash[0].note.id,'b')
 }
 async function legacyWorkspace(lang){
  const broken={...row,day:'2026-02-30',versions:[{...row,day:'2025-13-01'}],body:'TODO: Follow up next week. 待办：下周复核图纸。'}
@@ -97,13 +97,13 @@ async function followUps(lang){
  const storage=new Map([['sagdesk1',JSON.stringify([row,child,activated])]])
  const tab=openTab(storage,lang)
  await tab.removeItem(row.id)
- const kept=JSON.parse(storage.get('sagdesk1'))
+ const {rows:kept,trash}=JSON.parse(storage.get('sagdesk1'))
  assert.deepEqual(kept.map(r=>r.id),[child.id,activated.id])
  assert.equal(tab.graph(kept).relations.some(r=>r.type==='follows'),false)
- const trash=JSON.parse(storage.get('workstrand.trash'))
+ assert.equal(storage.has('workstrand.trash'),false)
  assert.equal(trash.length,1)
  assert.equal(trash[0].note.id,row.id)
- assert.ok(await tab.save([trash[0].note,...kept]))
+ assert.ok(await tab.save([trash[0].note,...kept],null,row.id))
  const restored=JSON.parse(storage.get('sagdesk1'))
  assert.equal(tab.graph(restored).relations.filter(r=>r.type==='follows').length,2)
  assert.deepEqual(restored[2].activation,activated.activation)
@@ -149,7 +149,7 @@ async function recovery(lang){
  assert.equal(empty.browserTrash().length,1)
  await dialog().commit([row.day])
  assert.equal(empty.browserTrash().length,0)
- assert.equal(JSON.parse(bin.get('sagdesk1'))[0].versions[0].legacyDay,bad)
+ assert.equal(JSON.parse(bin.get('sagdesk1')).rows[0].versions[0].legacyDay,bad)
 }
 async function quota(lang){
  const big={...row,body:'a'.repeat(5000)}
@@ -175,12 +175,36 @@ async function quota(lang){
  assert.equal(openTab(storage,lang).browserTrash().length,0)
  assert.equal(JSON.parse(storage.get('sagdesk1'))[0].body,big.body)
 }
+async function staleTrash(lang){
+ const item={note:row,at:'2026-01-01'}
+ const store=new Map([['workstrand.trash',JSON.stringify([item])]])
+ const tab=openTab(store,lang)
+ store.delete('workstrand.trash')
+ assert.equal(await tab.save([row],null,row.id),false)
+ assert.equal(store.has('sagdesk1'),false)
+ const split=new Map([['workstrand.trash',JSON.stringify([item])]])
+ const fresh=openTab(split,lang)
+ const note={...row,id:'new'}
+ const pending=fresh.save([note])
+ const canLeave=()=>fresh.window.dispatchEvent(new Event('beforeunload',{cancelable:true}))
+ assert.equal(canLeave(),false)
+ assert.equal(await pending,true)
+ assert.equal(canLeave(),true)
+ assert.equal(split.has('workstrand.trash'),false)
+ assert.equal(JSON.parse(split.get('sagdesk1')).trash.length,1)
+ const old=openTab(split,lang)
+ assert.equal(await fresh.save([row,note],null,row.id),true)
+ await old.emptyTrash()
+ assert.equal(openTab(split,lang).browserTrash().length,0)
+ assert.equal(JSON.parse(split.get('sagdesk1')).length,2)
+}
 async function run(){
  for(const lang of ['en','zh']){
   await legacyWorkspace(lang)
   await followUps(lang)
   await recovery(lang)
   await quota(lang)
+  await staleTrash(lang)
   // Editing a schedule in the public demo must keep it in the same event scope.
   const storage=new Map()
   const edited=await openTab(storage,lang).editSample({...row,demo:true,body:'Moved to Friday.'})

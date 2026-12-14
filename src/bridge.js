@@ -1,82 +1,128 @@
-// Normally keep the existing array format. Near quota the browser cannot
-// temporarily hold two copies of a large note. Move it into the same atomic
-// storage value as the remaining rows, including across reload and restore.
-let browserSnapshot,inlineTrash=[]
-const trashKey='workstrand.trash'
+// One atomic value contains notes and trash. Compare both legacy keys until migrated.
+let browserSnapshot,trashSnapshot,inlineTrash=[],generation=null
+const trashKey='workstrand.trash',workspaceKey='sagdesk1'
 function loadBrowserRows(){
- browserSnapshot=localStorage.getItem('sagdesk1')
+ browserSnapshot=localStorage.getItem(workspaceKey)
+ trashSnapshot=localStorage.getItem(trashKey)
  const saved=JSON.parse(browserSnapshot??'[]')
- if(Array.isArray(saved)){inlineTrash=[];return normalize(saved)}
- if(saved?.format!==1||!Array.isArray(saved.trash))throw Error('Unknown workspace')
- inlineTrash=saved.trash
- return normalize(saved.rows)
+ if(!Array.isArray(saved)&&(saved?.format!==1||!Array.isArray(saved.trash)))throw Error('Unknown workspace')
+ const older=saved.unified?[]:JSON.parse(trashSnapshot??'[]')
+ inlineTrash=[...(saved.trash||[]),...older].slice(0,30)
+ return normalize(Array.isArray(saved)?saved:saved.rows)
 }
-function separateTrash(){return JSON.parse(localStorage.getItem(trashKey)||'[]')}
-function browserTrash(){return [...inlineTrash,...separateTrash()].slice(0,30)}
+function browserTrash(){return inlineTrash}
 function addToTrash(rows,x){
  return [{note:x,at:new Date().toISOString()},...rows.filter(r=>r.note.id!==x.id)].slice(0,30)
 }
 function browserUsage(){
- const bytes=new Blob([browserSnapshot||'',localStorage.getItem(trashKey)||'']).size
- return {size:(bytes/1048576).toFixed(2),count:browserTrash().length}
+ const bytes=new Blob([browserSnapshot||'',trashSnapshot||'']).size
+ return {size:(bytes/1048576).toFixed(2),count:inlineTrash.length}
 }
-function persistRows(rows,trash){
- const raw=JSON.stringify(trash.length?{format:1,rows,trash}:rows)
- localStorage.setItem('sagdesk1',raw)
- browserSnapshot=raw
- inlineTrash=trash
+function browserLock(fn){
+ return navigator.locks?.request?navigator.locks.request('workstrand.sagdesk1',fn):fn()
 }
-function browserCommit(commit){
- const run=()=>localStorage.getItem('sagdesk1')===browserSnapshot&&commit()
- return navigator.locks?.request?navigator.locks.request('workstrand.sagdesk1',run):run()
+function unchanged(){
+ return localStorage.getItem(workspaceKey)===browserSnapshot&&localStorage.getItem(trashKey)===trashSnapshot
+}
+async function transaction(action){
+ const db=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open('workstrand-trash-migration',1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('backup')
+  req.onsuccess=()=>resolve(req.result)
+  req.onerror=()=>reject(req.error)
+ })
+ try{
+  return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('backup','readwrite')
+   const req=action(tx.objectStore('backup'))
+   tx.oncomplete=()=>resolve(req.result)
+   tx.onabort=()=>reject(tx.error)
+  })
+ }finally{db.close()}
+}
+async function recoverMigration(){
+ if(localStorage.getItem(trashKey)!=='migrating')return
+ if(JSON.parse(localStorage.getItem(workspaceKey)??'[]').unified)localStorage.removeItem(trashKey)
+ else{
+  const original=await transaction(s=>s.get(trashKey))
+  if(typeof original!=='string')throw Error('Missing trash snapshot')
+  localStorage.setItem(trashKey,original)
+ }
+ await transaction(s=>s.delete(trashKey))
+}
+async function openBrowserWorkspace(){
+ await recoverMigration()
+ if(navigator.locks?.request){
+  try{generation=(await transaction(s=>s.get('generation')))??0}
+  catch{generation=null}
+ }
+ return loadBrowserRows()
+}
+// Local storage updates may reach another tab after the lock is released.
+async function reserveWrite(){
+ const expected=generation
+ const prior=await transaction(store=>{
+  const read=store.get('generation')
+  read.onsuccess=()=>{if((read.result??0)===expected)store.put(expected+1,'generation')}
+  return read
+ })
+ if((prior??0)!==expected)return false
+ generation=expected+1
+ return true
+}
+async function migrateAtQuota(raw,error){
+ if(generation===null)throw error
+ await transaction(s=>s.put(trashSnapshot,trashKey))
+ try{
+  if(!unchanged())return false
+  localStorage.setItem(trashKey,'migrating')
+  try{localStorage.setItem(workspaceKey,raw)}
+  catch(e){localStorage.setItem(trashKey,trashSnapshot);throw e}
+  return true
+ }finally{
+  if(localStorage.getItem(trashKey)!=='migrating')await transaction(s=>s.delete(trashKey)).catch(()=>{})
+ }
+}
+function commitWorkspace(rows,trash){
+ return browserLock(async()=>{
+  if(!unchanged())return false
+  if(generation!==null&&(!await reserveWrite()||!unchanged()))return false
+  const migrating=trashSnapshot!==null
+  const raw=JSON.stringify(trash.length||migrating?{format:1,unified:true,rows,trash}:rows)
+  let staged=false
+  try{localStorage.setItem(workspaceKey,raw)}
+  catch(e){
+   if(e.name!=='QuotaExceededError'||!migrating)throw e
+   if(!await migrateAtQuota(raw,e))return false
+   staged=true
+  }
+  if(migrating)localStorage.removeItem(trashKey)
+  browserSnapshot=raw
+  trashSnapshot=null
+  inlineTrash=trash
+  if(staged)await transaction(s=>s.delete(trashKey)).catch(()=>{})
+  return true
+ })
+}
+function warnPendingWrite(event){event.preventDefault();event.returnValue=true}
+function setSaving(active){
+ busy=active
+ if(active)window.addEventListener('beforeunload',warnPendingWrite)
+ else window.removeEventListener('beforeunload',warnPendingWrite)
 }
 async function emptyTrash(){
- if(!confirm(word('永久清空浏览器回收站？备份不包含已删除的记录。','Permanently empty browser trash? Backups exclude deleted entries.')))return
- const before=localStorage.getItem(trashKey)
- const ok=await browserCommit(()=>{
-  if(localStorage.getItem(trashKey)!==before)return false
-  if(inlineTrash.length)persistRows(JSON.parse(browserSnapshot).rows,[])
-  localStorage.removeItem(trashKey)
-  return true
- })
- if(ok)manage()
- else alert(word('其他窗口已更新，请刷新后重试。','Another tab saved changes. Reload first.'))
+ if(busy||!confirm(word('永久清空浏览器回收站？备份不包含已删除的记录。','Permanently empty browser trash? Backups exclude deleted entries.')))return
+ setSaving(true)
+ try{
+  if(await commitWorkspace(data,[]))manage()
+  else alert(word('其他窗口已更新，请刷新后重试。','Another tab saved changes. Reload first.'))
+ }catch{alert(storageWarning())}
+ finally{setSaving(false)}
 }
 function writeBrowserRows(next,removed,restored){
- return browserCommit(()=>{
-  if(!removed&&!restored){persistRows(next,inlineTrash);return true}
-  const external=separateTrash()
-  if(restored){
-   const keep=t=>t.note.id!==restored
-   persistRows(next,inlineTrash.filter(keep))
-   if(external.some(t=>!keep(t)))localStorage.setItem(trashKey,JSON.stringify(external.filter(keep)))
-   return true
-  }
-  if(!inlineTrash.length){
-   const previous=localStorage.getItem(trashKey)
-   try{
-    localStorage.setItem(trashKey,JSON.stringify(addToTrash(external,removed)))
-   }catch(e){
-    if(e.name!=='QuotaExceededError')throw e
-    // setItem failed without changing the previous trash.
-    return moveInline(next,removed,external)
-   }
-   try{persistRows(next,[])}
-   catch(e){
-    if(previous===null)localStorage.removeItem(trashKey)
-    else localStorage.setItem(trashKey,previous)
-    throw e
-   }
-  }else return moveInline(next,removed,external)
-  return true
- })
-}
-function moveInline(next,removed,external){
- const trash=addToTrash(inlineTrash,removed)
- persistRows(next,trash)
- const kept=external.filter(t=>t.note.id!==removed.id).slice(0,30-trash.length)
- if(kept.length!==external.length)localStorage.setItem(trashKey,JSON.stringify(kept))
- return true
+ if(restored&&!inlineTrash.some(t=>t.note.id===restored))return false
+ const trash=removed?addToTrash(inlineTrash,removed):restored?inlineTrash.filter(t=>t.note.id!==restored):inlineTrash
+ return commitWorkspace(next,trash)
 }
 function storageWarning(){return word('浏览器空间不足，操作未完成。请先备份，再到数据管理清理回收站。','Browser storage full. Back up your data and clear trash in Data settings.')}
 // Use the same field walk for health checks, repair, exports and strict imports.

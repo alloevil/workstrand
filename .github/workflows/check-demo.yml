@@ -12,8 +12,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: gh-pages
+          path: published
           persist-credentials: false
-      - name: Verify deployment and isolation
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify deployment
+        working-directory: published and isolation
         run: |
           for n in {1..20}; do
             if curl -fsSL --max-time 10 https://alloevil.github.io/workstrand/ -o /tmp/live.html && cmp -s /tmp/live.html index.html; then
@@ -25,3 +35,13 @@ jobs:
             sleep 10
           done
           exit 1
+      - run: python -m pip install -r app/tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m tests.browser_qa --published ../published/index.html
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-demo
+          path: app/dist/qa/
+          retention-days: 7

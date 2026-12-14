@@ -1,0 +1,286 @@
+"""Exercise only the packaged single file and the isolated sample page."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import tempfile
+import zipfile
+from playwright.sync_api import expect, sync_playwright
+
+PAGES=['工作台','每日简报','历史回顾','项目总览','决策中心','知识专题','Wiki 文档','Agent 助手','项目知识','产品进度']
+QA=Path('dist/qa')
+NOTE='#Pilot 启动会议\n待办：今天提交验收报告。\n决定：选择方案甲。'
+
+
+def click(scope,label):
+    scope.get_by_role('button',name=label,exact=True).first.click()
+
+
+def enter(p,text):
+    box=p.locator('#note')
+    box.fill(text)
+    box.press('Control+Enter')
+    expect(box).to_have_value('')
+
+
+def check(p,live,ids):
+    click(p,'数据管理')
+    with p.expect_download() as d:
+        click(p,'备份 JSON')
+    rows=json.loads(d.value.path().read_text(encoding='utf8'))
+    click(p.locator('#modal'),'关闭')
+    assert len(rows)==len(live)==len(set(x['id'] for x in rows))
+    assert {x['title']:x['body'] for x in rows}==live
+    for x in rows:
+        assert ids.setdefault(x['title'],x['id'])==x['id']
+
+
+def exercise(p,rng,n,log):
+    live,trash,ids={},[],{}
+    prefix=['add','add','edit','cancel','delete','restore','draft','reload','search']
+    for i in range(n):
+        options=['add','draft','reload']+(['restore'] if trash else [])
+        if live:
+            options+=['edit','delete','cancel','search']
+        op=prefix[i] if i<len(prefix) else rng.choice(options)
+        title=rng.choice(sorted(live)) if live else ''
+        if op=='add':
+            title=f'#QA item-{i:03d}'
+        elif op=='restore':
+            title=trash[-1][0]
+        log.append([op,title])
+        box=p.locator('#note')
+        if op=='add':
+            live[title]='合成内容 '+str(i)
+            enter(p,title+'\n'+live[title])
+        elif op in ('edit','delete','cancel'):
+            click(p.locator('.entry').filter(has_text=title).first,'编辑记录')
+            expect(p.locator('#et')).to_have_value(title)
+            if op=='delete':
+                click(p,'删除')
+                trash.append((title,live.pop(title)))
+                trash[:]=trash[-30:]
+            else:
+                changed=f'变更 {i} 中文 🧪'
+                p.locator('#eb').fill(changed)
+                if op=='edit':
+                    click(p,'保存')
+                    live[title]=changed
+                else:
+                    p.keyboard.press('Escape')
+            expect(p.locator('#modal')).to_be_hidden()
+        elif op=='restore':
+            def bin_view():
+                card=p.locator('.card').filter(has=p.get_by_role('heading',name=f'回收站 · {len(trash)}',exact=True))
+                expect(card).to_be_visible()
+                expect(card.get_by_role('button',name='恢复记录',exact=True)).to_have_count(len(trash))
+                assert sorted(card.locator('.audit p').all_text_contents())==sorted(k for k,_ in trash)
+                return card
+            click(p,'决策中心')
+            click(p,'回放与恢复')
+            click(bin_view().locator('.audit').filter(has_text=title),'恢复记录')
+            _,live[title]=trash.pop()
+            expect(p.locator('.deskTabs .chosen')).to_have_text('决策记录')
+            click(p,'回放与恢复')
+            bin_view()
+            click(p,'工作台')
+        elif op=='search':
+            p.keyboard.press('Control+k')
+            p.locator('#term').fill(title)
+            expect(p.locator('#modal')).to_contain_text(title)
+            click(p.locator('#modal'),'关闭')
+        else:
+            if op=='draft':
+                box.fill('未提交 '+str(i))
+            p.reload()
+            expect(box).to_be_visible()
+            if op=='draft':
+                expect(box).to_have_value('未提交 '+str(i))
+                box.fill('')
+        check(p,live,ids)
+    p.reload()
+    expect(p.locator('#note')).to_be_visible()
+    check(p,live,ids)
+
+
+def hold(p):
+    p.evaluate("""() => new Promise(ready => {
+      navigator.locks.request('workstrand.sagdesk1', () => new Promise(release => {
+        window.finishWrite = release
+        ready()
+      }))
+    })""")
+
+
+def release(p):
+    p.evaluate('finishWrite()')
+    p.wait_for_function('() => !busy')
+
+
+def regressions(p,engine):
+    box=p.locator('#note')
+    enter(p,NOTE)
+    hold(p)
+    click(p,'完成')
+    p.wait_for_function('() => busy')
+    guard="() => !window.dispatchEvent(new Event('beforeunload',{cancelable:true}))"
+    assert p.evaluate(guard)
+    if engine=='chromium':
+        with p.expect_event('dialog') as ev:
+            p.evaluate('() => {setTimeout(()=>location.reload(),0)}')
+        assert ev.value.type=='beforeunload'
+    release(p)
+    assert not p.evaluate(guard)
+    p.reload()
+    expect(box).to_be_visible()
+    assert p.evaluate('data[0].closed.length')==1
+    hold(p)
+    box.fill('#Pilot 第一条')
+    box.press('Control+Enter')
+    box.fill('第二条草稿')
+    release(p)
+    p.reload()
+    expect(box).to_have_value('第二条草稿')
+    p.evaluate("changeDate('2026-12-13')")
+    box.fill('前一天草稿')
+    p.evaluate('changeDate(today)')
+    hold(p)
+    box.press('Control+Enter')
+    p.evaluate("changeDate('2026-12-13')")
+    release(p)
+    expect(box).to_have_value('前一天草稿')
+    p.evaluate('changeDate(today)')
+    expect(box).to_have_value('')
+    assert p.evaluate('data.length')==3
+    # Independent tabs with the same starting revision must not overwrite.
+    b=p.context.new_page()
+    b.on('dialog',lambda d:d.accept())
+    b.goto(p.url)
+    expect(b.locator('#note')).to_be_visible()
+    hold(p)
+    for page,label in ((p,'并发甲'),(b,'并发乙')):
+        page.locator('#note').fill(label)
+        page.locator('#note').press('Control+Enter')
+        page.wait_for_function('() => busy')
+    release(p)
+    b.wait_for_function('() => !busy')
+    winner,loser=sorted((p,b),key=lambda page:len(page.locator('#note').input_value()))
+    expect(winner.locator('#note')).to_have_value('')
+    draft=loser.locator('#note').input_value()
+    assert draft in ('并发甲','并发乙')
+    loser.reload()
+    expect(loser.locator('#note')).to_have_value(draft)
+    loser.locator('#note').press('Control+Enter')
+    expect(loser.locator('#note')).to_have_value('')
+    assert sorted(loser.evaluate('data.slice(0,2).map(x=>x.title)'))==['并发乙','并发甲']
+    b.close()
+
+
+def demo(p,url,rng,log,expected):
+    requests=[]
+    p.on('request',lambda r:requests.append(r.url) if r.url!=url else None)
+    response=p.goto(url)
+    if url.startswith('https:'):
+        assert response.ok and response.body()==expected
+    snapshot='() => JSON.stringify([{...localStorage},{...sessionStorage}])'
+    before=p.evaluate(snapshot)
+    order=PAGES.copy()
+    rng.shuffle(order)
+    for i in range(30):
+        if i%3==0:
+            if p.locator('dialog.languagePanel[open]').count():
+                click(p.locator('dialog.languagePanel[open]'),'取消')
+            if p.locator('#modal[open]').count():
+                click(p.locator('#modal'),'关闭')
+            label=order[i//3]
+            click(p.locator('#side'),label)
+            expect(p.locator('#side button[aria-current=page]')).to_contain_text(label)
+            log.append(['navigate',label])
+        else:
+            scope='dialog[open]' if p.locator('dialog[open]').count() else 'main'
+            buttons=p.locator(scope+' button:visible:enabled')
+            if not buttons.count():
+                p.keyboard.press('Escape')
+                log.append(['escape'])
+                continue
+            button=buttons.nth(rng.randrange(buttons.count()))
+            log.append(['click',button.inner_text()[:60]])
+            button.click()
+        expect(p.locator('main')).not_to_be_empty()
+    p.reload()
+    expect(p.locator('#notice')).to_contain_text('公开演示')
+    assert p.evaluate(snapshot)==before and not requests,requests
+    for width in [1366,390]:
+        p.set_viewport_size(dict(width=width,height=900))
+        for label in PAGES:
+            if width==390:
+                click(p,'菜单')
+            click(p.locator('#side'),label)
+            expect(p.locator('#side button[aria-current=page]')).to_contain_text(label)
+            assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),(width,label)
+            expect(p.locator('main').get_by_role('button',name='',exact=True)).to_have_count(0)
+            p.screenshot(path=QA/f'{width}-{PAGES.index(label)}.png')
+    assert not requests
+
+
+def run(args):
+    QA.mkdir(parents=True,exist_ok=True)
+    (QA/"failure.png").unlink(missing_ok=True)
+    report=dict(seed=args.seed,engine=args.engine,workspace=[],demo=[],errors=[],ok=False)
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        options={}
+        if args.engine=='chromium' and os.getenv('CHROMIUM_PATH'):
+            options['executable_path']=os.environ['CHROMIUM_PATH']
+        browser=getattr(pw,args.engine).launch(**options)
+        ctx=browser.new_context(locale='zh-CN',timezone_id='Asia/Shanghai')
+        ctx.set_default_timeout(10000)
+        ctx.tracing.start(screenshots=True,snapshots=True)
+        ctx.on('page',lambda page:page.on('pageerror',lambda e:report['errors'].append(str(e))))
+        def page():
+            p=ctx.new_page()
+            p.clock.set_fixed_time('2026-12-14T02:00:00Z')
+            p.on('dialog',lambda d:d.dismiss() if d.type=='beforeunload' else d.accept())
+            return p
+        p=page()
+        try:
+            if not args.published:
+                with zipfile.ZipFile('dist/Workstrand.zip') as z:
+                    file=Path(z.extract('dist/index.html',tmp))
+                assert file.read_bytes()==Path('dist/index.html').read_bytes()
+                report['app']=hashlib.sha256(file.read_bytes()).hexdigest()
+                ctx.route('http://127.0.0.1:8877/',lambda r:r.fulfill(content_type='text/html; charset=utf-8',body=file.read_bytes()))
+                p.goto('http://127.0.0.1:8877/')
+                expect(p.locator('#note')).to_be_visible()
+                regressions(p,args.engine)
+                p.close()
+                p=page()
+                second=file.with_name('trial.html')
+                second.write_bytes(file.read_bytes())
+                p.goto(second.as_uri())
+                expect(p.locator('#note')).to_be_visible()
+                exercise(p,random.Random(args.seed),args.steps,report['workspace'])
+                p.close()
+                p=page()
+            file=Path(args.published or 'dist/demo/index.html')
+            url='https://alloevil.github.io/workstrand/' if args.published else file.resolve().as_uri()
+            report['sample']=hashlib.sha256(file.read_bytes()).hexdigest()
+            demo(p,url+'?lang=zh',random.Random(args.seed),report['demo'],file.read_bytes())
+            assert not report['errors'], report['errors']
+            report['ok']=True
+        finally:
+            (QA/'result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
+            if not report['ok'] and not p.is_closed():
+                p.screenshot(path=QA/'failure.png')
+            ctx.tracing.stop(path=QA/'trace.zip')
+            browser.close()
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--engine',default='chromium')
+    parser.add_argument('--seed',type=int,default=8613)
+    parser.add_argument('--steps',type=int,default=25)
+    parser.add_argument('--published')
+    run(parser.parse_args())
