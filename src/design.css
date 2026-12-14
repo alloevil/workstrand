@@ -448,3 +448,13 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
 .scheduleReview input{max-width:100%;min-width:0;font-size:14px}
 .eventHistory .memoryFact:focus{outline:2px solid var(--focus);outline-offset:4px;border-radius:6px;scroll-margin:90px}
 @media(max-width:700px){.questionInputs{grid-template-columns:minmax(0,1fr)}.questionInputs select{font-size:14px}}
+
+.dayBrief,.actionConfirm{background:var(--wash);border-radius:12px;margin:12px 0;padding:12px}
+.dayBrief>.bar{justify-content:space-between;font-size:14px;color:var(--focus)}
+.briefMetrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px;gap:6px}
+.briefMetrics strong,.briefMetrics small{display:block}
+.briefMetrics strong{font-size:21px;line-height:1.35;font-variant-numeric:tabular-nums}
+.briefMetrics small{font-size:12px}
+.briefEntry{padding:8px 0;border-top:1px solid var(--edge);font-size:14px}
+.actionConfirm{flex-basis:100%;min-width:0}
+.actionReason{color:var(--sub)}

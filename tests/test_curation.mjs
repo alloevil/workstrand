@@ -51,3 +51,12 @@ const view=ontology.replayEvents([earlier,delay],delay.day)
 const highlights=plan([earlier,delay],'FAQ','zh',view.extract,status)
 assert.equal(highlights.next.entries[0].workId,view.events[0].workId)
 assert.match(highlights.body,/2026-12-04/)
+
+const paused={...earlier,body:'尺寸验证因样本不足暂停'}
+const supplied={...delay,body:'样本已补齐'}
+const resumed={...delay,id:'restart',day:'2026-12-03',body:'尺寸验证已恢复推进'}
+const projected=(...rows)=>plan(rows,'FAQ','zh',ontology.replayEvents(rows,resumed.day).extract,status)
+assert.match(projected(paused).body,/ · 受阻/)
+assert.match(projected(paused,supplied).body,/ · 可核对恢复/)
+assert.match(projected(paused,supplied,resumed).body,/ · 已恢复推进/)
+assert.ok(validSection(projected(paused,supplied).next))

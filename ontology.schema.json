@@ -127,7 +127,10 @@
             "reopened",
             "cancelled",
             "corrected",
-            "returned"
+            "returned",
+            "followed",
+            "received",
+            "resumed"
           ]
         },
         "update": {
@@ -139,6 +142,42 @@
         },
         "workId": {
           "type": "string"
+        },
+        "flow": {
+          "type": "object",
+          "required": [
+            "mode",
+            "topic"
+          ],
+          "properties": {
+            "mode": {
+              "enum": [
+                "promise",
+                "waiting",
+                "blocked"
+              ]
+            },
+            "actor": {
+              "type": "string"
+            },
+            "topic": {
+              "type": "string"
+            },
+            "date": {
+              "type": "string"
+            },
+            "dependency": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "ready": {
+          "$ref": "#/$defs/source"
+        },
+        "followed": {
+          "type": "string",
+          "format": "date"
         }
       },
       "additionalProperties": false
@@ -292,7 +331,11 @@
             "corrected",
             "returned",
             "checked",
-            "unchecked"
+            "unchecked",
+            "followed",
+            "received",
+            "resumed",
+            "supplied"
           ]
         },
         "status": {
@@ -307,7 +350,8 @@
             "waiting",
             "invalid",
             "ignored",
-            "manual"
+            "manual",
+            "suggested"
           ]
         },
         "when": {

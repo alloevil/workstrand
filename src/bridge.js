@@ -66,6 +66,20 @@ function desk(){
    book(source.x.p,'memory')
   },
   projectAnswer:(p,q,filter)=>projectAnswer(memory.projects.get(p),today,q,filter),
+  recordAction:async (item,type,title)=>{
+   if(busy||sandbox!==practice||revision!==rev||get(item.x.id)!==item.x)return false
+   if(!memory.projects.get(item.x.p)?.tasks.includes(item))return false
+   const child={id:uid(),title,body:'',day:today,time:clock(),p:item.x.p,parent:item.x.id,
+    createdAt:new Date().toISOString(),wiki:false,demo:!!item.x.demo}
+   // A generated follow-up must bind to exactly the displayed task before saving.
+   const view=replayEvents([...rows,child],today)
+   const applied=view.events.filter(e=>e.source.x===child)
+   if(applied.length!==1||applied[0].type!==type||applied[0].status!=='applied'||applied[0].workId!==item.workId)return false
+   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
+   const ok=await save([child,...data])
+   if(ok)tip(word('已记录后续，未发送消息','Follow-up logged. No message sent.'))
+   return ok
+  },
   activate:async (event,text,when)=>{
    const s=event.source,x=s.x
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x||!memory.projects.get(x.p)?.events.includes(event))return false

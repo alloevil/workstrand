@@ -62,7 +62,7 @@ Choose the last day of the 30-day observation window for both CSV commands. Keep
 
 1. In the AI+CAD demo open **Project memory → Event history**. The review report depends on receiving the tolerances. Choose **Schedule review** and pick a future date. This adds a reminder for that date without creating a task. Choose **Cancel reminder** to remove it.
 2. Once you verify the condition, choose **Condition met**, enter “Submit the review report” and select a deadline. Confirm to save a separate, linked task. Only this explicit action creates work. The original sentence stays intact. Editing either entry invalidates the link. Check existing tasks before creating a replacement. Deleting the new entry returns the condition to waiting.
-3. Open **Project questions** and choose **What is still open?**. Filter by “review report” and follow a date back to its source. Choose **What evidence explains each change?** for the linked entries. The nine questions use current project records, with a literal keyword filter. Seven-day windows include today. Changes cover applied events and task creations from conditions. New manual checks and reversals are dated and included. Owner overlaps stay visible and only confirmed decisions appear in the decisions answer.
+3. Open **Project questions** and choose **What is still open?**. Filter by “review report” and follow a date back to its source. Choose **What evidence explains each change?** for the linked entries. The eleven questions use current project records, with a literal keyword filter. Seven-day windows include today. Changes cover applied events and task creations from conditions. New manual checks and reversals are dated and included. Owner overlaps stay visible and only confirmed decisions appear in the decisions answer.
 4. **Today’s focus** now flags upcoming deadlines one day ahead, unverified reports, conflicts, ambiguous or outdated links and invalid dates. **Review event** jumps to the specific entry. **Pick date** moves a reminder without moving the deadline. **Dismiss** hides only the reminder. **Ignore event** changes replay and can be undone in event history. Reminders appear inside the app on opening or day rollover. There are no background notifications.
 
 Queries run locally without a model. Creation uses the normal save path, including any automatic processing you have enabled. The public demo uses fictional notes and resets on reload.
@@ -74,6 +74,24 @@ An item keeps its workId across reschedules, completion, correction and return. 
 A local period report replays the selected projects up to the earlier of today and the end date. It includes an older task if a change in this period leaves it open. Model reports and agent requests retain their explicit source selection. They do not receive extra historical notes. Workstrand cannot reconstruct a date for older checkbox actions that have no log.
 
 Test with separate entries in one project. Write “We will submit the report tomorrow.” on Sunday, “The report was moved to Friday.” on Monday and “The report was submitted.” on Tuesday. On Wednesday enter “Correction: The report was not submitted.” to restore the previous deadline. “The report was returned for revision.” after submission instead clears the deadline. You can ignore a mistaken update to recalculate. A contradictory update against a manual closure needs review.
+
+### Follow up on a commitment
+
+Open **Today’s focus → Action brief** for counts of outstanding replies, blocked work and items to check before resuming. Expand the changes since yesterday for dated events and source links. **Project questions** lists the individual items, including those without reminders.
+
+Enter each sentence as a separate note in the same project.
+
+| What happened | Example | What to expect |
+| --- | --- | --- |
+| Promise | Acme promised to send the checklist by Friday. | Check for a reply the day before and on or after the due date. |
+| Waiting without a date | Waiting for the estimate from Acme. | The first reminder appears after seven days. |
+| Follow-up | Followed up with Acme about the checklist. | The item stays open. Reminders pause for three days. |
+| Receipt | Received the checklist from Acme. | Closes the matching request. Check ambiguous matches in event history. |
+| Blocker | Dimension validation is blocked by missing annotation samples. | The task stays open. |
+| Dependency supplied | Annotation samples are ready. | Review the evidence. This only suggests resuming. |
+| Work resumed | Dimension validation resumed. | Clears the blocker. Completion still needs its own record. |
+
+Use **Log follow-up**, **Log receipt** or **Log resumption** to preview and confirm a linked entry after it happened. No messages are sent to the other party. The normal local save and any configured automatic processing still apply. These rules match explicit wording, project, actor and subject. Aliases and paraphrases can require manual review. Unrelated project updates no longer reset the seven-day clock on an undated task.
 
 ## Reproduce the evaluation
 
@@ -156,7 +174,7 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 
 1. 在 AI+CAD 示例的「项目记忆 → 事件记录」找到“如果补齐公差，明天提交复核报告”。选「安排核对」并指定日期。届时会在「今日关注」看到核对提醒。可以取消提醒，此时没有新增待办。
 2. 确认公差补齐后，点「条件已满足」，输入“提交复核报告”，选择明确截止日并确认。系统会保留原句，另存一条关联待办。修改任一记录后关联失效，请先检查已有任务，避免重复创建。删除新任务记录后，条件恢复为待核对。
-3. 在「项目问答」选择“还有哪些待办？”，按“复核报告”筛选，点日期回到原文。选择“历次变更的依据是什么？”可对照条件和任务。九种预设问题按当前项目的现存记录查询，关键词按原文匹配。七天窗口包含今天。变更包含已应用事件、条件转待办以及新版记录的手动勾选与撤销。负责人重叠会提示核对，决定只展示已确认项。
+3. 在「项目问答」选择“还有哪些待办？”，按“复核报告”筛选，点日期回到原文。选择“历次变更的依据是什么？”可对照条件和任务。十一种预设问题按当前项目的现存记录查询，关键词按原文匹配。七天窗口包含今天。变更包含已应用事件、条件转待办以及新版记录的手动勾选与撤销。负责人重叠会提示核对，决定只展示已确认项。
 4. 「今日关注」提前一天提示到期任务，也会列出未核实消息、冲突、关联不明或失效、无效日期。点「核对事件」直达原事件。「选日期」只推迟提醒，截止日期保持不变。「忽略」隐藏提醒，「忽略事件」则改变回放结果，可在事件记录恢复。
 
 提醒在打开工作台或跨日时更新，无后台推送。项目问答无需模型。新建待办沿用现有保存流程，若自行开启自动整理，记录可能发送到已配置的模型。公开演示只用虚构数据，刷新后重置。
@@ -166,3 +184,15 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 周日记录“明天提交审图报告”，周一记录“审图报告延期至周五”，周二记录“我把审图报告提交了”。周三记录“更正，审图报告尚未提交”，本地周报将恢复原工作项，保留周五期限。若周三记录的是“审图报告被退回，需要重新提交”，则清空期限，等待重新安排。手动勾选与更正冲突时保留人工结果并提示核对。
 
 工作项标识由来源记录、类型和原句指纹组成。修改其他行不会改变它，重写任务原句会产生新标识。项目记忆显示简码，人工关联仍检查原文位置和版本。旧版没有时间戳的勾选无法还原操作日期。本地周期报告回放至今天与期末中较早的日期，带入本期发生变化且仍未完成的历史任务。模型报告和 Agent 仍只使用选定范围内的记录。
+
+### 跟进承诺和阻塞
+
+打开「今日关注」里的「行动简报」，查看等反馈、受阻和待确认恢复的工作项数量。展开「昨天以来的变更」可追溯原文。在「项目问答」里查询“在等谁交付什么？”或“哪些工作受阻或可以恢复？”，还可以看到暂未提醒的事项。
+
+在同一项目分条记录，按时间顺序试一次。
+
+1. 记录“示例科技承诺周五提供复核报告”。到期前一天、到期当天及逾期后都会提示核对。没有明确日期的“等待样本组反馈抽检结果”从第七天开始提醒。项目内其他事的进展不会重置无期限任务的计时。
+2. 实际催过之后选择「记录已催办」，预览并确认。待办保留，三天内暂停催办提醒。收到后选择「记录已收到」，或写“已收到示例科技的复核报告”。同名记录有歧义时，到事件记录核对。
+3. 先记“尺寸验证因标注样本不足暂停”，再记“标注样本已补齐”。简报会提示核对能否恢复。确认工作已继续时再点「记录已恢复」。任务仍需单独记录完成。
+
+这些操作只新增关联记录，不给对方发消息。沿用当前保存和自动整理设置。规则依赖明确的项目、对方名称和事项表述，别名和复杂转述可能需要手动核对。

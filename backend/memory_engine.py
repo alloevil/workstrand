@@ -76,13 +76,20 @@ def projected(rows, review_pool=None, today=None):
                 if kind not in ('todo', 'risk'):
                     continue
                 item = state[key, quote]
-                if 'update' not in item:
+                if 'update' not in item and ('flow' not in item or item['done']):
                     continue
-                value = dict(state=item['state'], workId=item['workId'], day=item['update']['day'], note=item['update']['note'])
-                if item['state'] in ('rescheduled','corrected') and item.get('when'):
+                origin = item.get('update', row)
+                value = dict(state=item.get('state', 'open'), workId=item['workId'],
+                             day=origin['day'], note=origin.get('note', key))
+                for field in ('flow', 'followed'):
+                    if field in item:
+                        value[field] = item[field]
+                if item.get('ready'):
+                    value['ready'] = dict(day=item['ready']['day'], note=item['ready']['note'])
+                if not item['done'] and item.get('when'):
                     value['when'] = item['when']
                 row.setdefault('workStates', {})[quote] = value
-                if item['state'] == 'completed' and quote not in row['closed']:
+                if item.get('state') in ('completed','received') and quote not in row['closed']:
                     row['closed'] = [*row['closed'], quote]
         for event in events:
             src = event['source']

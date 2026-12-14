@@ -14,7 +14,7 @@ function workMemory(rows, today, domain) {
   const identity=kind=>JSON.stringify([kind,key(source),related&&key(related),when])
   const due=['today','tomorrow','overdue'].includes(type)
   const old=due&&['overdue','today'].map(identity).find(k=>source.x.reminders?.some(v=>v.id===k)||source.x.ratings?.some(v=>v.id===k))
-  const id=old||identity(due?'overdue':type)
+  const id=old||identity(due?'overdue':type==='expect'?'chase':type)
   const event=source.x.reminders?.find(v=>v.id===id)
   const until=event?.until||''
   const useful=source.x.ratings?.find(v=>v.id===id)?.useful
@@ -52,7 +52,7 @@ function workMemory(rows, today, domain) {
     const when=o.when??dueDate(o.v,x.day)
     const nextWeek=o.when===undefined&&!when&&/下周|下週|\bnext week\b/i.test(o.v)
     const start=nextWeek?relativeDay(x.day,7-(new Date(x.day+'T12:00:00Z').getUTCDay()+6)%7):''
-    p.tasks.push({...source,when,start,update:o.update})
+    p.tasks.push({...source,when,start,update:o.update,phase:o.state,flow:o.flow,ready:o.ready,followed:o.followed})
    }
    if(o.k==='risk'&&!o.done&&state!=='withdrawn')p.risks.push(source)
   })
@@ -99,10 +99,21 @@ function workMemory(rows, today, domain) {
   for(const task of p.tasks){
    const prior=old.get(task.x.parent)
    if(prior){add('review',0,task,prior);continue}
+   const touched=task.update?.x.day||task.x.day
+   if(task.flow?.mode==='blocked'){
+    add(task.ready?'resume':'blocked',task.ready?1:3,task,task.ready||task.update)
+    continue
+   }
+   if(task.flow?.actor){
+    if(task.followed&&task.followed>relativeDay(today,-3))continue
+    const late=task.when?task.when<=today:touched<=relativeDay(today,task.followed?-3:-7)
+    if(late||task.when===relativeDay(today,1))add(late?'chase':'expect',late?1:3,task,task.update,task.when)
+    continue
+   }
    if(task.when&&task.when<=today)add(task.when===today?'today':'overdue',task.when===today?2:0,task,task.update,task.when)
    else if(task.when&&task.when===relativeDay(today,1))add('tomorrow',3,task,task.update,task.when)
    else if(task.start&&today>=task.start)add('week',3,task,null,task.start)
-   else if(p.name&&!task.when&&!task.start&&latest.day<=relativeDay(today,-7))add('quiet',4,task,null,latest.day)
+   else if(p.name&&!task.when&&!task.start&&touched<=relativeDay(today,-7))add('quiet',4,task,task.update,touched)
   }
   for(const risk of p.risks)add('risk',3,risk)
  }
@@ -116,7 +127,21 @@ function workMemory(rows, today, domain) {
   seen.add(k)
  }
  const ordered=primary.concat(rest).sort((a,b)=>a.rank-b.rank)
- return {projects,active:ordered,hidden,top:ordered.slice(0,4)}
+ const brief={waiting:0,blocked:0,ready:0,changes:[]}
+ const yesterday=relativeDay(today,-1)
+ for(const p of projects.values()){
+  for(const task of p.tasks){
+   if(task.flow?.actor)brief.waiting++
+   if(task.flow?.dependency)brief[task.ready?'ready':'blocked']++
+  }
+  for(const event of p.events){
+   if(!['manual','applied','activated'].includes(event.status))continue
+   const day=event.day||(event.status==='activated'?event.target:event.source).x.day
+   if(day>=yesterday)brief.changes.push({day,event})
+  }
+ }
+ brief.changes.sort((a,b)=>b.day.localeCompare(a.day))
+ return {projects,active:ordered,hidden,top:ordered.slice(0,4),brief}
 }
 
 // The operator supplies a definite action and deadline. Never promote the
@@ -170,6 +195,11 @@ function projectAnswer(project,today,kind,filter=''){
    add(source,activated?'activated':e.type,e.when,activated?e.source:e.target,e.before)
   }
   result.sort((a,b)=>(b.changed||b.source.x.day).localeCompare(a.changed||a.source.x.day))
+ }else if(kind==='waiting'||kind==='blocked'){
+  for(const task of project.tasks){
+   if(kind==='waiting'&&task.flow?.actor)add(task,task.flow.mode,task.when,task.update)
+   if(kind==='blocked'&&task.flow?.dependency)add(task,task.ready?'resume':'blocked','',task.ready)
+  }
  }else if(kind==='decisions'){
   for(const d of project.decisions)if(d.state==='confirmed')add(d,'confirmed')
  }else if(kind==='risks'){

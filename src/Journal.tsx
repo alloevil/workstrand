@@ -1,3 +1,4 @@
+import {actionLabel} from './curation'
 import {FocusList,eventLabels} from './WorkMemory'
 import {Language} from './Language'
 import React,{useState,useRef,useEffect} from 'react'
@@ -101,8 +102,12 @@ export function Home({w}:Props){
   return ()=>clearTimeout(handle)
  },[text,inProject])
  const stamp=(d:string)=>w.shortDate(d,{year:'numeric',month:'short',day:'numeric'})
+ function taskLabel(o:any){
+  const label=actionLabel({state:o.state,action:o.ready?'ready':o.flow?.mode},t('zh','en'))
+  return label?' · '+label:''
+ }
  const panel=(title:string,items:any[])=> <div className="card"><div className="row"><h2 className="grow">{title} <span className="count">{items.length}</span></h2>{daily&&<button className="link" onClick={()=>w.archive('','','','todo')}>{t('全部','All')}</button>}</div>
- {items.slice(0,daily?5:items.length).map(o=><div className="quickTask" key={o.x.id+o.n}>{o.k==='todo'&&daily?<label><input type="checkbox" checked={false} onChange={()=>w.taskFlip(o.x.id,o.n)}/>{o.v}</label>:<p>{o.v}{o.carry&&<small> · {t('上期转入','Carried over')}</small>}{o.when&&' → '+o.when}</p>}<button className="link" onClick={()=>w.trace(o.x.id,o.n)}>{o.x.p} · {o.x.day}</button></div>)}{!items.length&&<small>{t('暂无内容','Nothing here yet')}</small>}</div>
+ {items.slice(0,daily?5:items.length).map(o=><div className="quickTask" key={o.x.id+o.n}>{o.k==='todo'&&daily?<label><input type="checkbox" checked={false} onChange={()=>w.taskFlip(o.x.id,o.n)}/>{o.v}{taskLabel(o)}</label>:<p>{o.v}{taskLabel(o)}{o.carry&&<small> · {t('上期转入','Carried over')}</small>}{o.when&&' → '+o.when}</p>}<button className="link" onClick={()=>w.trace(o.x.id,o.n)}>{o.x.p} · {o.x.day}</button></div>)}{!items.length&&<small>{t('暂无内容','Nothing here yet')}</small>}</div>
  return <div className="journal"><div className="row"><h1 className="grow">{t('工作日志','Work log')}</h1><div className="switcher">{['day','week','month'].map((m,i)=><button className={period===m?'chosen':''} key={m} onClick={()=>w.goPeriod(m)}>{[t('日','Day'),t('周','Week'),t('月','Month')][i]}</button>)}</div></div>
  <div className="row periodNav"><button className="pickDate" aria-label={t('选择日期或范围','Pick a date or range')} aria-expanded={picker} onClick={()=>toggle(!picker)}>{I('day')}{daily?stamp(day):period==='month'?w.shortDate(day,{year:'numeric',month:'long'}):stamp(a)+' – '+stamp(b)} ⌄</button><div className="grow"/><div className="row moves"><button className="line" aria-label={t('上一时段','Previous period')} onClick={()=>w.turnPeriod(-1)}>{I('left')}</button><button className="line" onClick={()=>w.goPeriod(period==='range'?'day':period,today)}>{current}</button><button aria-label={t('下一时段','Next period')} className="line" onClick={()=>w.turnPeriod(1)}>{I('right')}</button></div></div>
  {picker&&<Picker w={w} initial={day} change={(l,r,m)=>m==='range'?w.selectRange(l,r):w.goPeriod(m,l)}/>}

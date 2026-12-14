@@ -43,6 +43,9 @@ seed.push(...[
   {...base,id:'trial-b',day:date(-5),title:next,body:reason,parent:'trial-a',replaces:{id:'trial-a',quote:prev}})
 }
 seed.push(...[
+ ['vendor-promise',-5,word('交付约定','Delivery plan'),word('示例科技承诺','SampleCo promised to send the review report by ')+date(-2)+word('提供复核报告。','.')],
+ ['blocked-work',-4,word('验证暂停','Validation paused'),word('尺寸验证因标注样本不足暂停。','Dimension validation is blocked by missing annotation samples.')],
+ ['supply',0,word('补充样本','Additional samples'),word('标注样本已补齐。','Annotation samples are ready.')],
  ['scope',-18,word('图纸评审启动','Drawing review kickoff'),word('与机械部讨论了 AI+CAD，先梳理图纸检查项。','We mapped drawing checks with the design team.')],
  ['plan-a',-8,word('核对清单','Review checklist'),word('明天提交审图清单。风险：样本不足。','We will submit the checklist tomorrow. Risk: Sample shortage.')],
  ['plan-b',-7,word('清单日期调整','Checklist date change'),word('审图清单延期至','The checklist was moved to ')+date(-4)+word('。','.')],

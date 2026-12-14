@@ -22,6 +22,57 @@ function Schedule({w,alert,condition=false}:{w:any,alert:any,condition?:boolean}
  </>
 }
 
+function Brief({w}:Props){
+ const t=w.word,b=w.memory.brief
+ if(!b.changes.length&&!b.waiting&&!b.blocked&&!b.ready)return null
+ return <div className="dayBrief">
+  <div className="bar"><b>{t('行动简报','Action brief')}</b>
+   <small>{w.today}</small></div>
+  <div className="briefMetrics">
+   {[[t('等反馈','Awaiting'),b.waiting],[t('受阻','Blocked'),b.blocked],[t('待确认恢复','Check readiness'),b.ready]].map(([label,n])=>
+    <div key={label}><strong>{n}</strong><small>{label}</small></div>)}
+  </div>
+  {!!b.changes.length&&<details><summary>{t('昨天以来的变更','Changes since yesterday')} · {b.changes.length}</summary>
+   {b.changes.map(({event:e,day}:any,i:number)=>{
+    const s=e.status==='activated'?e.target:e.source
+    return <div key={i} className="briefEntry">
+     <small>{day} · {s.x.p} · {e.status==='activated'?t('已建待办','Task created'):eventLabels(t)[e.type]}</small>
+     <p>{s.v}</p><Evidence w={w} source={s}/>
+    </div>
+   })}
+  </details>}
+ </div>
+}
+
+function ActionLog({w,item}:Props&{item:any}){
+ const t=w.word
+ const [choice,choose]=useState<string[]>([]),[failed,fail]=useState(false),[busy,wait]=useState(false)
+ const {topic,actor}=item.flow
+ const options=actor?[
+  ['followed',t('记录已催办','Log follow-up'),t('已催办'+actor+'的'+topic,'Followed up with '+actor+' about '+topic+'.')],
+  ['received',t('记录已收到','Log receipt'),t('已收到'+actor+'的'+topic,'Received '+topic+' from '+actor+'.')]
+ ]:[['resumed',t('记录已恢复','Log resumption'),t(topic+'已恢复推进',topic+' resumed.')]]
+ async function record(){
+  wait(true)
+  try{
+   if(await w.recordAction(item,choice[0],choice[2])){choose([]);return}
+   fail(true)
+  }catch{fail(true)}finally{wait(false)}
+ }
+ if(!choice.length)return <div className="bar">{options.map(row=>
+  <button key={row[0]} className="line" onClick={()=>{choose(row);fail(false)}}>{row[1]}</button>)}</div>
+ return <div className="actionConfirm">
+  <p>{choice[2]}</p>
+  <small>{t('仅记录已经发生的事，不发送消息。','Log only what happened. No message will be sent.')}</small>
+  {(w.autoAI||w.config.autoWiki)&&<p>{t('保存的记录可能发送到已配置的模型。','Saving may send the entry to the configured model.')}</p>}
+  <div className="bar">
+   <button className="primary" disabled={busy} onClick={record}>{t('确认记录','Confirm entry')}</button>
+   <button className="link" disabled={busy} onClick={()=>choose([])}>{t('取消','Cancel')}</button>
+  </div>
+  {failed&&<p role="alert">{t('未保存，请核对原文、日期或其他窗口的更改。','Not saved. Check source, time and other window edits.')}</p>}
+ </div>
+}
+
 export function FocusList({w}:Props){
  const t=w.word
  const [all,expand]=useState(false)
@@ -30,7 +81,9 @@ export function FocusList({w}:Props){
   today:t('今天到期','Due today'),overdue:t('已过期 · 待核对','Past due'),
   owner:t('负责人有重叠','Overlapping owners'),priority:t('优先级可能有变','Priority may have changed'),
   stale:t('决策依据已变','Evidence changed'),review:t('原决定已撤回','Decision withdrawn'),
-  quiet:t('七天以上无新记录','No entry for 7+ days'),risk:t('近期风险','Recent risk'),
+  chase:t('核对对方反馈','Check for a reply'),expect:t('明天应收到','Expected tomorrow'),
+  blocked:t('检查阻塞原因','Check the blocker'),resume:t('核对是否可以恢复','Check readiness'),
+  quiet:t('这项工作七天未更新','No task update for 7+ days'),risk:t('近期风险','Recent risk'),
   week:t('本周起待跟进','Weekly follow-up'),tomorrow:t('明天到期','Due tomorrow'),
   conditional:t('核对条件','Check condition'),unverified:t('消息待核实','Unverified report'),
   ambiguous:t('需要确认关联','Review link'),conflict:t('事件冲突','Conflicting updates'),
@@ -45,12 +98,18 @@ export function FocusList({w}:Props){
     <button className="memoryProject" onClick={()=>w.book(x.p,'memory')}>{x.p||t('未分类','Unassigned')} ↗</button>
    </div>
    <p>{s.v}</p><Evidence w={w} source={s}/>
+   {s.flow&&<p className="actionReason">{s.flow.actor?
+    (s.followed?t('上次催办 ','Last follow-up ')+s.followed+' · ':'')+
+    (s.when&&s.when<w.today?t('已过约定日期，尚无收件记录。','Past the promised date. No receipt recorded.'):
+      s.when?t('核对是否收到交付物。','Check whether it arrived.'):t('尚无收件记录，建议确认进展。','No receipt recorded. Check progress.')):
+    s.ready?t('发现依赖补齐记录，请核对后再恢复。','A matching update was found. Verify before resuming.'):
+    t('待补齐 ','Waiting on ')+s.flow.dependency}</p>}
    {other&&<div className="memoryCompare"><small>{t('对照记录','Compare')}</small>
     <p>{other.v}</p><Evidence w={w} source={other}/></div>}
    {held?<div className="bar"><small>{a.until==='dismissed'?t('已忽略','Dismissed'):t('下次提醒 ','Returns ')+a.until}</small>
     <button className="link" onClick={()=>w.reminder(a,'',true)}>{t('恢复提醒','Restore')}</button></div>:
     <div className="bar attentionActions">
-     {a.event?<button className="line" onClick={()=>w.reviewEvent(s)}>{t('核对事件','Review event')}</button>:task?<button className="line" onClick={()=>w.taskFlip(x.id,s.n)}>{t('完成','Done')}</button>:
+     {s.flow?<ActionLog w={w} item={s}/>:a.event?<button className="line" onClick={()=>w.reviewEvent(s)}>{t('核对事件','Review event')}</button>:task?<button className="line" onClick={()=>w.taskFlip(x.id,s.n)}>{t('完成','Done')}</button>:
       ['priority','stale'].includes(a.type)?<button className="line" onClick={()=>w.decisionForm(x.id,s.n)}>{t('核对','Review')}</button>:
        <button className="line" onClick={()=>w.follow(x.id)}>{t('跟进','Follow up')}</button>}
      <button className="link" onClick={()=>w.reminder(a,w.date(1))}>{t('明天提醒','Tomorrow')}</button>
@@ -66,6 +125,7 @@ export function FocusList({w}:Props){
  }
  return <div className="card attention" aria-label={t('今日关注','Today’s focus')}>
   <div className="row"><h2 className="grow">{t('今日关注','Today’s focus')}</h2><span className="count">{active.length}</span></div>
+  <Brief w={w}/>
   {!active.length&&<p className="sub">{t('目前没有需要核对的提醒。','Nothing needs review right now.')}</p>}
   {(all?active:top).map((a:any)=>card(a))}
   {active.length>top.length&&<button className="link" onClick={()=>expand(!all)}>{all?t('收起','Show less'):t('查看全部','Show all')+' · '+active.length}</button>}
@@ -75,6 +135,7 @@ export function FocusList({w}:Props){
 }
 
 export const eventLabels=(t:any):Record<string,string>=>({
+ supplied:t('依赖更新','Dependency update'),followed:t('已催办','Followed up'),received:t('已收到','Received'),resumed:t('已恢复推进','Work resumed'),
  corrected:t('已更正完成状态','Completion retracted'),returned:t('已退回，期限待定','Returned for revision'),
  checked:t('手动完成','Checked'),unchecked:t('撤销勾选','Unchecked'),
  rescheduled:t('调整期限','Rescheduled'),resolved:t('风险解除','Risk resolved'),
@@ -84,6 +145,7 @@ export const eventLabels=(t:any):Record<string,string>=>({
 function EventHistory({w,events}:{w:any,events:any[]}){
  const t=w.word, labels=eventLabels(t)
  const states:Record<string,string>={
+  suggested:t('依赖可能已补齐，等待核对','Dependency may be ready. Check first.'),
   manual:t('手动操作','Manual action'),
   activated:t('已转为待办','Task created'),
   stale:t('原记录已变更，请重新关联','Source changed. Relink to continue.'),
@@ -108,7 +170,7 @@ function EventHistory({w,events}:{w:any,events:any[]}){
   const {source,target}=e
   const alert=w.memory.projects.get(source.x.p)?.reviewAlerts.get(e)
   return <div className="memoryFact" ref={e===selected?active:undefined} tabIndex={-1} key={JSON.stringify([source.x.id,source.v,e.at])}>
-   <div className="bar"><b>{labels[e.type]}</b>{e.day&&<small>{e.day}</small>}<small>{e.reason&&reasons[e.reason]+' · '}{states[e.status]}</small></div>
+   <div className="bar"><b>{labels[e.status==='suggested'?'supplied':e.type]}</b>{e.day&&<small>{e.day}</small>}<small>{e.reason&&reasons[e.reason]+' · '}{states[e.status]}</small></div>
    <p>{source.v}</p><Evidence w={w} source={source}/>
    {e.workId&&<small>{t('工作项','Item')} · {e.workId.split(':')[0].slice(-6)+'/'+e.workId.slice(-8)}</small>}
    {target&&<div className="memoryCompare">
@@ -126,7 +188,7 @@ function EventHistory({w,events}:{w:any,events:any[]}){
    {e.type==='conditional'&&e.status==='waiting'&&source.x.p&&<Condition w={w} event={e} alert={alert}/>}
    {e.status==='waiting'&&e.type==='unverified'&&<p className="sub">{t('请查证后另记明确结果。忽略这条消息不会改变任务状态。','Verify first, then record the outcome in a new entry. Ignoring this report leaves the task unchanged.')}</p>}
    {['waiting','stale','invalid','ambiguous'].includes(e.status)&&<button className="link" onClick={()=>w.edit(source.x.id)}>{t('编辑原文','Edit source')}</button>}
-   {['applied','ignored','conflict','waiting','ambiguous','invalid','stale'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
+   {['applied','ignored','conflict','waiting','ambiguous','invalid','stale','suggested'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
     {e.status==='ignored'?t('恢复事件','Restore event'):t('忽略事件','Ignore event')}
    </button>}
   </div>
@@ -181,11 +243,14 @@ function ProjectQuestions({w,p}:Props&{p:string}){
   ['progress',t('近七天有哪些状态变更？','What changed in the last seven days?')],
   ['changes',t('历次变更的依据是什么？','What evidence explains each change?')],
   ['review',t('哪些事件需要核对？','Which events need review?')],
+  ['waiting',t('在等谁交付什么？','Who owes a response?')],
+  ['blocked',t('哪些工作受阻或可以恢复？','What is blocked or ready to resume?')],
   ['risks',t('哪些风险还没解除？','Which risks remain open?')],
   ['decisions',t('哪些决定已经确认？','Which decisions are confirmed?')],
   ['owners',t('当前记录的负责人是谁？','Who is listed as owner?')]
  ]
  const names:Record<string,string>={...eventLabels(t),confirmed:t('已确认','Confirmed'),risk:t('未解除','Open risk'),
+  waiting:t('等待反馈','Awaiting reply'),promise:t('对方承诺','Promised'),blocked:t('受阻','Blocked'),resume:t('可核对恢复','Check readiness'),
   activated:t('已建待办','Task created'),due:t('到期','Due'),overdue:t('逾期','Overdue'),today:t('今天到期','Due today'),
   undated:t('无明确期限','No exact deadline'),owner:t('负责人','Owner'),invalid:t('日期无效','Invalid date'),
   stale:t('关联已失效','Stale link'),conflict:t('冲突','Conflict'),ambiguous:t('关联待核对','Review link')}
@@ -203,7 +268,9 @@ function ProjectQuestions({w,p}:Props&{p:string}){
   {results.slice(0,limit).map(({source,state,when,related,before,changed}:any,i:number)=><div className="memoryFact" key={i}>
    <div className="bar"><b>{names[state]}</b>{changed&&<small>{changed}</small>}{when&&<small>{before&&before+' → '}{when}</small>}<Evidence w={w} source={source}/></div>
    <p>{source.v}</p>
+   {source.phase==='resumed'&&<small>{t('已恢复推进','Resumed')}</small>}
    {related&&<div className="memoryCompare"><p>{related.v}</p><Evidence w={w} source={related}/></div>}
+   {source.flow&&<ActionLog w={w} item={source} key={source.workId}/>}
    {kind==='review'&&<button className="line" onClick={()=>w.reviewEvent(source)}>{t('核对事件','Review event')}</button>}
   </div>)}
   {results.length>limit&&<button className="link" onClick={()=>more(limit+10)}>{t('查看更多','Show more')}</button>}
@@ -222,6 +289,8 @@ export function MemoryPage({w,p}:Props&{p:string}){
     {o.workId&&<small>{t('工作项','Item')} · {o.workId.split(':')[0].slice(-6)+'/'+o.workId.slice(-8)}</small>}
     {o.state&&<button className="line" onClick={()=>w.decisionForm(o.x.id,o.n)}>{w.decisionLabel(o.state)}</button>}
     {o.when&&<small>{t('到期 ','Due ')}{o.when}</small>}
+    {o.phase==='resumed'&&<small>{t('已恢复推进','Resumed')}</small>}
+    {o.flow&&<small>{o.ready?t('可核对恢复','Check readiness'):o.flow.actor?t('等待反馈','Awaiting reply'):t('受阻','Blocked')}</small>}
     {o.start&&<small>{t('计划周起始日 ','Week of ')}{o.start}</small>}
    </div>
   </div>

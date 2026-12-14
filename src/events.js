@@ -20,6 +20,19 @@ function makeEventEngine(spec){
  const compile=s=>new RegExp(s.replaceAll('<date>',spec.date).replaceAll('<verb>',spec.verb)
   .replaceAll('<past>',Object.keys(spec.past).join('|')),'i')
  const rules=spec.rules.map(([kind,pattern,order])=>[kind,compile(pattern),order.split('-')])
+ const flows=spec.flow.map(([mode,pattern,order])=>[mode,compile(pattern),order.split('-')])
+ function flow(text){
+  if(text.length>240||conditional.test(text)||qualifier(text)||/[？?]$/.test(text))return
+  const plain=text.replace(/^#[^\s，,。]+\s+/,'').replace(/[。.！!]+$/,'').trim()
+  for(const [mode,pattern,keys] of flows){
+   const m=pattern.exec(plain)
+   if(!m)continue
+   const value=Object.fromEntries(keys.map((k,i)=>[k,m[i+1].trim()]))
+   if(Object.values(value).some(v=>!v))return
+   if(value.actor&&/^(我|我们|i|we)$/i.test(value.actor))return
+   return {mode,...value}
+  }
+ }
  const corrections=[spec.correction,spec.retraction].map(compile)
  const caveat=compile(spec.caveat)
  function correction(text){
@@ -72,8 +85,10 @@ function makeEventEngine(spec){
   for(const [type,re,order] of rules){
    const match=re.exec(normalized)
    if(!match)continue
-   const {object,date,verb,shortage}=Object.fromEntries(order.map((k,i)=>[k,match[i+1]]))
-   return {type,...subject(shortage?shortage+'不足':object,verb,type==='resolved'),date}
+   const {object,date,verb,shortage,actor}=Object.fromEntries(order.map((k,i)=>[k,match[i+1]]))
+   if(actor)return {type,object:object.trim(),verb:'@'+actor.trim()}
+   if(type==='resumed')return {type,object:object.trim(),verb:'@resume'}
+   return {type,...subject(shortage?shortage+'不足':object,verb,type==='resolved'||type==='supplied'),date}
   }
  }
  // An index of original task/risk subjects prevents broad substring matches.
@@ -90,7 +105,7 @@ function makeEventEngine(spec){
   }
   // Resolve a timestamp against its starting state. IDs cannot decide between
   // two different outcomes for the same target, even when one is a reopen.
-  const pending=[], contenders=new Map()
+  const pending=[], contenders=new Map(), dependencies=new Map()
   function flush(){
    for(const group of contenders.values()){
     if(new Set(group.map(u=>[u.type,u.when].join('|'))).size>1){
@@ -114,7 +129,9 @@ function makeEventEngine(spec){
      const deadline=item.when??dueDate(item.v,target.x.day)
      if(deadline)event.daysEarly=(Date.parse(deadline)-Date.parse(x.day))/86400000
     }
-    item.done=type!=='rescheduled'&&!revives(type)
+    item.done=!['rescheduled','followed','resumed'].includes(type)&&!revives(type)
+    if(item.done||type==='resumed'||revives(type)){delete item.flow;delete item.ready}
+    if(type==='followed')item.followed=x.day
     item.state=type
     item.update=source
    }
@@ -133,12 +150,22 @@ function makeEventEngine(spec){
     facts.set(x,{...raw,items})
     for(const [n,o] of items.entries()){
      if(!['todo','risk'].includes(o.k)||!x.p)continue
-     const risk=o.k==='risk', {object,verb}=subject(o.v,'',risk)
+     const risk=o.k==='risk', track=!risk&&flow(o.v)
+     const {object,verb}=track?{object:track.topic.toLowerCase(),verb:track.actor?'@'+track.actor.toLowerCase():'@resume'}:subject(o.v,'',risk)
+     if(track){
+      o.flow=track
+      if(track.date)o.when=dueDate(track.date,x.day)
+     }
      if(object.length<2)continue
      const k=key(x,risk,object)
      if(!index.has(k))index.set(k,[])
      const entry={source:ref(x,o.v,n),item:o,verb,manual:o.done,object}
      index.get(k).push(entry)
+     if(track?.dependency){
+      const need=key(x,true,track.dependency.toLowerCase())
+      if(!dependencies.has(need))dependencies.set(need,[])
+      dependencies.get(need).push(entry)
+     }
      const short=key(x,risk,object.slice(-2))
      if(!suffix.has(short))suffix.set(short,[])
      suffix.get(short).push(entry)
@@ -157,6 +184,19 @@ function makeEventEngine(spec){
      if(date&&!when){event.status='invalid';continue}
      const risk=type==='resolved'
      const eligible=c=>(!x.parent||x.parent===c.source.x.id)&&(!verb||verb===c.verb)
+      &&(type!=='resumed'||c.item.flow?.dependency)
+      &&(!['followed','received'].includes(type)||c.item.flow?.actor)
+      &&(!c.item.flow?.actor||type!=='completed')
+     // Availability is only a hint, even if an open risk has the same name.
+     if(risk||type==='supplied'){
+      const candidates=dependencies.get(key(x,true,object.replace(/不足$/,'')))||[]
+      for(const c of candidates){
+       if(c.item.done||!c.item.flow?.dependency||instant(c.source.x)===instant(x)||!eligible(c))continue
+       c.item.ready=source
+       event.status='suggested'
+      }
+      if(type==='supplied')continue
+     }
      const binding=x.eventLinks?.find(b=>b.text===v)
      let choices=(index.get(key(x,risk,object))||[]).filter(eligible)
      if(!choices.length||binding){
@@ -218,6 +258,6 @@ function makeEventEngine(spec){
   }
   return {events,extract:x=>facts.get(x)||capture(x)}
  }
- return {conditional,qualifier,qualification,parse,replay,caveat,correction}
+ return {flow,conditional,qualifier,qualification,parse,replay,caveat,correction}
 }
 if(typeof module!=='undefined')module.exports={makeEventEngine,workId,checkedAt}
