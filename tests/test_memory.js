@@ -210,3 +210,42 @@ const missing=row('missing','更正，图纸样本仍不足',{day:late})
 assert.equal(run([blocked,supply,missing],late).brief.ready,0)
 assert.equal(run([blocked,supply,missing],late).brief.blocked,1)
 assert.equal(desk([plan,row('start','验收报告已开始推进',{day:tomorrow})],late).tasks[0].phase,'started')
+
+// Colloquial and contextual language must remain local to one live project.
+const informal=row('talk','示例科技说周五前会把复核报告发我。')
+assert.equal(desk([informal]).tasks[0].flow.mode,'promise')
+assert.equal(desk([informal]).tasks[0].when,'2026-12-11')
+assert.equal(desk([row('ask','等示例科技回一下复核报告。')]).tasks[0].flow.actor,'示例科技')
+assert.equal(desk([row('stall','设计部那边还在等图纸，所以尺寸验证先放一放。')]).tasks[0].flow.dependency,'图纸')
+const short=row('short','别名：小示 = 示例科技',{day:'2026-12-06'})
+const reply={...receive,body:'复核报告收到了，小示今天发的。'}
+assert.equal(desk([short,informal,reply],late).tasks[0].phase,'received')
+for(const a of [{...short,p:'Other'},{...short,day:late},{...short,demo:true},{...short,wiki:true}]){
+ assert.notEqual(desk([a,informal,reply],late).tasks[0].phase,'received')
+}
+const collision={...short,id:'other',body:'别名：小示 = 伙伴科技'}
+assert.notEqual(desk([short,collision,informal,reply],late).tasks[0].phase,'received')
+const implied=row('pronoun','他们改到下周二了',{day:tomorrow})
+const prompt=desk([partner,implied],late)
+assert.equal(prompt.tasks[0].when,'2026-12-11')
+assert.equal(prompt.events[0].status,'ambiguous')
+assert.equal(prompt.events[0].options.length,1)
+const link=prompt.events[0].options[0]
+const confirmed={...implied,eventLinks:[{id:partner.id,text:implied.body,version:link.version,offset:link.offset,length:link.length}]}
+assert.equal(desk([partner,confirmed],late).tasks[0].when,'2026-12-15')
+assert.equal(desk([{...partner,versions:[{}]},confirmed],late).events[0].status,'stale')
+assert.equal(desk([partner,otherPartner,implied],late).events[0].options.length,2)
+for(const body of ['如果示例科技说周五前会把复核报告发我','听说示例科技说周五前会把复核报告发我','示例科技可能周五发我复核报告','示例科技说周五前会把复核报告发我？']){
+ assert.ok(!desk([{...informal,body}]).tasks.some(t=>t.flow))
+}
+const phrase='清单交由蓝鲸周五捎来'
+const frame={quote:phrase,mode:'promise',actor:'蓝鲸',topic:'清单',date:'周五'}
+const inferred=row('model',phrase,{knowledge:{candidate:frame}})
+const review={version:1,accepted:true,project:'Pilot',day,candidate:frame}
+assert.equal(desk([inferred]).tasks.length,0)
+assert.deepEqual(extract(inferred).candidate,frame)
+assert.equal(desk([{...inferred,interpretation:review}]).tasks[0].when,'2026-12-11')
+for(const change of [{version:2},{accepted:false},{project:'Other'},{candidate:{...frame,actor:'别家'}},{candidate:{...frame,mode:'completed'}}]){
+ assert.equal(desk([{...inferred,interpretation:{...review,...change}}]).tasks.length,0)
+}
+console.log('Colloquial statements, scoped aliases, explicit context links and reviewed model suggestions passed')

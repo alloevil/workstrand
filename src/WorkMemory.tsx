@@ -188,6 +188,7 @@ function EventHistory({w,events}:{w:any,events:any[]}){
    {e.when&&<p>{e.before&&e.before+' → '}{e.when}</p>}
    {e.daysEarly!==undefined&&<small>{e.daysEarly>0?t('提前 '+e.daysEarly+' 天完成',e.daysEarly+(e.daysEarly===1?' day':' days')+' early'):
     e.daysEarly===0?t('按期完成','On time'):t('晚 '+(-e.daysEarly)+' 天完成',(-e.daysEarly)+(e.daysEarly===-1?' day':' days')+' late')}</small>}
+   {!!e.options?.length&&<p className="sub">{t('尚未变更。请核对原文并选择具体事项。','No change yet. Compare the sources and choose a work item.')}</p>}
    {e.options?.map((s:any)=><div key={JSON.stringify([s.x.id,s.v])} className="memoryCompare">
     <p>{s.v}</p><Evidence w={w} source={s}/>
     <button className="line" onClick={()=>w.linkEvent(e,s)}>{t('确认关联','Confirm link')}</button>

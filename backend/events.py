@@ -14,6 +14,8 @@ def _compile(pattern):
                       .replace('<past>', '|'.join(spec['past'])), re.I)
 
 
+_alias = _compile(spec['alias'])
+_context_date = _compile(spec['contextDate'])
 _flows = [(mode, _compile(pattern), order.split('-')) for mode, pattern, order in spec['flow']]
 
 
@@ -25,7 +27,7 @@ def flow(text):
         match = pattern.match(plain)
         if match:
             value = dict(zip(order, (v.strip() for v in match.groups())))
-            if not all(value.values()) or value.get('actor', '').lower() in ('我', '我们', 'i', 'we'):
+            if not all(value.values()) or value.get('actor', '').lower() in ('我', '我们', '他们', '她们', '对方', 'i', 'we', 'they'):
                 return None
             return dict(mode=mode, **value)
     return None
@@ -84,13 +86,15 @@ def qualification(text, heading=None):
     if (not heading and any(expr.match(_clean(text)) for kind, expr, _ in _rules if kind in ('returned','missing')) and not qualifier(text)
             and not _guard.search(text) and not conditional.search(text)):
         return None
-    if not _change_cue.search(text) or conditional.search(text):
+    if conditional.search(text) or not (_change_cue.search(text) or flow(text) or _context_date.match(_clean(text))):
         return None
     reason = qualifier(text) or heading
     if reason:
         return reason
     if _guard.search(text):
         return 'context'
+    if (parse(text) or ('',))[0] == 'received' or flow(text):
+        return None
     chunks = [s.strip() for s in re.split('[，,]', text)]
     if len(chunks) > 1 and not all((_followup if i else _cause).match(s) or parse(s)
                                    for i, s in enumerate(chunks)):
@@ -110,6 +114,8 @@ def parse(text):
     if _guard.search(text):
         return None
     normalized = _clean(text)
+    if implicit := _context_date.match(normalized):
+        return 'rescheduled', '', '', implicit[1]
     for kind, pattern, order in _rules:
         match = pattern.match(normalized)
         if match:
@@ -148,6 +154,53 @@ def _due(text, day):
         return ''
 
 
+def proposal(x, candidate):
+    """Accept only a complete, literal line. The model cannot supply an outcome."""
+    if not isinstance(candidate, dict) or not x.get('p') or x.get('wiki'):
+        return None
+    quote, mode = candidate.get('quote'), candidate.get('mode')
+    keys = spec['frames'].get(mode) if isinstance(mode, str) else None
+    if not keys or set(candidate) != {'quote', 'mode', *keys} or not isinstance(quote, str):
+        return None
+    record = x['title'] + '\n' + x['body']
+    if (len(quote) > 240 or quote not in record.splitlines() or record.count(quote) != 1
+            or quote != quote.strip() or re.search(r'[。！？?;；]|[.]\s', quote.rstrip('。.！!'))
+            or qualifier(record) or caveat.search(record) or conditional.search(record)
+            or _guard.search(record) or parse(quote) or flow(quote)
+            or any(c['text'] == quote for c in x.get('corrections') or [])
+            or any(c['quote'] == quote for c in x.get('decisions') or [])):
+        return None
+    spans = []
+    for key in keys:
+        token = candidate[key]
+        if (not isinstance(token, str) or token != token.strip() or token not in quote
+                or not (1 if key == 'actor' else 2) <= len(token) <= (35 if key == 'actor' else 60)
+                or re.search(r'[|，,。!?！？]', token)):
+            return None
+        if key == 'actor' and token.lower() in ('我', '我们', '他们', '对方', 'i', 'we', 'they'):
+            return None
+        if key == 'date' and (not _date.fullmatch(token) or not _due(token, x['day'])):
+            return None
+        start = quote.index(token)
+        end = start + len(token)
+        if any(start < b and a < end for a, b in spans):
+            return None
+        spans.append((start, end))
+    return dict(candidate)
+
+
+def confirmed_flow(x, text):
+    review = x.get('interpretation')
+    if (not isinstance(review, dict) or review.get('project') != x.get('p')
+            or review.get('version') != 1 + len(x.get('versions') or [])
+            or review.get('day') != x['day'] or review.get('accepted') is not True):
+        return None
+    value = proposal(x, review.get('candidate'))
+    if value and value.pop('quote') == text:
+        return value
+    return None
+
+
 def work_id(x, kind, quote):
     code = 14695981039346656037
     for char in quote:
@@ -175,6 +228,13 @@ def replay(scoped, evidence, ref):
     revives = ('reopened', 'corrected', 'returned')
     pending, contenders = [], defaultdict(list)
     dependencies = defaultdict(list)
+    aliases, deliveries = defaultdict(set), []
+
+    def actor_key(verb):
+        if not verb.startswith('@') or verb == '@resume' or verb not in aliases:
+            return verb
+        names = aliases[verb]
+        return next(iter(names)) if len(names) == 1 else None
     conditions, activations = [], defaultdict(list)
 
     def flush():
@@ -233,12 +293,14 @@ def replay(scoped, evidence, ref):
             updates = {}
             facts[x['id']] = []
             for quote, kind, origin in dict.fromkeys(evidence(x, updates)):
-                track = flow(quote) if kind == 'todo' else None
+                track = (flow(quote) or confirmed_flow(x, quote)) if kind == 'todo' else None
                 if (track and track['mode'] == 'promise' and origin == 'rule' and x.get('p')
                         and quote not in (x.get('closed') or []) and quote not in (x.get('ignoredEvents') or [])
                         and _due(track['date'], x['day'])):
                     obj, verb = track['topic'].lower(), '@' + track['actor'].lower()
-                    matches = [c for c in index[False, obj] if c[2] == verb and c[4].get('flow', {}).get('actor')
+                    who = actor_key(verb)
+                    matches = [c for c in index[False, obj] if who and actor_key(c[2]) == who
+                               and c[4].get('flow', {}).get('actor')
                                and not c[4]['done'] and c[4].get('state') != 'received'
                                and (not x.get('parent') or x['parent'] == c[0]['id'])]
                     if len(matches) == 1 and instant(matches[0][0]) != instant(x):
@@ -261,6 +323,8 @@ def replay(scoped, evidence, ref):
                 if len(obj) >= 2:
                     entry = (x, quote, verb, manual, item, obj)
                     index[risk, obj].append(entry)
+                    if track and track.get('actor'):
+                        deliveries.append(entry)
                     if track and track.get('dependency'):
                         dependencies[track['dependency'].lower()].append(entry)
                     suffix[risk, obj[-2:]].append(entry)
@@ -292,12 +356,27 @@ def replay(scoped, evidence, ref):
                     event['status'] = 'invalid'
                     continue
                 if kind == 'rescheduled' and verb and not verb.startswith('@'):
-                    literal = verb + obj
-                    if any(c[4].get('flow', {}).get('actor') for c in index[False, literal]):
-                        obj, verb = literal, ''
+                    # A noun such as “review report” can start with an action word.
+                    # Recover the original object, including spaces, from the matched rule.
+                    for action, pattern, names in _rules:
+                        if action != kind or 'actor' in names:
+                            continue
+                        match = pattern.match(_clean(text))
+                        if not match:
+                            continue
+                        fields = dict(zip(names, match.groups()))
+                        literal = fields['object'].strip().removeprefix('the ')
+                        if not fields.get('verb') and any(c[4].get('flow', {}).get('actor')
+                                                          for c in index[False, literal]):
+                            obj, verb = literal, ''
+                        break
                 risk = kind == 'resolved'
+                who = actor_key(verb)
+                if who is None:
+                    event['status'] = 'conflict'
+                    continue
                 def eligible(c):
-                    return ((not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or verb == c[2])
+                    return ((not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or who == actor_key(c[2]))
                             and (kind != 'started' or not c[4].get('flow'))
                             and (kind != 'resumed' or c[4].get('flow', {}).get('dependency'))
                             and (kind not in ('followed', 'received', 'accepted', 'rejected') or c[4].get('flow', {}).get('actor'))
@@ -318,6 +397,10 @@ def replay(scoped, evidence, ref):
                 choices = [c for c in index[risk, obj] if eligible(c)]
                 if not choices or link:
                     choices = [c for c in suffix[risk, obj[-2:]] if eligible(c) and c[5].endswith(obj)]
+                if kind == 'rescheduled' and not obj:
+                    choices = [c for c in deliveries if eligible(c) and not c[4]['done']
+                               and c[4].get('flow', {}).get('actor') and c[4].get('state') != 'received'
+                               and instant(c[0]) != instant(x)]
                 if link:
                     choices = [c for c in choices if c[0]['id'] == link['id'] and len(c[1]) == link['length']
                                and (c[0]['title'] + '\n' + c[0]['body']).find(c[1]) == link['offset']
@@ -342,6 +425,11 @@ def replay(scoped, evidence, ref):
                 event['workId'] = item['workId']
                 pending.append((event, target, quote, manual, when, kind, x, item))
         flush()
+        for x, _ in inputs:
+            for line in (x['title'] + '\n' + x['body']).splitlines():
+                m = _alias.match(line.strip().lower())
+                if m and m[1].strip() and m[2].strip():
+                    aliases['@' + m[1].strip()].add('@' + m[2].strip())
     for event, x, text in conditions:
         key = (x['id'], x['p'], bool(x.get('demo')), len(x.get('versions') or []) + 1,
                (x['title'] + '\n' + x['body']).find(text), len(text))

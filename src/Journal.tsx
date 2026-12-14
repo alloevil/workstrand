@@ -70,6 +70,28 @@ function EntryGuide({w}:Props){
   <small>{t('可以修改分类，再到项目记忆里查看原文。','Correct labels at the source. Open Project memory to review the evidence.')}</small>
  </div>
 }
+function CandidateReview({w,x}:{w:any,x:Item}){
+ const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false)
+ const t=w.word,c=w.extract(x).candidate
+ if(!c)return null
+ const decision=x.interpretation?.accepted
+ async function choose(value:boolean|null){
+  setBusy(true)
+  try{setFailed(!await w.reviewCandidate(x,value))}catch{setFailed(true)}finally{setBusy(false)}
+ }
+ const name=c.mode==='promise'?t('对方承诺','Promise'):c.mode==='blocked'?t('受阻','Blocked'):t('等待反馈','Waiting')
+ return <div className="actionConfirm">
+  <b>{t('模型建议','Model suggestion')} · {decision===undefined?t('待核对','Needs review'):decision?t('已确认','Confirmed'):t('已忽略','Dismissed')}</b>
+  <p>{c.quote}</p>
+  <p>{name} · {c.actor||c.dependency} · {c.topic}{c.date&&' · '+c.date}</p>
+  <div className="bar">
+   {decision===undefined?<><button className="line" disabled={busy} onClick={()=>choose(true)}>{t('确认并跟踪','Confirm and track')}</button>
+    <button className="link" disabled={busy} onClick={()=>choose(false)}>{t('忽略建议','Dismiss suggestion')}</button></>:
+    <button className="link" disabled={busy} onClick={()=>choose(null)}>{t('撤销选择','Undo choice')}</button>}
+  </div>
+  {failed&&<small role="alert">{t('未保存，请检查原文和其他窗口。','Not saved. Check the source and other windows.')}</small>}
+ </div>
+}
 export function Home({w}:Props){
  const t=w.word,{a,b,period,day,logs,today}=w
  const [picker,toggle]=useState(false)
@@ -95,6 +117,18 @@ export function Home({w}:Props){
   return ()=>{node?.removeEventListener('input',sync);document.removeEventListener('keydown',escape)}
  },[])
  useEffect(()=>{document.body.classList.toggle('writing',focus);if(focus){document.getElementById('note')?.focus();scrollTo(0,0)}return ()=>document.body.classList.remove('writing')},[focus])
+ const [changes,preview]=useState<Item[]>([])
+ useEffect(()=>{
+  preview([])
+  if(!inProject||!text.trim()||(!info.updates.length&&!info.items.some((o:any)=>o.k==='todo'&&w.flowPreview(o.v)?.mode==='promise')))return
+  const timer=setTimeout(()=>{
+   const raw=text.trim(),title=raw.split('\n')[0]
+   const sample={title,body:raw.slice(title.length).trim(),p:inProject,day,time:w.clock(),id:'draft.preview',demo:w.practice}
+   const view=w.replayEvents([...logs.filter((o:any)=>o.p===inProject),sample],day)
+   preview(view.events.filter((e:any)=>e.source.x===sample&&e.type==='rescheduled'))
+  },250)
+  return ()=>clearTimeout(timer)
+ },[text,inProject,day])
  const [related,suggest]=useState<Item[]>([])
  useEffect(()=>{
   if(!text.trim()){suggest([]);return}
@@ -133,8 +167,18 @@ export function Home({w}:Props){
   <div className="bar"><b>{inProject||t('未分类','Unassigned')}</b>
    {[...info.people.map((n:string)=>'@'+n),...info.organizations].map((s:string)=><small key={s}>{s}</small>)}
   </div>
-  {info.updates.map(({v,update}:any)=><div className="draftFact" key={v}><span className="chip">{eventLabels(t)[update.type]}</span><span>{v}</span></div>)}
-  {info.items.slice(0,5).map((o:any)=><div className="draftFact" key={o.v}><span className={'chip '+o.k}>{w.allKinds[o.k]}</span><span>{o.v}</span></div>)}
+  {info.updates.map(({v,update}:any)=><div className="draftFact" key={v}><span className="chip">{eventLabels(t)[update.type]}</span><span>{v}</span>
+   {update.type==='rescheduled'&&!update.object&&<small>{t('事项不明确，保存后请确认关联。','Unclear target. Choose the item after saving.')}</small>}</div>)}
+  {changes.map((e:any,i:number)=><p key={i} className="actionReason">
+   {e.status==='applied'?<>{t('预计改期','Proposed date change')} · {e.target.v} · {e.before&&e.before+' → '}{e.when}</>:
+    e.status==='unmatched'?t('未找到匹配项，原日期将保留。','No match. Existing dates will stay unchanged.'):
+    t('需要核对，原日期将保留。','Needs review. Existing dates will stay unchanged.')}
+  </p>)}
+  {info.items.slice(0,5).map((o:any)=>{
+   const flow=o.k==='todo'&&w.flowPreview(o.v)
+   return <div className="draftFact" key={o.v}><span className={'chip '+o.k}>{w.allKinds[o.k]}</span><span>{o.v}</span>
+    {flow&&<small>{t('规则匹配','Rule match')} · {flow.mode==='promise'?t('对方承诺','Promise'):actionLabel({action:flow.mode},t('zh','en'))} · {flow.actor||flow.dependency} · {flow.topic}</small>}</div>
+  })}
   {info.items.length>5&&<small>+ {info.items.length-5}</small>}
  </div>}
  <div className="row wrap"><select aria-label={t('项目','Project')} value={w.project} onChange={e=>w.choose(e.target.value)}><option value="">＃ {t('项目','Project')}</option>{[...new Set<string>([...w.projects,w.project].filter(Boolean))].map(p=><option key={p}>{p}</option>)}<option value="!">{t('＋ 新项目','＋ New project')}</option></select>
@@ -143,7 +187,7 @@ export function Home({w}:Props){
  <div className="bar below"><button className="link" onClick={w.help}>{I('star')}{w.autoAI?t('内网模型自动整理','Automatic extraction'):t('自动整理规则','How it works')}</button><div className="grow"/><small>Ctrl + Enter</small></div>
  {first&&<p className="firstTip">{(w.autoAI||w.config.autoWiki)?t('已开启自动整理，保存的记录可能发送到配置的模型。','Automatic processing is on. Saved notes may go to the configured model.'):t('「看决策示例」只打开临时工作区。「填入示例」会写入草稿，保存后才计入个人日志。','The demo is separate. An inserted example becomes a personal entry only when you save it.')}</p>}
  {!first&&<><div className="row title"><h2>{day===today?t('今日动态','Today'):t('当日动态','Entries')}</h2><span className="count">{list.length}</span><div className="grow"/><button className="link" onClick={()=>w.report(1)}>{t('生成日报','Daily report')}</button></div>
- {list.map((x:any)=><article key={x.id} className="entry" style={{'--c':w.color(x.p)} as any}><div className="row wrap"><time>{x.time}</time><Tags w={w} x={x}/><div className="grow"/><button aria-label={t('编辑记录','Edit entry')} onClick={()=>w.edit(x.id)}>{I('edit')}</button></div><h3 onClick={()=>w.trace(x.id)}>{x.title}</h3><p>{x.body}</p>{x.knowledge?.summary&&<p className="welcome">{x.knowledge.summary}</p>}<div className="bar entryLinks">{x.p&&<button className="link" onClick={()=>w.book(x.p,'memory')}>{t('项目记忆','Project memory')}</button>}<button className="link" onClick={()=>w.trace(x.id)}>{t('原文与依据','Evidence')}</button><button className="link" onClick={()=>w.follow(x.id)}>{t('补充后续','Follow up')}</button>{w.get(x.link)&&<button className="link" onClick={()=>w.edit(x.link)}>{w.get(x.link).title}</button>}</div></article>)}
+ {list.map((x:any)=><article key={x.id} className="entry" style={{'--c':w.color(x.p)} as any}><div className="row wrap"><time>{x.time}</time><Tags w={w} x={x}/><div className="grow"/><button aria-label={t('编辑记录','Edit entry')} onClick={()=>w.edit(x.id)}>{I('edit')}</button></div><h3 onClick={()=>w.trace(x.id)}>{x.title}</h3><p>{x.body}</p>{x.knowledge?.summary&&<p className="welcome">{x.knowledge.summary}</p>}{x.knowledge?.candidate&&<CandidateReview w={w} x={x}/>}<div className="bar entryLinks">{x.p&&<button className="link" onClick={()=>w.book(x.p,'memory')}>{t('项目记忆','Project memory')}</button>}<button className="link" onClick={()=>w.trace(x.id)}>{t('原文与依据','Evidence')}</button><button className="link" onClick={()=>w.follow(x.id)}>{t('补充后续','Follow up')}</button>{w.get(x.link)&&<button className="link" onClick={()=>w.edit(x.link)}>{w.get(x.link).title}</button>}</div></article>)}
  {!list.length&&<div className="starter"><button className="link" onClick={()=>w.archive()}>{t('查看有记录的日期','Browse previous dates')}</button></div>}</>}</>:<>
  <div className="bar periodFilters"><select aria-label={t('筛选项目','Filter project')} value={w.periodProject} onChange={e=>w.periodFilter(e.target.value)}><option value="">{t('全部项目','All projects')}</option>{w.projects.map((p:string)=><option key={p}>{p}</option>)}</select><div className="grow"/>{!w.practice&&<button className="line" onClick={()=>w.modelDraft(false)}>{t('AI 报告','AI report')}</button>}<button className="primary" onClick={w.summarizePeriod}>{period==='week'?t('生成周报','Weekly report'):period==='month'?t('生成月报','Monthly report'):t('生成回顾','Summarize')}</button></div>
  <div className="periodStats">{[t('记录天数','Active days'),t('记录','Entries'),t('决策','Decisions'),t('待跟进','Open tasks')].map((label,j)=><div key={j}><b>{[days.length,list.length,decisions.length,tasks.length][j]}</b><small>{label}</small></div>)}</div>

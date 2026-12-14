@@ -20,6 +20,7 @@ function makeEventEngine(spec){
  const compile=s=>new RegExp(s.replaceAll('<date>',spec.date).replaceAll('<verb>',spec.verb)
   .replaceAll('<past>',Object.keys(spec.past).join('|')),'i')
  const rules=spec.rules.map(([kind,pattern,order])=>[kind,compile(pattern),order.split('-')])
+ const aliasPattern=compile(spec.alias), contextDate=compile(spec.contextDate)
  const flows=spec.flow.map(([mode,pattern,order])=>[mode,compile(pattern),order.split('-')])
  function flow(text){
   if(text.length>240||conditional.test(text)||qualifier(text)||/[？?]$/.test(text))return
@@ -29,7 +30,7 @@ function makeEventEngine(spec){
    if(!m)continue
    const value=Object.fromEntries(keys.map((k,i)=>[k,m[i+1].trim()]))
    if(Object.values(value).some(v=>!v))return
-   if(value.actor&&/^(我|我们|i|we)$/i.test(value.actor))return
+   if(value.actor&&/^(我|我们|他们|她们|对方|i|we|they)$/i.test(value.actor))return
    return {mode,...value}
   }
  }
@@ -52,10 +53,12 @@ function makeEventEngine(spec){
  function qualification(text,heading){
   if(!heading&&correction(text))return
   if(!heading&&rules.some(([kind,re])=>['returned','missing'].includes(kind)&&re.test(clean(text)))&&!qualifier(text)&&!guard.test(text)&&!conditional.test(text))return
-  if(!changeCue.test(text)||conditional.test(text))return
+  if(conditional.test(text))return
+  if(!changeCue.test(text)&&!flow(text)&&!contextDate.test(clean(text)))return
   const reason=qualifier(text)||heading
   if(reason)return reason
   if(guard.test(text))return 'context'
+  if(parse(text)?.type==='received'||flow(text))return
   const chunks=text.split(/[，,]/).map(v=>v.trim())
   if(chunks.length>1&&!chunks.every((part,i)=>
    (i===0?cause.test(part):followup.test(part))||parse(part)))return 'context'
@@ -85,15 +88,49 @@ function makeEventEngine(spec){
   if(corrected)return corrected
   if(guard.test(text))return
   const normalized=clean(text)
+  const implicit=contextDate.exec(normalized)
+  if(implicit)return {type:'rescheduled',object:'',date:implicit[1]}
   for(const [type,re,order] of rules){
    const match=re.exec(normalized)
    if(!match)continue
    const {object,date,verb,shortage,actor}=Object.fromEntries(order.map((k,i)=>[k,match[i+1]]))
    if(actor)return {type,object:object.trim(),verb:'@'+actor.trim(),date}
-   if(type==='rescheduled'&&!verb)return {type,...subject(object),literal:object.trim(),date}
+   if(type==='rescheduled'&&!verb)return {type,...subject(object),literal:object.trim().replace(/^the /,''),date}
    if(type==='missing')return {type,object:object.trim(),verb:''}
    if(type==='resumed')return {type,object:object.trim(),verb:'@resume'}
    return {type,...subject(shortage?shortage+'不足':object,verb,type==='resolved'||type==='supplied'),date}
+  }
+ }
+ // Validate imported and model-generated proposals again at replay time.
+ const dateToken=compile('^<date>$')
+ function proposal(x,c,dueDate){
+  if(!c||!x.p||x.wiki||typeof c.quote!=='string'||typeof c.mode!=='string')return
+  const keys=spec.frames[c.mode],q=c.quote,record=x.title+'\n'+x.body
+  if(!Array.isArray(keys)||Object.keys(c).length!==keys.length+2||!q||q.length>240||
+     !record.split(/\r?\n/).includes(q)||record.indexOf(q)!==record.lastIndexOf(q)||
+     q!==q.trim()||/[。！？?;；]|[.]\s/.test(q.replace(/[。.！!]+$/,''))||
+     qualifier(record)||caveat.test(record)||conditional.test(record)||guard.test(record)||
+     parse(q)||flow(q)||x.corrections?.some(r=>r.text===q)||x.decisions?.some(r=>r.quote===q))return
+  const spans=[]
+  for(const key of keys){
+   const v=c[key]
+   if(typeof v!=='string'||v!==v.trim()||!q.includes(v)||v.length<(key==='actor'?1:2)||
+     v.length>(key==='actor'?35:60)||/[|，,。!?！？]/.test(v))return
+   if(key==='actor'&&/^(我|我们|他们|对方|i|we|they)$/i.test(v))return
+   if(key==='date'&&(!dateToken.test(v)||!dueDate(v,x.day)))return
+   const start=q.indexOf(v),end=start+v.length
+   if(spans.some(([a,b])=>start<b&&a<end))return
+   spans.push([start,end])
+  }
+  return c
+ }
+ function confirmed(x,q,dueDate){
+  const r=x.interpretation
+  if(!r||r.accepted!==true||r.project!==x.p||r.version!==1+(x.versions?.length||0)||r.day!==x.day)return
+  const value=proposal(x,r.candidate,dueDate)
+  if(value&&value.quote===q){
+   const {quote,...fields}=value
+   return fields
   }
  }
  // An index of original task/risk subjects prevents broad substring matches.
@@ -101,6 +138,13 @@ function makeEventEngine(spec){
   const revives=type=>['reopened','corrected','returned'].includes(type)
   const index=new Map(), suffix=new Map(), events=[], facts=new WeakMap()
   const key=(x,risk,object)=>JSON.stringify([x.p,!!x.demo,risk,object])
+  const names=new Map(), deliveries=new Map()
+  const actorKey=(x,verb)=>{
+   if(!verb?.startsWith('@')||verb==='@resume')return verb
+   const labels=names.get(key(x,false,verb))
+   if(!labels)return verb
+   return labels.size===1?[...labels][0]:null
+  }
   const instant=x=>x.day+'T'+(x.time||'00:00')+'|'+(x.createdAt||'')
   const notes=rows.filter(x=>!x.wiki&&x.day<=day).sort((a,b)=>instant(a).localeCompare(instant(b))||a.id.localeCompare(b.id))
   function ref(x,v,n=-1){
@@ -172,7 +216,9 @@ function makeEventEngine(spec){
      const next=flow(o.v)
      if(next?.mode!=='promise'||!dueDate(next.date,x.day))return true
      const object=next.topic.toLowerCase(), verb='@'+next.actor.toLowerCase()
-     const matches=(index.get(key(x,false,object))||[]).filter(c=>c.verb===verb&&c.item.flow?.actor&&
+     const who=actorKey(x,verb)
+     if(!who)return true
+     const matches=(index.get(key(x,false,object))||[]).filter(c=>actorKey(x,c.verb)===who&&c.item.flow?.actor&&
       !c.item.done&&c.item.state!=='received'&&(!x.parent||x.parent===c.source.x.id))
      if(matches.length!==1||instant(matches[0].source.x)===stamp)return true
      updates.push({v:o.v,update:{type:'rescheduled',object,verb,date:next.date}})
@@ -183,7 +229,7 @@ function makeEventEngine(spec){
     facts.set(x,{...raw,items,updates})
     for(const [n,o] of items.entries()){
      if(!['todo','risk'].includes(o.k)||!x.p)continue
-     const risk=o.k==='risk', track=!risk&&flow(o.v)
+     const risk=o.k==='risk', track=!risk&&(flow(o.v)||confirmed(x,o.v,dueDate))
      const {object,verb}=track?{object:track.topic.toLowerCase(),verb:track.actor?'@'+track.actor.toLowerCase():'@resume'}:subject(o.v,'',risk)
      if(track){
       o.flow=track
@@ -194,6 +240,11 @@ function makeEventEngine(spec){
      if(!index.has(k))index.set(k,[])
      const entry={source:ref(x,o.v,n),item:o,verb,manual:o.done,object}
      index.get(k).push(entry)
+     if(track?.actor){
+      const group=key(x,false,'')
+      if(!deliveries.has(group))deliveries.set(group,[])
+      deliveries.get(group).push(entry)
+     }
      if(track?.dependency){
       const need=key(x,true,track.dependency.toLowerCase())
       if(!dependencies.has(need))dependencies.set(need,[])
@@ -221,7 +272,10 @@ function makeEventEngine(spec){
      const when=date?dueDate(date,x.day):''
      if(date&&!when){event.status='invalid';continue}
      const risk=type==='resolved'
-     const eligible=c=>(!x.parent||x.parent===c.source.x.id)&&(!verb||verb===c.verb)
+     const implicit=type==='rescheduled'&&!object
+     const who=actorKey(x,verb)
+     if(who===null){event.status='conflict';continue}
+     const eligible=c=>(!x.parent||x.parent===c.source.x.id)&&(!verb||who===actorKey(x,c.verb))
       &&(type!=='started'||!c.item.flow)
       &&(type!=='resumed'||c.item.flow?.dependency)
       &&(!['followed','received','accepted','rejected'].includes(type)||c.item.flow?.actor)
@@ -242,6 +296,9 @@ function makeEventEngine(spec){
      if(!choices.length||binding){
       choices=(suffix.get(key(x,risk,object.slice(-2)))||[]).filter(c=>eligible(c)&&c.object.endsWith(object))
      }
+     // A pronoun never selects an item by recency. Only a reviewed span may apply it.
+     if(implicit)choices=(deliveries.get(key(x,false,''))||[]).filter(c=>eligible(c)&&!c.item.done&&
+       c.item.flow?.actor&&c.item.state!=='received'&&instant(c.source.x)!==stamp)
      if(binding){
       event.explicit=true
       choices=choices.filter(({source:s})=>s.x.id===binding.id&&s.version===binding.version&&s.offset===binding.offset&&s.length===binding.length)
@@ -274,6 +331,17 @@ function makeEventEngine(spec){
     }
    }
    flush()
+   // Exact declarations apply from the next timestamp, in this project only.
+   for(const x of batch){
+    if(!x.p)continue
+    for(const line of (x.title+'\n'+x.body).split(/\r?\n/)){
+     const m=aliasPattern.exec(line.trim().toLowerCase())
+     if(!m||!m[1].trim()||!m[2].trim())continue
+     const id=key(x,false,'@'+m[1].trim())
+     if(!names.has(id))names.set(id,new Set())
+     names.get(id).add('@'+m[2].trim())
+    }
+   }
   }
   // A confirmed condition creates an independent task. Match the exact
   // source span and version, never infer satisfaction from a similar note.
@@ -298,6 +366,6 @@ function makeEventEngine(spec){
   }
   return {events,extract:x=>facts.get(x)||capture(x)}
  }
- return {flow,conditional,qualifier,qualification,parse,replay,caveat,correction}
+ return {proposal,confirmed,flow,conditional,qualifier,qualification,parse,replay,caveat,correction}
 }
 if(typeof module!=='undefined')module.exports={makeEventEngine,workId,checkedAt}
