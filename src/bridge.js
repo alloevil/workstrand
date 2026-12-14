@@ -389,7 +389,7 @@ function edit(id,w=false,body=''){
   close:()=>modal.close(),remove:()=>removeItem(id),
   commit:values=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
-   const next={...x,...values,p:values.p||(!x.wiki?guess(values.title+' '+values.body):''),day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:false}
+   const next={...x,...values,p:values.p||(!x.wiki?guess(values.title+' '+values.body):''),day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
    return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
   }
  })

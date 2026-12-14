@@ -15,7 +15,15 @@ function openTab(storage,lang,locks){
   confirm:()=>true,alert:m=>messages.push(m)
  }
  vm.runInNewContext(code.slice(0,code.lastIndexOf('init()'))+'\nrender=()=>{};data=loadBrowserRows()',ctx)
- return {...ctx,messages,index:()=>vm.runInNewContext('refreshIndex(); [datedRows.length,invalidDays.length]',ctx)}
+ return {...ctx,messages,editSample:async note=>{
+  let form
+  ctx.window={WorkstrandUI:{editor:(el,w)=>{form=w}}}
+  ctx.modal={replaceChildren(){},showModal(){},close(){}}
+  ctx.sample=note
+  vm.runInNewContext('practice=true;data=[sample];edit(sample.id)',ctx)
+  assert.ok(await form.commit({...note,body:'Background.\n'+note.body}))
+  return vm.runInNewContext('data[0]',ctx)
+ },index:()=>vm.runInNewContext('refreshIndex(); [datedRows.length,invalidDays.length]',ctx)}
 }
 async function verify(lang,useLock){
  const storage=new Map([['sagdesk1',JSON.stringify([row],null,2)]])
@@ -99,6 +107,11 @@ async function run(){
  for(const lang of ['en','zh']){
   await legacyWorkspace(lang)
   await followUps(lang)
+  // Editing a schedule in the public demo must keep it in the same event scope.
+  const storage=new Map()
+  const edited=await openTab(storage,lang).editSample({...row,demo:true,body:'Moved to Friday.'})
+  assert.equal(edited.demo,true)
+  assert.equal(storage.has('sagdesk1'),false)
  }
  for(const lang of ['en','zh'])for(const lock of [true,false])await verify(lang,lock)
  console.log('Two tabs, stale deletion, restore validation and legacy browser storage passed')
