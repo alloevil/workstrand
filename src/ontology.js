@@ -107,6 +107,7 @@ function capture(x){
    updates.push({v,update})
    return
   }
+  else if(engine.confirmed(x,v,dueDate)){k='todo';origin='user'}
   else if(!locked(v)&&engine.flow(v))k='todo'
   else if(r.exclude.test(v))return
   else if(reviewed.has(v)||closed.has(v)){k=reviewed.has(v)?'decision':'todo';origin='user'}
@@ -136,7 +137,7 @@ function capture(x){
   for(const part of raw.split(r.sentence)){
    const s=part.trim()
    const reason=engine.qualification(s,context||(line&&heading))
-   if(locked(s)||reason||engine.correction(s)||engine.parse(s)?.type==='returned'||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s,reason)
+   if(locked(s)||engine.confirmed(x,s,dueDate)||reason||engine.correction(s)||engine.parse(s)?.type==='returned'||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s,reason)
    else for(const unit of s.split(r.clause))consume(unit.trim())
   }
  }
@@ -150,13 +151,15 @@ function capture(x){
  const originals=[...new Set(people.filter(v=>v&&t.includes(v)).map(v=>v.trim().replace(/^@/,'')))]
  const identities=[...new Map(originals.map(n=>resolvePerson(x,n)).map(v=>[v.key,v])).values()]
  people=identities.map(a=>a.label)
- let info={people,identities,originals,organizations,items,parts,updates,summary:ai?.summary||x.title}
+ const suggestion=engine.proposal(x,x.knowledge?.candidate,dueDate)
+ const candidate=suggestion&&!items.some(o=>suggestion.quote.includes(o.v)&&o.origin!=='user')?suggestion:undefined
+ let info={candidate,people,identities,originals,organizations,items,parts,updates,summary:ai?.summary||x.title}
  cache.set(x,info);return info
 }
 function revise(x,next){
  if(JSON.stringify(x.images||[])===JSON.stringify(next.images||[])&&!['title','body','p','day','link'].some(k=>(x[k]||'')!==(next[k]||'')))return x
  const {versions=[],...snapshot}=x
- return {...next,eventLinks:[],ignoredEvents:[],knowledge:null,versions:[...versions,{...snapshot,archivedAt:new Date().toISOString()}]}
+ return {...next,interpretation:undefined,eventLinks:[],ignoredEvents:[],knowledge:null,versions:[...versions,{...snapshot,archivedAt:new Date().toISOString()}]}
 }
 function graph(rows){
  const objects=new Map(),relations=[]

@@ -97,6 +97,16 @@ A later dated promise for the same actor and exact deliverable updates a single 
 
 Use **Log follow-up**, **Log receipt** or **Log resumption** to preview and confirm a linked entry after it happened. No messages are sent to the other party. The normal local save and any configured automatic processing still apply. These rules match explicit wording, project, actor and subject. Aliases and paraphrases can require manual review. Unrelated project updates no longer reset the seven-day clock on an undated task.
 
+### Everyday language and review
+
+With AI+CAD selected in the demo, enter “They moved it to Friday.” Inspect the warning, save and open **Project memory → Event history**. Choose the correct delivery and verify the two dates. Clear the link to undo. A pronoun alone never selects a target. With a direct title like “Review report moved to Friday”, the preview checks the current project before showing a proposed change.
+
+Use a separate line such as `Alias: SC = SampleCo` before “Got the review report from SC.” One explicit mapping applies to later delivery events in that project. Conflicting names need review. This is one-way matching, without fuzzy or chained aliases.
+
+Rule matches, unresolved links and model suggestions are distinct review states, not calibrated probabilities. In the local service, existing opt-in automatic extraction can propose one waiting, promise or blocked item per note. Each field must match the original line. Confirm or dismiss the suggestion under the journal entry. Undo restores the choice. Source edits clear the choice. No model is needed for the demo. Existing saved extractions are not resubmitted.
+
+The Python capture suite also replays a 30-day synthetic stream of 1,000 notes across 10 projects. It checks the same 100 deliveries in both engines and guards against cross-project changes. These are regression cases, without independent human labels.
+
 ## Reproduce the evaluation
 
 Run from a source checkout with Node 22 or later. No network or model required.
@@ -202,3 +212,10 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 这些操作只新增关联记录，不给对方发消息。沿用当前保存和自动整理设置。规则依赖明确的项目、对方名称和事项表述，别名和复杂转述可能需要手动核对。
 
 同一项目、同一对方、同一交付物只有一个等待项时，再记明确日期的承诺会更新期限。不同批次请写明批次名。若应分开，去「事件记录」忽略该次改期。重名且同时发生的交付不会强行合并。写「审图报告已开始推进」可标记普通任务的进度。「更正，标注样本仍不足」会取消对应恢复提示。
+
+### 口语、别名与模型建议
+
+- 在演示里选 AI+CAD，输入「他们改到下周二了」。保存后打开「项目记忆 → 事件记录」，核对原文后选择「确认关联」。可以解除关联。输入「复核报告改到周五」可先预览新旧日期。
+- 单独一行写「别名：小示 = 示例科技」，后续「复核报告收到了，小示今天发的」可以关联到该项目的交付。别名只向后生效，不跨项目，不递归推断。冲突时先核对。
+- 「规则匹配」「待核对」「模型建议」表示依据和所需操作，不代表统计概率。仅在本机服务已主动开启模型自动整理时，每条记录可另提一项等待、承诺或阻塞建议，字段需来自完整原文行。可确认、忽略、撤销，修改原文后选择失效。模型不能通过此入口验收或关闭任务。公开演示不连接模型。
+- 运行 `python -m tests.test_capture` 可回放 30 天、10 个项目、1,000 条合成记录，核对网页与 Python 中 100 项交付的状态。模板回归结果不能代替独立标注和真实用户试验。

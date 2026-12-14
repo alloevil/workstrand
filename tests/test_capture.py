@@ -25,6 +25,13 @@ class CaptureTest(unittest.TestCase):
 
     def test_event_parity(self):
         cases = [
+            ['SampleCo said they will send the review report by Friday.', 'The review report was moved to Tuesday.'],
+            ['别名：小示 = 示例科技','示例科技说周五前会把复核报告发我。','复核报告收到了，小示今天发的。'],
+            ['示例科技说周五前会把复核报告发我。','他们改到下周二了'],
+            ['示例科技说周五前会把复核报告发我。','示例科技说要推迟到下周二才能给复核报告。'],
+            ['Alias: SC = SampleCo', 'SampleCo said they will send the report by Friday.', 'Got the report from SC.'],
+            ['设计部那边还在等图纸，所以尺寸验证先放一放。','图纸已补齐'],
+            ['等示例科技回一下复核报告。','已收到示例科技的复核报告。'],
             ['尺寸验证因标注样本不足暂停','标注样本已补齐','更正，标注样本仍不足'],
             ['明天提交审图报告','审图报告已开始推进'],
             ['示例科技承诺周五提供复核报告','示例科技承诺下周二提供复核报告','已收到示例科技的复核报告','已退回示例科技的复核报告'],
@@ -170,6 +177,53 @@ class CaptureTest(unittest.TestCase):
         report = analyze(rows, 'Pilot', '2026-12-09')
         self.assertFalse(report['tasks'][0]['done'])
         self.assertEqual(report['events'][-1]['status'], 'stale')
+
+
+    def test_month_of_deliveries(self):
+        """Replay 1,000 synthetic notes. Same names across projects must stay isolated."""
+        rows = []
+        gold = {}
+        for project in range(10):
+            for batch in range(10):
+                topic = f'清单第{batch}批'
+                prefix = f'p{project}-b{batch}-'
+                accept = (batch + project) % 2 == 0
+                notes = [
+                    '别名：小示 = 示例科技',
+                    f'示例科技说周五前会把{topic}发我。',
+                    f'示例科技承诺下周二提供{topic}',
+                    f'已催办小示的{topic}',
+                    f'听说，已收到示例科技的{topic}',
+                    f'已收到其他公司的{topic}',
+                    f'{topic}收到了，小示今天发的。',
+                    f'已退回示例科技的{topic}',
+                    f'已收到示例科技的{topic}',
+                    f'已验收通过示例科技的{topic}' if accept else '等待人工验收',
+                ]
+                gold[prefix+'1'] = [accept, 'accepted' if accept else 'received']
+                for step, body in enumerate(notes):
+                    rows.append(dict(id=prefix+str(step), p=f'Project{project}', title='', body=body,
+                                     day=f'2026-12-{batch*3+1+step//4:02}', time=f'{8+step:02}:00'))
+        web = """
+        const {replayEvents}=require('./src/ontology')
+        const rows=JSON.parse(require('fs').readFileSync(0,'utf8'))
+        const view=replayEvents(rows,'2026-12-30')
+        const tasks=rows.flatMap(x=>view.extract(x).items.filter(o=>o.k==='todo').map(o=>[x.id,o.done,o.state]))
+        console.log(JSON.stringify(tasks))
+        """
+        results = json.loads(subprocess.check_output(['node', '-e', web], input=json.dumps(rows[::-1]).encode(),
+                                                      cwd=Path(__file__).resolve().parents[1]))
+        self.assertEqual(len(results), len(gold))
+        self.assertEqual({key: value for key, *value in results}, gold)
+        for project in range(10):
+            report = analyze(rows[::-1], f'Project{project}', '2026-12-30')
+            self.assertEqual(len(report['tasks']), 10)
+            for task in report['tasks']:
+                self.assertEqual([task['done'], task['state']], gold[task['source']['note']])
+            for event in report['events']:
+                if event['status'] == 'applied':
+                    self.assertEqual(event['source']['note'][:-1], event['target']['note'][:-1])
+                    self.assertNotIn(event['source']['note'][-1], '45')
 
     def test_report(self):
         case = dict(id='e', p='Pilot', day='2026-12-01', time='10:00', title='Review',

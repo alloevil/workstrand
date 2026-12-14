@@ -66,6 +66,17 @@ function desk(){
    book(source.x.p,'memory')
   },
   projectAnswer:(p,q,filter)=>projectAnswer(memory.projects.get(p),today,q,filter),
+  clock,flowPreview:v=>engine.flow(v),
+  reviewCandidate:async (x,accepted)=>{
+   if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
+   const candidate=extract(x).candidate
+   if(!candidate&&accepted!==null)return false
+   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
+   const interpretation=accepted===null?undefined:{accepted,project:x.p,version:1+(x.versions?.length||0),day:x.day,candidate}
+   const next={...x,interpretation}
+   if(accepted&&!capture(next).items.some(o=>o.v===candidate.quote&&o.origin==='user'&&o.k==='todo'))return false
+   return save(data.map(row=>row===x?next:row))
+  },
   recordAction:async (item,type,title)=>{
    if(busy||sandbox!==practice||revision!==rev||get(item.x.id)!==item.x)return false
    if(!memory.projects.get(item.x.p)?.tasks.includes(item))return false

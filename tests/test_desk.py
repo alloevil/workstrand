@@ -59,6 +59,29 @@ class Test(unittest.TestCase):
             self.assertEqual(a['rows'][0]['knowledge']['summary'],'需补样本')
             with s.db() as c:
                 self.assertEqual(c.execute('SELECT COUNT(*) FROM backups').fetchone()[0],2)
+    def test_structured_review(self):
+        from workstrand import analyze
+        row=dict(id='note',title='联络',body='清单交由蓝鲸周五捎来',day='2026-12-07',time='09:00',p='Pilot')
+        frame=dict(quote=row['body'],mode='promise',actor='蓝鲸',topic='清单',date='周五')
+        def extract(candidate):
+            with patch.object(s,'chat',return_value=json.dumps(dict(summary='联络',candidate=candidate,todo=['清单']))):
+                return s.extract(row)
+        for change in [dict(actor='别家'),dict(date='周六'),dict(topic='蓝鲸'),dict(mode='completed'),
+                       dict(quote='清单'),dict(actor=[]),dict(mode={}),dict(done=True)]:
+            self.assertNotIn('candidate',extract(dict(frame,**change)))
+        row['knowledge']=extract(frame)
+        self.assertEqual(row['knowledge']['candidate'],frame)
+        def tasks(**updates):
+            return analyze([dict(row,**updates)],'Pilot','2026-12-09')['tasks']
+        self.assertEqual(tasks(),[])
+        review=dict(project='Pilot',day=row['day'],version=1,candidate=frame,accepted=True)
+        row['interpretation']=review
+        self.assertEqual(tasks()[0]['when'],'2026-12-11')
+        self.assertEqual(tasks()[0]['origin'],'user')
+        self.assertEqual(tasks(versions=[{}]),[])
+        self.assertEqual(tasks(interpretation=dict(review,accepted=False)),[])
+        self.assertEqual(tasks(body='内容已修订'),[])
+
     def test_sag(self):
         with patch.object(s.shutil,'which',return_value='sag.exe'),patch.object(s.subprocess,'run',return_value=Mock(returncode=0,stdout='FAQ')) as run:
             for mode in ['sag-text','sag-fast','sag-deep']:

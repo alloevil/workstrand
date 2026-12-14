@@ -41,7 +41,7 @@ def evidence(row, updates=None):
             # Preserve previously reviewed, corrected or completed sentence keys.
             reason = events.qualification(sentence, context or (heading if i else None))
             units = [sentence] if (
-                sentence in locked or reason or events.correction(sentence) or events.conditional.search(sentence)
+                sentence in locked or events.confirmed_flow(row, sentence) or reason or events.correction(sentence) or events.conditional.search(sentence)
                 or (events.parse(sentence) or ('',))[0] == 'returned'
                 or _kind(_labels, sentence) or sentence.endswith(('?', '？'))
             ) else _patterns['clause'].split(sentence)
@@ -54,6 +54,8 @@ def evidence(row, updates=None):
                 elif text not in locked and not _patterns['relation'].match(text) and (update := ('unverified', '', '', '', reason) if reason else events.parse(text)):
                     if updates is not None:
                         updates[text] = update
+                elif events.confirmed_flow(row, text):
+                    yield text, 'todo', 'user'
                 elif text not in locked and events.flow(text):
                     yield text, 'todo', 'rule'
                 elif _patterns['exclude'].search(text):

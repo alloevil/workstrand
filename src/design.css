@@ -393,6 +393,8 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
 .draftFacts b,.memoryProject,.memoryGuide>small:first-child{color:var(--focus)}
 .draftFact{display:flex;gap:9px;align-items:baseline;margin-top:7px}
 .draftFact .chip{flex:none;margin:0}
+.draftFact{flex-wrap:wrap}
+.draftFact small{flex-basis:100%;color:var(--focus);overflow-wrap:anywhere}
 .memoryGuide .memoryThread,.memoryPage .memoryThread{margin:20px 6px}
 .memoryThread>div{position:relative;border-left:2px solid var(--edge);padding:0 0 19px 18px}
 .memoryThread>div:last-child{padding-bottom:0;border-color:transparent}
