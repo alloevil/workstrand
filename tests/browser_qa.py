@@ -175,7 +175,93 @@ def regressions(p,engine):
     loser.locator('#note').press('Control+Enter')
     expect(loser.locator('#note')).to_have_value('')
     assert sorted(loser.evaluate('data.slice(0,2).map(x=>x.title)'))==['并发乙','并发甲']
+    if loser==b:
+        p.reload()
+        expect(box).to_be_visible()
     b.close()
+
+
+
+def journeys(p):
+    # Cross-feature checks use the restored workspace after the race tests.
+    click(p,'决策中心')
+    click(p,'核对')
+    p.locator('#outcome').select_option('confirmed')
+    p.locator('#reviewreason').fill('样本已验证')
+    p.locator('#reviewreviewer').fill('测试员')
+    click(p,'追加核对记录')
+    expect(p.locator('#trace')).to_be_visible()
+    click(p.locator('#modal'),'关闭')
+    click(p,'工作台')
+    entry=p.locator('.entry').filter(has_text='启动会议').first
+    click(entry,'补充后续')
+    p.locator('#more').fill('复核记录')
+    click(p,'保存后续')
+    expect(p.locator('#modal')).to_be_hidden()
+    click(p,'工作台')
+    child=p.locator('.entry').filter(has_text='复核记录').first
+    click(child,'原文与依据')
+    expect(p.locator('#modal')).to_contain_text('启动会议')
+    click(p.locator('#modal'),'关闭')
+    click(p,'Wiki 文档')
+    p.locator('input[type=file][accept*=".md"]').first.set_input_files([
+        dict(name='Guide.md',mimeType='text/markdown',buffer=b'# Guide'),
+        dict(name='Readme.txt',mimeType='text/plain',buffer=b'Contents')])
+    p.wait_for_function('data.filter(x=>x.wiki).length===2 && !busy')
+    expect(p.locator('main')).to_contain_text('Guide')
+    expect(p.locator('main')).to_contain_text('Readme')
+    p.reload()
+    expect(p.locator('#note')).to_be_visible()
+    assert p.evaluate('data.filter(x=>x.wiki).length')==2
+
+
+def migration(p):
+    """Replay both commit boundaries, storage denial and a quota failure."""
+    for committed in (False, True):
+        p.evaluate("""async committed=>{
+            const note={id:'old',day:'2026-12-14',title:'Recovered',p:'QA',body:'历史'}
+            const trash=[{note,at:'2026-12-14T00:00:00Z'}]
+            await transaction(s=>s.put(JSON.stringify(trash),trashKey))
+            localStorage.setItem(trashKey,'migrating')
+            localStorage.setItem(workspaceKey,JSON.stringify(committed?
+              {format:1,unified:true,rows:[note],trash:[]}:[]))
+        }""",committed)
+        p.reload()
+        expect(p.locator('#note')).to_be_visible()
+        assert p.evaluate('[data.length,browserTrash().length]')==([1,0] if committed else [0,1])
+        assert p.evaluate("localStorage.getItem(trashKey)!=='migrating'")
+    p.evaluate("""()=>{
+      const write=Storage.prototype.setItem
+      Storage.prototype.setItem=function(k,v){
+        if(k===workspaceKey)throw new DOMException('full','QuotaExceededError')
+        return write.call(this,k,v)
+      }
+    }""")
+    p.locator('#note').fill('保留草稿')
+    p.locator('#note').press('Control+Enter')
+    p.wait_for_function('() => !busy')
+    p.reload()
+    expect(p.locator('#note')).to_have_value('保留草稿')
+    assert p.evaluate('data.map(x=>x.id)')==['old']
+    p.add_init_script("""Object.defineProperty(window,'indexedDB',{
+        get(){throw new DOMException('blocked','SecurityError')}
+    })""")
+    p.reload()
+    expect(p.locator('#note')).to_have_value('保留草稿')
+    enter(p,'#QA 长记录\n'+'甲乙丙'*2000)
+    p.reload()
+    expect(p.locator('#note')).to_be_visible()
+    assert p.evaluate('data[0].body')=='甲乙丙'*2000
+    assert p.evaluate("""async ()=>{
+      const raw=backupText(data), password='synthetic-passphrase'
+      const file=await protect(new TextEncoder().encode(raw),password)
+      for(const [input,key] of [[file,'wrong-password'],[file.slice(0,-1),password]]){
+        let refused=false
+        try{await unlock(input,key)}catch{refused=true}
+        if(!refused)return false
+      }
+      return new TextDecoder().decode(await unlock(file,password))===raw
+    }""")
 
 
 def demo(p,url,rng,log,expected):
@@ -222,7 +308,20 @@ def demo(p,url,rng,log,expected):
             assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),(width,label)
             expect(p.locator('main').get_by_role('button',name='',exact=True)).to_have_count(0)
             p.screenshot(path=QA/f'{width}-{PAGES.index(label)}.png')
-    assert not requests
+    # Compare repeat renders in the same environment, excluding hover and caret.
+    if p.context.browser.browser_type.name=='chromium':
+        p.set_viewport_size(dict(width=1366,height=900))
+        click(p.locator('#side'),'工作台')
+        expect(p.locator('#note')).to_be_visible()
+        p.mouse.move(1,1)
+        images=[]
+        for n in (1,2):
+            p.reload()
+            expect(p.locator('#note')).to_be_visible()
+            p.evaluate('document.fonts.ready.then(()=>true)')
+            images.append(p.screenshot(path=QA/f'reload-{n}.png',animations='disabled',caret='hide'))
+        assert images[0]==images[1], 'Dashboard pixels changed across identical reloads'
+    assert not requests and p.evaluate(snapshot)==before
 
 
 def run(args):
@@ -254,6 +353,8 @@ def run(args):
                 p.goto('http://127.0.0.1:8877/')
                 expect(p.locator('#note')).to_be_visible()
                 regressions(p,args.engine)
+                journeys(p)
+                migration(p)
                 p.close()
                 p=page()
                 second=file.with_name('trial.html')

@@ -1,9 +1,8 @@
 // Run the shipped storage functions against an independent bounded trash model.
 const assert=require('node:assert/strict')
-const fs=require('node:fs'),vm=require('node:vm')
-const src=fs.readFileSync('tests/test_browser_writes.js','utf8').split('async function verify')[0]
-const openTab=vm.runInThisContext('(require=>{'+src+';return openTab})')(require)
+const {openTab}=require('./browser_context')
 let seed=Number(process.env.WS_SEED||8613)>>>0
+console.log('Storage seed',seed)
 const random=n=>((seed=(Math.imul(1664525,seed)+1013904223)>>>8)%n)
 async function run(){
  const store=new Map(),counts=Array(8).fill(0),original=seed

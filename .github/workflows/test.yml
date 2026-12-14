@@ -43,6 +43,8 @@ jobs:
       - run: git diff --exit-code -- src/ui.bundle.js dist/index.html
       - run: python -m scripts.release_check dist/Workstrand.zip
       - run: python -m tests.test_service dist/Workstrand.zip
+      - run: python -m tests.coverage_map
+      - run: python -m tests.model_grounding
       - run: python -m tests.resilience
       - run: node tests/volume.js
       - run: python -m tests.state_model
@@ -50,6 +52,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           node tests/endurance.js
+          node --expose-gc tests/soak.js
           python -m tests.mutations
       - name: Exercise the bundled interpreter on Windows
         if: runner.os == 'Windows'

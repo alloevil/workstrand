@@ -69,4 +69,4 @@ Keep the database, snapshots and ordinary JSON backups private. They are unencry
 
 [Windows model setup](docs/GUIDE.md#windows-model-setup) · [Languages](docs/GUIDE.md#languages-and-impact) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) · [Report an issue](https://github.com/alloevil/workstrand/issues)
 
-[Cross-platform tests](https://github.com/alloevil/workstrand/actions/workflows/test.yml) &nbsp; [Apache-2.0](LICENSE)
+[Coverage map](docs/COVERAGE.md) · [Cross-platform tests](https://github.com/alloevil/workstrand/actions/workflows/test.yml) &nbsp; [Apache-2.0](LICENSE)

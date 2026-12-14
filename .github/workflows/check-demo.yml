@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify deployment
-        working-directory: published and isolation
+        working-directory: published
         run: |
           for n in {1..20}; do
             if curl -fsSL --max-time 10 https://alloevil.github.io/workstrand/ -o /tmp/live.html && cmp -s /tmp/live.html index.html; then
