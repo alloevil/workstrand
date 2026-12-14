@@ -1,14 +1,20 @@
-// Validate imports before confirmation and all writes before changing storage.
-// Existing malformed entries remain readable for export and repair.
-function checkDays(rows){
- function valid(x){
-  return calendarDay(x.day)&&
-   (x.checks??[]).every(c=>calendarDay(c.day))&&
-   (x.ratings??[]).every(r=>calendarDay(r.day))&&
-   (x.reminders??[]).every(r=>r.until==='dismissed'||calendarDay(r.until))&&
-   (x.decisions??[]).every(d=>[d.support,d.against].every(e=>!e||calendarDay(e.day)))
+// Imports have no baseline. Live writes may carry an existing bad date only
+// in the same field of the same stored record, never introduce a new one.
+function checkDays(rows,baseline=[]){
+ const prior=new Map(baseline.map(x=>[x.id,x]))
+ const allowed=(value,old)=>calendarDay(value)||(typeof value==='string'&&value===old)
+ function valid(x,old,archived=false){
+  return ((archived&&x.day===undefined)||allowed(x.day,old?.day))&&
+   (x.checks??[]).every((c,i)=>allowed(c.day,old?.checks?.[i]?.day))&&
+   (x.ratings??[]).every((r,i)=>allowed(r.day,old?.ratings?.[i]?.day))&&
+   (x.reminders??[]).every((r,i)=>r.until==='dismissed'||allowed(r.until,old?.reminders?.[i]?.until))&&
+   (x.decisions??[]).every((d,i)=>['support','against'].every(k=>
+    !d[k]||allowed(d[k].day,old?.decisions?.[i]?.[k]?.day)))
  }
- const bad=rows.findIndex(x=>!valid(x)||(x.versions??[]).some(v=>v.day!==undefined&&!valid(v)))
+ const bad=rows.findIndex(x=>{
+  const old=prior.get(x.id)
+  return !valid(x,old)||(x.versions??[]).some((v,i)=>!valid(v,old?.versions?.[i],true))
+ })
  if(bad<0)return true
  alert(word('第 '+(bad+1)+' 条记录的日期无效，请检查原文和历史版本。未保存任何更改。',
   'Invalid date in entry '+(bad+1)+'. Check the entry and its history. No changes saved.'))
@@ -74,9 +80,9 @@ function desk(){
  $('grid').className='newViews'
  const key='workstrand.trash'
  const trash=()=>practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
- const memory=page===0||page===4?workMemory(rows,today,{view:eventView,dueDate,relativeDay,status:decisionStatus}):null
+ const memory=page===0||page===4?workMemory(datedRows,today,{view:eventView,dueDate,relativeDay,status:decisionStatus}):null
  mount=window.WorkstrandUI.mount(center,{
-  memory,
+  memory,invalidDays,
   reviewEvent:source=>{
    launchArgs={reviewSource:source}
    book(source.x.p,'memory')
@@ -379,11 +385,11 @@ function edit(id,w=false,body=''){
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.editor(modal,{
-  existing:!!id,x,word,rows,projects:projects(),links,heading,inspect:inspectSource,
+  existing:!!id,repairDay:!calendarDay(x.day),x,word,rows,projects:projects(),links,heading,inspect:inspectSource,
   close:()=>modal.close(),remove:()=>removeItem(id),
   commit:values=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
-   const next={...x,...values,p:values.p||(!x.wiki?guess(values.title+' '+values.body):''),day:x.wiki?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:false}
+   const next={...x,...values,p:values.p||(!x.wiki?guess(values.title+' '+values.body):''),day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:false}
    return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
   }
  })

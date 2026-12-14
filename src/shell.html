@@ -49,7 +49,9 @@ function linkDoc(){
 async function removeItem(id){
  if(!confirm(deleteMessage()))return
  const removed=get(id)
- const next=data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x.parent===id?{...x,parent:''}:x)
+ // Keep follow-up IDs while the parent is in the trash. Replay must not
+ // guess a different target, and restoring the parent reconnects its children.
+ const next=data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x)
  if(await save(next,removed)&&linked===id){linked='';remember()}
 }
 function matches(q){let terms=q.toLowerCase().split(/\s+/).filter(Boolean);return data.filter(x=>terms.every(t=>[x.title,x.body,x.p,x.day,x.knowledge?.summary,...extract(x).people,...extract(x).items.map(y=>y.v)].join(' ').toLowerCase().includes(t)))}
@@ -193,7 +195,7 @@ async function save(next,removed=null){
  if(busy){alert('正在保存，请稍后重试');return false}
  busy=true
  try{
- if(!checkDays(next))return false
+ if(!checkDays(next,data))return false
  next=normalize(next)
  const existingIds=new Set(data.map(x=>x.id))
  for(const x of next)if(!existingIds.has(x.id)&&!x.createdAt)x.createdAt=new Date().toISOString()

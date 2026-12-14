@@ -15,7 +15,7 @@ function openTab(storage,lang,locks){
   confirm:()=>true,alert:m=>messages.push(m)
  }
  vm.runInNewContext(code.slice(0,code.lastIndexOf('init()'))+'\nrender=()=>{};data=loadBrowserRows()',ctx)
- return {...ctx,messages}
+ return {...ctx,messages,index:()=>vm.runInNewContext('refreshIndex(); [datedRows.length,invalidDays.length]',ctx)}
 }
 async function verify(lang,useLock){
  const storage=new Map([['sagdesk1',JSON.stringify([row],null,2)]])
@@ -54,7 +54,52 @@ async function verify(lang,useLock){
  assert.equal(storage.get('sagdesk1'),'[]')
  assert.equal(JSON.parse(storage.get('workstrand.trash'))[0].note.id,'b')
 }
+async function legacyWorkspace(lang){
+ const broken={...row,day:'2026-02-30',versions:[{...row,day:'2025-13-01'}],body:'TODO: Follow up next week. 待办：下周复核图纸。'}
+ const storage=new Map([['sagdesk1',JSON.stringify([broken])]])
+ const read=()=>JSON.parse(storage.get('sagdesk1'))
+ const tab=openTab(storage,lang)
+ const other={...row,id:'other',p:'Different'}
+ assert.deepEqual([...tab.index()],[0,1])
+ assert.ok(await tab.save([other,broken]))
+ assert.deepEqual([...tab.index()],[1,1])
+ assert.equal(read()[1].day,broken.day)
+ assert.equal(await tab.save([other,{...broken,day:'2026-02-31'}]),false)
+ assert.equal(await tab.save([other,broken,{...broken,id:'copy'}]),false)
+ // Even an identical bad date is not grandfathered during an import.
+ await tab.restore({files:[{text:async()=>JSON.stringify([broken])}]})
+ assert.equal(read().length,2)
+ const repaired=tab.revise(broken,{...broken,day:'2026-02-28'})
+ assert.ok(await tab.save([other,repaired]))
+ assert.deepEqual([...tab.index()],[2,0])
+ assert.equal(read()[1].versions[0].legacyDay,'2025-13-01')
+ assert.equal(read()[1].versions[1].legacyDay,broken.day)
+ assert.equal(read()[1].versions[0].title,broken.title)
+ assert.equal(tab.checkDays(read()),true)
+ assert.equal(await tab.save([broken]),false)
+}
+async function followUps(lang){
+ const child={...row,id:'child',parent:row.id,title:'Follow up'}
+ const activated={...child,id:'activated',activation:{version:1,offset:0,length:4}}
+ const storage=new Map([['sagdesk1',JSON.stringify([row,child,activated])]])
+ const tab=openTab(storage,lang)
+ await tab.removeItem(row.id)
+ const kept=JSON.parse(storage.get('sagdesk1'))
+ assert.deepEqual(kept.map(r=>r.id),[child.id,activated.id])
+ assert.equal(tab.graph(kept).relations.some(r=>r.type==='follows'),false)
+ const trash=JSON.parse(storage.get('workstrand.trash'))
+ assert.equal(trash.length,1)
+ assert.equal(trash[0].note.id,row.id)
+ assert.ok(await tab.save([trash[0].note,...kept]))
+ const restored=JSON.parse(storage.get('sagdesk1'))
+ assert.equal(tab.graph(restored).relations.filter(r=>r.type==='follows').length,2)
+ assert.deepEqual(restored[2].activation,activated.activation)
+}
 async function run(){
+ for(const lang of ['en','zh']){
+  await legacyWorkspace(lang)
+  await followUps(lang)
+ }
  for(const lang of ['en','zh'])for(const lock of [true,false])await verify(lang,lock)
  console.log('Two tabs, stale deletion, restore validation and legacy browser storage passed')
 }

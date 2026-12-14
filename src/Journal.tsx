@@ -93,7 +93,10 @@ function CandidateReview({w,x}:{w:any,x:Item}){
  </div>
 }
 export function Home({w}:Props){
- const t=w.word,{a,b,period,day,logs,today}=w
+ const t=w.word,{a,b,period,day,today}=w
+ const invalid=w.invalidDays?.[0]
+ const paused=new Set(w.invalidDays)
+ const logs=invalid?w.logs.filter((x:any)=>!paused.has(x)):w.logs
  const [picker,toggle]=useState(false)
  const daily=period==='day',list=logs.filter((x:any)=>x.day>=a&&x.day<=b&&(daily||!w.periodProject||x.p===w.periodProject))
  const first=daily&&!w.practice&&!w.rows.length
@@ -143,6 +146,11 @@ export function Home({w}:Props){
  const panel=(title:string,items:any[])=> <div className="card"><div className="row"><h2 className="grow">{title} <span className="count">{items.length}</span></h2>{daily&&<button className="link" onClick={()=>w.archive('','','','todo')}>{t('全部','All')}</button>}</div>
  {items.slice(0,daily?5:items.length).map(o=><div className="quickTask" key={o.x.id+o.n}>{o.k==='todo'&&daily?<label><input type="checkbox" checked={false} onChange={()=>w.taskFlip(o.x.id,o.n)}/>{o.v}{taskLabel(o)}</label>:<p>{o.v}{taskLabel(o)}{o.carry&&<small> · {t('上期转入','Carried over')}</small>}{o.when&&' → '+o.when}</p>}<button className="link" onClick={()=>w.trace(o.x.id,o.n)}>{o.x.p} · {o.x.day}</button></div>)}{!items.length&&<small>{t('暂无内容','Nothing here yet')}</small>}</div>
  return <div className="journal"><div className="row"><h1 className="grow">{t('工作日志','Work log')}</h1><div className="switcher">{['day','week','month'].map((m,i)=><button className={period===m?'chosen':''} key={m} onClick={()=>w.goPeriod(m)}>{[t('日','Day'),t('周','Week'),t('月','Month')][i]}</button>)}</div></div>
+ {invalid&&<div className="card" role="status">
+  <b>{t('记录日期无效，已暂停该记录的提醒。','Reminders paused for an entry with an invalid date.')}</b>
+  <p>{invalid.title} · {invalid.day}</p>
+  <button className="line" onClick={()=>w.edit(invalid.id)}>{t('修正日期','Correct date')}</button>
+ </div>}
  <div className="row periodNav"><button className="pickDate" aria-label={t('选择日期或范围','Pick a date or range')} aria-expanded={picker} onClick={()=>toggle(!picker)}>{I('day')}{daily?stamp(day):period==='month'?w.shortDate(day,{year:'numeric',month:'long'}):stamp(a)+' – '+stamp(b)} ⌄</button><div className="grow"/><div className="row moves"><button className="line" aria-label={t('上一时段','Previous period')} onClick={()=>w.turnPeriod(-1)}>{I('left')}</button><button className="line" onClick={()=>w.goPeriod(period==='range'?'day':period,today)}>{current}</button><button aria-label={t('下一时段','Next period')} className="line" onClick={()=>w.turnPeriod(1)}>{I('right')}</button></div></div>
  {picker&&<Picker w={w} initial={day} change={(l,r,m)=>m==='range'?w.selectRange(l,r):w.goPeriod(m,l)}/>}
  <div className="deskCols"><div className="journalMain">
@@ -230,7 +238,7 @@ export function Report({w}:Props){
  return <div className="card"><h2>{w.result.query}</h2><p className="bookText">{w.result.answer}</p><div className="bar"><button className="line" onClick={w.copyText}>{t('复制结果','Copy')}</button><button className="line" onClick={()=>w.edit(null,true,w.result.answer)}>{t('存为 Wiki','Save as Wiki')}</button><button className="link" onClick={()=>w.nav(3)}>{t('打开助手','Open assistant')}</button></div>{w.result.refs.map((id:string)=>w.get(id)&&<button key={id} className="cite" onClick={()=>w.source(id)}>{w.get(id).title}</button>)}</div>
 }
 function Editor({w}:Props){
- const {x,word:t,rows}=w,[title,setTitle]=useState(x.title),[body,write]=useState(x.body),[project,pick]=useState(x.p),[day,date]=useState(x.day),[link,connect]=useState(x.link||''),[preview,show]=useState(false),[images,setImages]=useState<string[]>(x.images||[]),[busy,wait]=useState(false)
+ const {x,word:t,rows}=w,[title,setTitle]=useState(x.title),[body,write]=useState(x.body),[project,pick]=useState(x.p),[day,date]=useState(w.repairDay?'':x.day),[link,connect]=useState(x.link||''),[preview,show]=useState(false),[images,setImages]=useState<string[]>(x.images||[]),[busy,wait]=useState(false)
  const area=useRef<HTMLTextAreaElement>(null),file=useRef<HTMLInputElement>(null)
  function attach(f?:File){
   if(!f)return
@@ -259,7 +267,9 @@ function Editor({w}:Props){
  {w.links.map(([name,items]:any)=>items.length>0&&<details className="audit" key={name}><summary>{name} · {items.length}</summary>{items.map((v:any)=><button className="full" key={v.id} onClick={()=>w.inspect(v.id)}>{v.day} · {v.title}</button>)}</details>)}
  <input id="ep" value={project} list="ps" placeholder={t('项目名称','Project')} onChange={e=>pick(e.target.value)}/><datalist id="ps">{w.projects.map((p:string)=><option value={p} key={p}/>)}</datalist>
  {x.knowledge?.summary&&<p className="welcome">{x.knowledge.summary}</p>}
- {!x.wiki&&<><input id="ed" type="date" value={day} onChange={e=>date(e.target.value)}/><select id="el" value={link} onChange={e=>connect(e.target.value)}><option value="">{t('关联 Wiki','Link Wiki')}</option>{rows.filter((v:any)=>v.wiki).map((v:any)=><option key={v.id} value={v.id}>{v.title}</option>)}</select></>}
+ {w.repairDay&&<p>{t('请选择正确的日期。原记录为 ','Choose a valid date. Original value was ')}{x.day}</p>}
+ {(!x.wiki||w.repairDay)&&<input id="ed" type="date" value={day} onChange={e=>date(e.target.value)}/>}
+ {!x.wiki&&<select id="el" value={link} onChange={e=>connect(e.target.value)}><option value="">{t('关联 Wiki','Link Wiki')}</option>{rows.filter((v:any)=>v.wiki).map((v:any)=><option key={v.id} value={v.id}>{v.title}</option>)}</select>}
  <div className="row title">{w.existing&&<button onClick={w.remove}>{t('删除','Delete')}</button>}<div className="grow"/><button id="ok" className="primary" disabled={!title.trim()||!day||busy} onClick={submit}>{t('保存','Save')}</button></div></>
 }
 export function editor(el:HTMLElement,w:any){const root=createRoot(el);root.render(<Editor w={w}/>);return root}

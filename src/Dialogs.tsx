@@ -42,7 +42,7 @@ function Source({w}:DialogProps){
  {f.parts.map((v:string,j:number)=>{const match=f.items.find((o:any)=>o.v===v)
  return <div key={j} className="audit"><p>{v}</p><div className="bar"><small className="grow">{origin[match?.origin]||t('原文','Source')}</small><select aria-label={t('分类','Label')+(j+1)} id={'kind'+j} defaultValue={match?.k||''}>{Object.keys(options).map(k=><option key={k} value={k}>{options[k]}</option>)}</select></div></div>})}
  <button className="primary" onClick={w.onSave}>{t('保存分类','Save labels')}</button></details>
- {!!x.versions?.length&&<h3>{t('历史版本','Previous versions')}</h3>}{(x.versions||[]).map((v:any,j:number)=><details className="audit" key={j}><summary>v{j+1} · {v.day} · {v.title}</summary><p>{v.body}</p><small>{new Date(v.archivedAt).toLocaleString(w.locale)}</small></details>).reverse()}</div>
+ {!!x.versions?.length&&<h3>{t('历史版本','Previous versions')}</h3>}{(x.versions||[]).map((v:any,j:number)=><details className="audit" key={j}><summary>v{j+1} · {v.day??(typeof v.legacyDay==='string'?v.legacyDay:'')} · {v.title}</summary><p>{v.body}</p><small>{new Date(v.archivedAt).toLocaleString(w.locale)}</small></details>).reverse()}</div>
 }
 function Data({w}:DialogProps){
  const t=w.t

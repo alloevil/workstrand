@@ -159,7 +159,14 @@ function capture(x){
 function revise(x,next){
  if(JSON.stringify(x.images||[])===JSON.stringify(next.images||[])&&!['title','body','p','day','link'].some(k=>(x[k]||'')!==(next[k]||'')))return x
  const {versions=[],...snapshot}=x
- return {...next,interpretation:undefined,eventLinks:[],ignoredEvents:[],knowledge:null,versions:[...versions,{...snapshot,archivedAt:new Date().toISOString()}]}
+ // Preserve the original legacy spelling for audit without treating it as
+ // a calendar date when this repaired note is backed up and restored.
+ function archiveDay(v){
+  if(v.day===undefined||calendarDay(v.day))return v
+  const {day,...entry}=v
+  return {...entry,legacyDay:day}
+ }
+ return {...next,interpretation:undefined,eventLinks:[],ignoredEvents:[],knowledge:null,versions:[...versions.map(archiveDay),{...archiveDay(snapshot),archivedAt:new Date().toISOString()}]}
 }
 function graph(rows){
  const objects=new Map(),relations=[]
