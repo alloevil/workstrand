@@ -58,6 +58,49 @@ export function FocusList({w}:Props){
  </div>
 }
 
+export const eventLabels=(t:any):Record<string,string>=>({
+ rescheduled:t('调整期限','Rescheduled'),resolved:t('风险解除','Risk resolved'),
+ completed:t('任务完成','Task completed'),cancelled:t('任务取消','Task cancelled'),
+ reopened:t('重新开启','Task reopened'),conditional:t('等待条件','Waiting for a condition')
+})
+function EventHistory({w,events}:{w:any,events:any[]}){
+ const t=w.word, labels=eventLabels(t)
+ const states:Record<string,string>={
+  stale:t('原记录已变更，请重新关联','Source changed. Relink to continue.'),
+  applied:t('已应用','Applied'),ambiguous:t('关联待核对','Review link'),
+  unmatched:t('未找到对应记录','No matching entry'),blocked:t('保留已有状态','Existing state retained'),
+  invalid:t('日期无效','Invalid date'),ignored:t('已忽略','Ignored'),waiting:t('未计入待办','Not scheduled')
+ }
+ if(!events.length)return null
+ function card(e:any){
+  const {source,target}=e
+  return <div className="memoryFact" key={JSON.stringify([source.x.id,source.v])}>
+   <div className="bar"><b>{labels[e.type]}</b><small>{states[e.status]}</small></div>
+   <p>{source.v}</p><Evidence w={w} source={source}/>
+   {target&&<div className="memoryCompare">
+    <small>{t('关联原文','Linked entry')}</small><p>{target.v}</p><Evidence w={w} source={target}/>
+   </div>}
+   {e.when&&<p>{e.before&&e.before+' → '}{e.when}</p>}
+   {e.daysEarly!==undefined&&<small>{e.daysEarly>0?t('提前 '+e.daysEarly+' 天完成',e.daysEarly+' days early'):
+    e.daysEarly===0?t('按期完成','On time'):t('晚 '+(-e.daysEarly)+' 天完成',(-e.daysEarly)+' days late')}</small>}
+   {e.options?.map((s:any)=><div key={JSON.stringify([s.x.id,s.v])} className="memoryCompare">
+    <p>{s.v}</p><Evidence w={w} source={s}/>
+    <button className="line" onClick={()=>w.linkEvent(e,s)}>{t('确认关联','Confirm link')}</button>
+   </div>)}
+   {e.explicit&&<button className="link" onClick={()=>w.linkEvent(e,null)}>{t('解除人工关联','Clear manual link')}</button>}
+   {['applied','ignored'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
+    {e.status==='ignored'?t('恢复事件','Restore event'):t('忽略事件','Ignore event')}
+   </button>}
+  </div>
+ }
+ return <article className="card eventHistory">
+  <h2>{t('事件记录','Event history')} <span className="count">{events.length}</span></h2>
+  <p className="sub">{t('仅在项目内唯一匹配时更新状态。忽略事件可重新计算，不改原文。','Only unique project matches change state. Ignore an event to recalculate without editing the entry.')}</p>
+  {events.slice(0,4).map(card)}
+  {events.length>4&&<details><summary>{t('更多','More')}</summary>{events.slice(4).map(card)}</details>}
+ </article>
+}
+
 export function MemoryPage({w,p}:Props&{p:string}){
  const t=w.word, memory=w.memory.projects.get(p)
  if(!memory)return <p>{t('截至今天没有工作记录。','No entries through today.')}</p>
@@ -83,9 +126,10 @@ export function MemoryPage({w,p}:Props&{p:string}){
     <div><b>{t('最近进展','Latest update')}</b>{item(latest)}</div>
    </div>
   </article>
+  <EventHistory w={w} events={memory.events}/>
   {[[t('已确认的决定','Confirmed decisions'),decisions.filter((d:any)=>d.state==='confirmed')],
     [t('待核对的决定','Unverified decisions'),decisions.filter((d:any)=>d.state!=='confirmed')],
-    [t('待办','Open tasks'),tasks],[t('风险记录','Reported risks'),risks],
+    [t('待办','Open tasks'),tasks],[t('未解除的风险','Open risks'),risks],
     [t('撤回与依据变化','Withdrawals and revisions'),changes]].map(([title,items])=>
      <article className="card" key={title}><h2>{title} <span className="count">{items.length}</span></h2>
       {items.slice(0,4).map(item)}

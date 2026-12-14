@@ -59,7 +59,19 @@ function desk(){
  const key='workstrand.trash'
  const trash=()=>practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
  mount=window.WorkstrandUI.mount(center,{
-  memory:page===0||page===4?workMemory(rows,today,{extract,dueDate,relativeDay,status:decisionStatus}):null,
+  memory:page===0||page===4?workMemory(rows,today,{view:eventView,dueDate,relativeDay,status:decisionStatus}):null,
+  linkEvent:async ({source:{x,v}},target)=>{
+   if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
+   const eventLinks=(x.eventLinks||[]).filter(b=>b.text!==v)
+   if(target)eventLinks.push({text:v,id:target.x.id,version:target.version,offset:target.offset,length:target.length})
+   return save(data.map(y=>y===x?{...x,eventLinks}:y))
+  },
+  toggleEvent:async ({source:{x,v}})=>{
+   if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
+   const ignored=new Set(x.ignoredEvents||[])
+   if(!ignored.delete(v))ignored.add(v)
+   return save(data.map(y=>y===x?{...x,ignoredEvents:[...ignored]}:y))
+  },
   rateReminder:async (alert,useful)=>{
    const note=alert.source.x
    if(busy||sandbox!==practice||revision!==rev||get(note.id)!==note)return false

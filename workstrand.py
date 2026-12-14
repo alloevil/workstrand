@@ -7,6 +7,7 @@ import re
 import urllib.request
 from backend import memory_engine as memory
 from backend.capture import evidence
+from backend.events import replay
 
 SCHEMA = "workstrand/ontology-1"
 BASE = {"dependsOn": "dependency", "owner": "single", "phase": "single"}
@@ -86,6 +87,8 @@ def analyze(rows, project, day, *, changed="", extension=None):
         entities[key] = dict(id=key, type=kind, name=name)
         return key
 
+    facts, states, events = replay(scoped, evidence, _evidence)
+    risks = []
     project_id = entity(project, 'Project')
     for x in scoped:
         explicit_decisions = set()
@@ -106,7 +109,7 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 children[parent].append(uid)
         reviews = memory.states(x, pool)
         last = {v['quote']: v for v in x.get('decisions', [])}
-        for line, kind, origin in dict.fromkeys(evidence(x)):
+        for line, kind, origin in facts[uid]:
             m = REL.match(line)
             status = reviews.get(line, 'pending')
             if m:
@@ -132,16 +135,18 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 if modes[name] == 'dependency':
                     dependencies[b].append((a, i))
                 continue
+            if kind == 'risk':
+                risks.append(dict(source=_evidence(x, line), **states[uid, line]))
             if kind not in ('todo', 'decision'):
                 continue
             key = uid + ':' + str(version) + ':' + sha256(line.encode()).hexdigest()[:24]
             source_ref = _evidence(x, line)
             if kind == 'todo':
                 task = entity(key, 'Task')
-                done = line in (x.get('closed') or [])
-                tasks.append(dict(id=task, done=done, source=source_ref, origin=origin))
+                state = states[uid, line]
+                tasks.append(dict(id=task, source=source_ref, origin=origin, **state))
                 edge(task, 'recordedIn', source, line)
-                if not done:
+                if not state['done']:
                     open_by_note[uid].append(task)
             else:
                 explicit_decisions.add(line)
@@ -192,7 +197,7 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 paths.append(dict(entity=other, via=chain))
                 queue.append((other, chain))
     return dict(schema=SCHEMA, project=project, day=day, root=root, entities=list(entities.values()),
-                edges=edges, tasks=tasks, decisions=decisions, replacements=changes,
+                edges=edges, tasks=tasks, decisions=decisions, replacements=changes, risks=risks, events=events,
                 conflicts=conflicts, affected=paths, issues=issues)
 
 
@@ -201,7 +206,6 @@ def agent_context(report, limit=20):
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError('Limit must be 1..50')
     tasks = {v['id']: v['source'] for v in report['tasks'] if not v['done']}
-    origins = {(v['source']['note'], v['source']['quote']): v.get('origin', 'rule') for v in report['tasks']}
     facts = []
     total = 0
     def add(kind, **values):
@@ -219,8 +223,10 @@ def agent_context(report, limit=20):
     for item in report['decisions']:
         if item['state']=='confirmed':
             add('confirmed', source=item['source'])
-    for src in tasks.values():
-        add('open', source=src, origin=origins[src['note'], src['quote']])
+    for task in report['tasks']:
+        if not task['done']:
+            add('open', source=task['source'], origin=task.get('origin', 'rule'),
+                **{k: task[k] for k in ('when', 'update') if k in task})
     selected, size = [], 0
     for fact in facts[:limit]:
         size += len(memory.wire(fact).encode())

@@ -23,6 +23,55 @@ class CaptureTest(unittest.TestCase):
         web = subprocess.check_output(['node', '-e', code], input=json.dumps(rows).encode(), cwd=fixture.parents[1])
         self.assertEqual(json.loads(web), [[list(v) for v in dict.fromkeys(evidence(x)) if v[1]] for x in rows])
 
+    def test_event_parity(self):
+        cases = [
+            ['#Pilot 明天提交审图报告。风险：样本不足。', '审图报告改为下周三提交。',
+             '样本不足的问题已解决。审图报告已提交。', '审图报告重新开启。', '审图报告已取消。'],
+            ['We will submit the report tomorrow. Risk: Shortage.', 'The report was moved to Friday.',
+             'Shortage resolved. The report was submitted.', 'The report was reopened.'],
+            ['明天提交智能审图方案。', '由于样本不足，方案延期至周五。', '样本已经补齐，方案提前提交了。'],
+            ['明天提交报告。明天复核报告。', '报告已完成。', '报告已复核。'],
+            ['如果评审通过，明天通知供应商。', '明天提交报告。', '报告改为2026-02-30提交。'],
+        ]
+        code = """
+        const {replayEvents}=require('./src/ontology')
+        const rows=JSON.parse(require('fs').readFileSync(0,'utf8'))
+        const view=replayEvents(rows,'2026-12-31')
+        const src=r=>({note:r.x.id,quote:r.v,day:r.x.day,version:r.version})
+        console.log(JSON.stringify(view.events.map(e=>({type:e.type,status:e.status,source:src(e.source),
+            target:e.target&&src(e.target),when:e.when,before:e.before,daysEarly:e.daysEarly}))))
+        """
+        for notes in cases:
+            rows = [dict(id=str(i), day=f'2026-12-{7+i:02}', time='10:00',
+                         title='', body=text, p='Pilot') for i, text in enumerate(notes)]
+            report = analyze(rows[::-1], 'Pilot', '2026-12-31')
+            web = subprocess.check_output(['node', '-e', code], input=json.dumps(rows).encode(),
+                                          cwd=Path(__file__).resolve().parents[1])
+            self.assertEqual(json.loads(web), report['events'])
+            self.assertTrue(report['events'])
+        self.assertEqual(report['events'][0]['status'], 'waiting')
+        self.assertEqual(report['events'][-1]['status'], 'invalid')
+
+    def test_event_context(self):
+        from workstrand import agent_context
+        rows = [dict(id=str(i), day=f'2026-12-0{7+i}', time='10:00', title='', body=text, p='Pilot')
+                for i, text in enumerate(['明天提交审图方案。风险：样本不足。', '审图方案延期至周五。',
+                                          '样本已补齐，方案提前提交了。'])]
+        report = analyze(rows, 'Pilot', '2026-12-08')
+        self.assertEqual(report['tasks'][0]['when'], '2026-12-11')
+        self.assertEqual(agent_context(report)['facts'][0]['update']['note'], '1')
+        report = analyze(rows, 'Pilot', '2026-12-09')
+        self.assertTrue(report['risks'][0]['done'])
+        self.assertFalse(report['tasks'][0]['done'])
+        rows[2]['eventLinks'] = [dict(text='方案提前提交了', id='0', version=1, offset=1, length=8)]
+        report = analyze(rows, 'Pilot', '2026-12-09')
+        self.assertTrue(report['tasks'][0]['done'])
+        self.assertFalse(agent_context(report)['facts'])
+        rows[0]['versions'] = [{}]
+        report = analyze(rows, 'Pilot', '2026-12-09')
+        self.assertFalse(report['tasks'][0]['done'])
+        self.assertEqual(report['events'][-1]['status'], 'stale')
+
     def test_report(self):
         case = dict(id='e', p='Pilot', day='2026-12-01', time='10:00', title='Review',
                     body='暂时放弃工艺生成，优先推进智能审图，下周约示例科技交流。')

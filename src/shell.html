@@ -128,6 +128,8 @@ function normalize(rows){
  return rows.map(x=>{
  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||typeof x.day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time??''].every(v=>typeof v==='string'))throw Error()
  const k=x.knowledge
+ if(x.eventLinks!=null&&(!Array.isArray(x.eventLinks)||x.eventLinks.some(b=>!b||![b.text,b.id].every(s=>typeof s==='string')||![b.version,b.offset,b.length].every(Number.isSafeInteger)||b.version<1||b.offset<0||b.length<1)))throw Error()
+ if(x.ignoredEvents!=null&&(!Array.isArray(x.ignoredEvents)||x.ignoredEvents.some(v=>typeof v!=='string')))throw Error()
  if(x.ratings!=null&&(!Array.isArray(x.ratings)||x.ratings.some(r=>!r||typeof r.id!=='string'||typeof r.useful!=='boolean'||!/^\d{4}-\d\d-\d\d$/.test(r.day))))throw Error()
  if(x.reminders!=null&&(!Array.isArray(x.reminders)||x.reminders.some(r=>!r||typeof r.id!=='string'||typeof r.until!=='string'||! /^(dismissed|\d{4}-\d\d-\d\d)$/.test(r.until))))throw Error()
  if(x.parent!=null&&(typeof x.parent!=='string'||!/^[a-z0-9-]+$/i.test(x.parent)))throw Error()

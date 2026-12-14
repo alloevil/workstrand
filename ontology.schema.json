@@ -119,6 +119,21 @@
             "model",
             "user"
           ]
+        },
+        "state": {
+          "enum": [
+            "rescheduled",
+            "completed",
+            "reopened",
+            "cancelled"
+          ]
+        },
+        "update": {
+          "$ref": "#/$defs/source"
+        },
+        "when": {
+          "type": "string",
+          "format": "date"
         }
       },
       "additionalProperties": false
@@ -220,6 +235,85 @@
         }
       },
       "additionalProperties": false
+    },
+    "risk": {
+      "type": "object",
+      "required": [
+        "source",
+        "done"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "state": {
+          "const": "resolved"
+        },
+        "update": {
+          "$ref": "#/$defs/source"
+        }
+      },
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "source",
+        "type",
+        "status"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/source"
+        },
+        "target": {
+          "$ref": "#/$defs/source"
+        },
+        "type": {
+          "enum": [
+            "rescheduled",
+            "completed",
+            "reopened",
+            "cancelled",
+            "resolved",
+            "conditional"
+          ]
+        },
+        "status": {
+          "enum": [
+            "stale",
+            "unmatched",
+            "ambiguous",
+            "applied",
+            "blocked",
+            "waiting",
+            "invalid",
+            "ignored"
+          ]
+        },
+        "when": {
+          "type": "string",
+          "format": "date"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "daysEarly": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "type": "object",
@@ -310,6 +404,18 @@
     "rev": {
       "type": "integer",
       "minimum": 0
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    },
+    "risks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/risk"
+      }
     }
   },
   "additionalProperties": false

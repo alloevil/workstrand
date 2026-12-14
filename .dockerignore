@@ -12,6 +12,7 @@ dist/*
 backend/*
 !backend/__init__.py
 !backend/capture.py
+!backend/events.py
 !backend/capture.json
 !backend/deepfusion.py
 !backend/enhanced.py

@@ -449,7 +449,7 @@ function workspace(w:Host){
  function Overview(){
   const [p,setP]=useState(w.args.project??'*'),[year,shift]=useState(+w.today.slice(0,4))
   const all=pick(p),notes=all.filter(x=>x.day.startsWith(year+'-')),facts=asFacts(notes)
-  const todo=facts.filter(r=>r.o.k==='todo'&&!r.o.done),risks=facts.filter(r=>r.o.k==='risk')
+  const todo=facts.filter(r=>r.o.k==='todo'&&!r.o.done),risks=facts.filter(r=>r.o.k==='risk'&&!r.o.done)
   const count=new Map<string,number>()
   for(const x of notes)count.set(x.day,(count.get(x.day)||0)+1)
   const first=new Date(year,0,1,12),offset=(first.getDay()+6)%7

@@ -425,6 +425,9 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
 .memoryRating button{font-size:12px;padding:4px 9px;border-radius:5px}
 .memoryRating button[aria-pressed=true]{color:var(--focus);background:var(--hover);font-weight:700}
 .memoryFact p{white-space:pre-line}
+.eventHistory .memoryCompare{margin:8px 0;padding:4px 12px}
+.eventHistory .memoryCompare button+button{margin-left:10px}
+.eventHistory .memoryFact>small{display:block;font-variant-numeric:tabular-nums}
 @media(max-width:980px){
  .memoryNav .focusJump{display:inline-flex}
  .memoryNav{gap:5px}

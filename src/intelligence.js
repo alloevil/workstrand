@@ -53,7 +53,9 @@ let knowledge,priorRows,indexDate,inDemo,topic='',topicType='',topicQuery=''
 function refreshIndex(){
  if(data===priorRows&&indexDate===today&&practice===inDemo)return
  if(inDemo!==practice){topic='';topicQuery='';topicType=''}
- knowledge=indexNotes(data.filter(x=>practice||!x.demo),today)
+ const rows=data.filter(x=>practice||!x.demo)
+ eventView=replayEvents(rows,today)
+ knowledge=indexNotes(rows,today,eventView)
  priorRows=data;indexDate=today;inDemo=practice
 }
 function overviewText(){

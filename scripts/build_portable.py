@@ -19,6 +19,7 @@ files = [
     'backend/__init__.py',
     'backend/capture.json',
     'backend/capture.py',
+    'backend/events.py',
     'backend/deepfusion.py',
     'backend/fusion.py',
     'backend/intelligence.py',

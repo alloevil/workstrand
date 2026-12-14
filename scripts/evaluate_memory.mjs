@@ -1,6 +1,6 @@
 // Local replay. Print counts only, even when a private input fails validation.
 import {readFileSync} from 'node:fs'
-import {extract, matchProject, relativeDay, dueDate} from '../src/ontology.js'
+import {extract, replayEvents, matchProject, relativeDay, dueDate} from '../src/ontology.js'
 import {workMemory} from '../src/memory.js'
 const kinds=['decision','todo','risk']
 function evaluate({known,entries}){
@@ -49,7 +49,8 @@ function snapshot(rows,end){
  const recent=eligible.filter(x=>x.day>=start)
  const votes=eligible.flatMap(x=>x.ratings||[]).filter(v=>v.day>=start&&v.day<=end&&typeof v.useful==='boolean')
  const helpful=votes.filter(v=>v.useful).length
- const facts=recent.flatMap(x=>extract(x).items)
+ const view=replayEvents(eligible,end)
+ const facts=recent.flatMap(x=>view.extract(x).items)
  return {start,end,entries:recent.length,activeDays:new Set(recent.map(x=>x.day)).size,
   assigned:recent.filter(x=>x.p).length,corrections:recent.reduce((n,x)=>n+(x.corrections||[]).length,0),
   decisions:facts.filter(v=>v.k==='decision').length,openTasks:facts.filter(v=>v.k==='todo'&&!v.done).length,
