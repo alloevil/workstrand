@@ -56,3 +56,52 @@ jobs:
       - run: python test_upgrade.py
         env:
           TEST_PLUS: "1"
+      - name: Stage tested Windows and standard packages
+        if: runner.os == 'Windows' && hashFiles('VERSION') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: workstrand-packages
+          path: |
+            dist/Workstrand-Win64.zip
+            dist/Workstrand.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'alloevil/workstrand'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check for an intentional version change
+        id: version
+        run: |
+          if test -f VERSION && ! git diff --quiet HEAD^ HEAD -- VERSION; then
+            version=$(cat VERSION)
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+            echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.version.outputs.tag != ''
+        with:
+          name: workstrand-packages
+          path: packages
+      - name: Publish tested packages and checksums
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cd packages
+          sha256sum Workstrand.zip Workstrand-Win64.zip > SHA256SUMS
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists. No files replaced."
+            exit 0
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Workstrand $TAG" \
+            --notes-file ../RELEASE.md Workstrand.zip Workstrand-Win64.zip SHA256SUMS
