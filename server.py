@@ -77,25 +77,28 @@ def state(c):
                 modelReady=bool(opt('MODEL_URL') and opt('MODEL_NAME')),backend=backend,mode=MODE,
                 pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
 
-def validate_days(row):
-    """Reject impossible dates before replacing any part of a workspace."""
-    def check(value):
-        if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
-            raise ValueError('Invalid calendar day')
+def validate_days(row, previous=None):
+    """Grandfather only unchanged date fields already present in this record."""
+    def fields(record):
+        for index, note in enumerate((record, *(record.get('versions') or []))):
+            if index == 0 or 'day' in note:
+                yield (index, 'day'), note['day']
+            for key in ('checks', 'ratings', 'reminders'):
+                for i, item in enumerate(note.get(key) or []):
+                    if key == 'reminders':
+                        if item['until'] != 'dismissed':
+                            yield (index, key, i), item['until']
+                    else:
+                        yield (index, key, i), item['day']
+            for i, item in enumerate(note.get('decisions') or []):
+                for key in ('support', 'against'):
+                    if item.get(key) is not None:
+                        yield (index, 'decisions', i, key), item[key]['day']
 
-    for note in (row, *row.get('versions', [])):
-        if note is row or 'day' in note:
-            check(note['day'])
-        for key in ('checks', 'ratings'):
-            for item in note.get(key) or []:
-                check(item['day'])
-        for item in note.get('reminders') or []:
-            if item['until'] != 'dismissed':
-                check(item['until'])
-        for item in note.get('decisions') or []:
-            for key in ('support', 'against'):
-                if item.get(key) is not None:
-                    check(item[key]['day'])
+    old = dict(fields(previous)) if previous else {}
+    for path, value in fields(row):
+        if not isinstance(value, str) or (value != old.get(path) and date.fromisoformat(value).isoformat() != value):
+            raise ValueError('Invalid calendar day')
 
 
 def update(d,retry=False):
@@ -107,8 +110,9 @@ def update(d,retry=False):
         if retry:
             c.execute("UPDATE notes SET status='pending' WHERE status='failed'")
         else:
+            previous = {x['id']: x for x in prev['rows'] or []}
             for row in d['rows']:
-                validate_days(row)
+                validate_days(row, previous.get(row['id']))
             if prev['rows'] is not None:
                 c.execute('INSERT INTO backups VALUES (?,?)',(prev['rev'],dump(prev['rows'])))
                 c.execute('DELETE FROM backups WHERE rev<=?',(prev['rev']-10,))

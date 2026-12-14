@@ -50,7 +50,7 @@ export function ProjectBook({w,rows,p,choices,summary}:{w:any,rows:any[],p:strin
     {next.entries.map((e,i)=><div key={i} className="audit"><p>{line(e,next.lang).slice(2)}</p><button className="link" onClick={()=>w.trace(e.id)}>{t('查看原文','View source')}</button></div>)}</>:<p>{t('还没有可整理的要点。可以在记录里写「决定：」或「经验：」。','No highlights yet. Add a decision or lesson to an entry.')}</p>}
   </>}
   {doc&&!!doc.versions?.length&&<details className="audit"><summary>{t('查看文档旧版','Previous versions')} · {doc.versions.length}</summary>
-  {doc.versions.map((v:any,i:number)=><details className="audit" key={i}><summary>v{i+1} · {v.day} · {v.title}</summary><pre className="exampleLines">{v.body}</pre></details>)}</details>}
+  {doc.versions.map((v:any,i:number)=><details className="audit" key={i}><summary>v{i+1} · {v.day??(typeof v.legacyDay==='string'?v.legacyDay:'')} · {v.title}</summary><pre className="exampleLines">{v.body}</pre></details>)}</details>}
  </article>
  if(!choices.length)return <div className="starter"><h1>{t('项目知识','Project knowledge')}</h1><p>{t('新建一条工作记录，或先用示例了解项目时间线。','Start with a work entry or explore the sample timeline.')}</p><button className="primary" onClick={w.quickNote}>{t('写记录','New entry')}</button> <button onClick={w.switchWorkspace}>{t('体验示例','Try demo')}</button></div>
  return <><div className="deskHead"><div className="grow"><h1>{t('项目知识','Project knowledge')}</h1><div className="sub">{list.length?list.at(-1).day+' — '+list[0].day:t('暂无日志','No journal entries')}</div></div>

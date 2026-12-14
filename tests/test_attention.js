@@ -117,3 +117,26 @@ assert.equal(domain.taskTopic({v:'待办：评审2026-12-18记录'},now),'评审
 assert.equal(domain.taskTopic({v:'待办：2026-02-30 评审'},now),'2026-02-30 评审')
 assert.equal(domain.taskTopic({v:'待办：2026年12月18日 评审',flow:{topic:'评审原文'}},now),'评审原文')
 console.log('Date variants and conservative dependency matching passed')
+
+// Evidence revisions must not wake a reminder unless its meaning changes.
+const last=moved[2]
+const annotated=domain.revise(last,{...last,body:'补充背景。\n'+last.body})
+const changed=domain.revise(annotated,{...annotated,body:'图纸改到2026-12-22'})
+const legacyId=JSON.stringify(['chase',promise.p,scheduled.source.workId,
+ [last.id,1,1,last.body.length],scheduled.when])
+for(const id of [scheduled.id,legacyId]){
+ const held={...promise,reminders:[{id,until:later}],ratings:[{id,day:now,useful:false}]}
+ const revised=[held,moved[1],annotated]
+ assert.equal(read(revised).active.length,0)
+ assert.equal(read(revised).hidden[0].id,id)
+ assert.equal(read(revised,later).top[0].useful,false)
+ assert.equal(read([{...held,reminders:[{id,until:'dismissed'}]},moved[1],annotated],later).active.length,0)
+ const rescheduled=read([held,moved[1],changed]).top[0]
+ assert.equal(rescheduled.when,'2026-12-22')
+ assert.notEqual(rescheduled.id,id)
+ assert.equal(rescheduled.useful,undefined)
+}
+const strayReceipt=note('receipt','已收到示例科技的图纸',now,{parent:'missing'})
+assert.equal(read([promise,strayReceipt]).brief.inspection,0)
+assert.equal(read([{...promise,id:'missing'},strayReceipt]).brief.inspection,1)
+console.log('Reminder continuity and restored follow-up targeting passed')

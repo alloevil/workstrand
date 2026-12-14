@@ -19,6 +19,26 @@ class TestUpgrade(unittest.TestCase):
             ctx.start()
             self.addCleanup(ctx.stop)
         s.setup()
+    def test_legacy_bad_date_is_scoped_to_existing_record(self):
+        bad={**entry(1),'day':'2026-02-30'}
+        with s.db() as db:
+            db.execute("INSERT INTO notes VALUES('n1',0,?,'legacy','idle',NULL)", (json.dumps(bad),))
+            db.execute('UPDATE app SET rev=1')
+        s.setup()
+        fresh=entry(2)
+        state=s.update(dict(rev=1,rows=[fresh,bad]))
+        self.assertEqual(state['rows'],[fresh,bad])
+        for invalid in [dict(bad,day='2026-02-31'),dict(bad,id='n3'),
+                        dict(bad,reminders=[dict(until='2026-02-30')])]:
+            with self.assertRaises(ValueError):
+                s.update(dict(rev=2,rows=[fresh,invalid]))
+        fixed=dict(bad,day='2026-02-28',versions=[dict(title=bad['title'],legacyDay=bad['day'])])
+        self.assertEqual(s.update(dict(rev=2,rows=[fresh,fixed]))['rows'],[fresh,fixed])
+        with self.assertRaises(ValueError):
+            s.update(dict(rev=3,rows=[fresh,bad]))
+        with s.db() as db:
+            self.assertEqual(s.state(db)['rev'],3)
+
     def test_support_and_reports(self):
         from datetime import date
         self.settings.update(AUTO_DIGEST=True,MODEL_NAME='test',MODEL_URL='mock')

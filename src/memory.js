@@ -1,6 +1,7 @@
 // Rebuild from live, scoped notes. No reminder or summary can overwrite a source.
 function workMemory(rows, today, domain) {
  const attention=typeof module!=='undefined'?require('./attention'):{analyzeAttention,orderAttention}
+ const fingerprint=typeof module!=='undefined'?require('./events').workId:workId
  const {dueDate,relativeDay,status}=domain
  const view=domain.view||(typeof module!=='undefined'?require('./ontology').replayEvents:replayEvents)(rows,today)
  const {extract}=view
@@ -12,16 +13,33 @@ function workMemory(rows, today, domain) {
  const key=r=>[r.x.id,r.version,(r.x.title+'\n'+r.x.body).indexOf(r.v),r.v.length]
  function add(type,rank,source,related=null,when=''){
   // A snooze must survive tomorrow → today → overdue for the same deadline.
-  // Persist task choices across unrelated edits. Event links still bind to a span.
+  // Event review links retain their precise span. For task reminders a change
+  // to another line of the evidence note must not reset snoozes or feedback.
+  const saved=id=>source.x.reminders?.some(r=>r.id===id)||source.x.ratings?.some(r=>r.id===id)
   const identity=kind=>{
    const previous=JSON.stringify([kind,key(source),related&&key(related),when])
-   if(!source.workId||source.x.reminders?.some(r=>r.id===previous)||source.x.ratings?.some(r=>r.id===previous))return previous
-   return JSON.stringify([kind,source.x.p,source.workId,related&&key(related),when])
+   if(!source.workId||saved(previous))return previous
+   const make=proof=>JSON.stringify([kind,source.x.p,source.workId,proof,when])
+   if(!related)return make(null)
+   const stable=make([fingerprint(related.x,'evidence',related.v),related.x.day])
+   if(saved(stable)||(!source.x.reminders?.length&&!source.x.ratings?.length))return stable
+   // Older builds stored [note, version, offset, length]. Only reuse a
+   // saved choice if the exact evidence is still present in that revision.
+   const {x,v}=related
+   for(let i=version(x);i>=1;i--){
+    const entry=i===version(x)?x:x.versions[i-1]
+    if(!entry||entry.p!==x.p||entry.day!==x.day)break
+    const offset=(entry.title+'\n'+entry.body).indexOf(v)
+    if(offset<0)break
+    const legacy=make([x.id,i,offset,v.length])
+    if(saved(legacy))return legacy
+   }
+   return stable
   }
   const advance=type==='schedule'||type==='stalled'
   const delivery=type==='expect'||(advance&&source.flow?.actor)
   const due=['today','tomorrow','overdue'].includes(type)||(advance&&when&&!delivery)
-  const old=due&&['overdue','today'].map(identity).find(k=>source.x.reminders?.some(v=>v.id===k)||source.x.ratings?.some(v=>v.id===k))
+  const old=due&&['overdue','today'].map(identity).find(saved)
   const id=old||identity(due?'overdue':delivery?'chase':type)
   const event=source.x.reminders?.find(v=>v.id===id)
   const until=event?.until||''

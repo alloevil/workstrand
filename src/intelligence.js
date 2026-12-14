@@ -61,13 +61,18 @@ seed.push(...[
  ['scope4',0,word('样本核对','Sample audit'),word('已核对首批样本。风险：两份图纸缺少公差。','First batch ready. Risk: Two drawings have missing tolerances.')]
 ].map(([id,n,title,body])=>({id,p:'AI+CAD',title,body,time:'10:00',day:date(n),wiki:false,demo:true})))
 const indexNotes=createIndex()
-let knowledge,priorRows,indexDate,inDemo,topic='',topicType='',topicQuery=''
+let datedRows,invalidDays,knowledge,priorRows,indexDate,inDemo,topic='',topicType='',topicQuery=''
 function refreshIndex(){
  if(data===priorRows&&indexDate===today&&practice===inDemo)return
  if(inDemo!==practice){topic='';topicQuery='';topicType=''}
- const rows=data.filter(x=>practice||!x.demo)
- eventView=replayEvents(rows,today)
- knowledge=indexNotes(rows,today,eventView)
+ // Keep legacy entries editable, but never infer dates or deadlines from them.
+ datedRows=[]
+ invalidDays=[]
+ for(const x of data){
+  if(practice||!x.demo)(calendarDay(x.day)?datedRows:invalidDays).push(x)
+ }
+ eventView=replayEvents(datedRows,today)
+ knowledge=indexNotes(datedRows,today,eventView)
  priorRows=data;indexDate=today;inDemo=practice
 }
 function overviewText(){
