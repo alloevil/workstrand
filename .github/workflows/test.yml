@@ -43,6 +43,17 @@ jobs:
       - run: git diff --exit-code -- src/ui.bundle.js dist/index.html
       - run: python -m scripts.release_check dist/Workstrand.zip
       - run: python -m tests.test_service dist/Workstrand.zip
+      - run: python -m tests.coverage_map
+      - run: python -m tests.model_grounding
+      - run: python -m tests.resilience
+      - run: node tests/volume.js
+      - run: python -m tests.state_model
+      - name: Storage endurance and mutation checks
+        if: runner.os == 'Linux'
+        run: |
+          node tests/endurance.js
+          node --expose-gc tests/soak.js
+          python -m tests.mutations
       - name: Exercise the bundled interpreter on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -78,8 +89,44 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  browser:
+    name: Browser (${{ matrix.engine }}, ${{ matrix.seed }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+        seed: [8613, 2359]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m scripts.package_app
+      - run: python -m scripts.build_demo
+      - run: python -m pip install -r tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      - run: python -m tests.browser_qa --engine ${{ matrix.engine }} --seed ${{ matrix.seed }}
+      - name: Verify multi-delete recovery
+        if: matrix.engine == 'chromium' && matrix.seed == 2359
+        run: |
+          mv dist/qa dist/first
+          python -m tests.browser_qa --seed 1214 --steps 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-${{ matrix.engine }}-${{ matrix.seed }}
+          path: |
+            dist/first/
+            dist/qa/
+          retention-days: 7
+          if-no-files-found: error
+
   release:
-    needs: test
+    needs: [test, browser]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'alloevil/workstrand'
     runs-on: ubuntu-latest
     permissions:

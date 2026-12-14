@@ -31,7 +31,7 @@ const chain=note('chain','依赖：验证 | 图纸\n依赖：评审 | 验证\n�
 const review=note('review','待办：2026-12-18 评审')
 const signals=read([upstream,chain,review])
 const pressure=signals.top.find(a=>a.source.x===upstream)
-assert.equal(pressure.type,'schedule')
+assert.equal(pressure?.type,'schedule')
 assert.deepEqual(pressure.insight.paths.map(p=>p.name),['验证','评审'])
 assert.equal(pressure.insight.paths[1].edges[0].x,chain)
 assert.equal(pressure.insight.inversion.x,review)
@@ -140,3 +140,9 @@ const strayReceipt=note('receipt','已收到示例科技的图纸',now,{parent:'
 assert.equal(read([promise,strayReceipt]).brief.inspection,0)
 assert.equal(read([{...promise,id:'missing'},strayReceipt]).brief.inspection,1)
 console.log('Reminder continuity and restored follow-up targeting passed')
+
+for(const title of ['本周五 评审','2026年12月18日 评审','2026/12/18 评审','评审 2026-12-18','2026-12-18 评审','周五 评审']){
+ const entries=[upstream,chain,note('review','待办：'+title)]
+ assert.equal(read(entries).top[0]?.type,'schedule',title)
+ assert.equal(read([...entries,note('cancel','评审已取消',now,{time:'11:00'})]).active.length,0,title)
+}

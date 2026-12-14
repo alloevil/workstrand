@@ -179,7 +179,7 @@ async function call(path,obj){
 }
 async function save(next,removed=null,restored=null){
  if(busy){alert('正在保存，请稍后重试');return false}
- busy=true
+ setSaving(true)
  try{
  if(!checkDays(next,data))return false
  next=normalize(next)
@@ -199,7 +199,7 @@ async function save(next,removed=null,restored=null){
  }
  activeThread=[];demoThread=[];answer=query='';refs=[];seq++;busy=false;modal.close();render();return true
  }catch(e){alert(e.name==='QuotaExceededError'?storageWarning():local?e.message:'保存失败，请检查备份格式或可用空间。');return false}
- finally{busy=false}
+ finally{setSaving(false)}
 }
 async function refreshAI(){
  if([2,3,5,6,7,8,9].includes(page)||practice||!local||busy||modal.open||!pending||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('q')?.value)return
@@ -217,7 +217,13 @@ async function init(){
  try{
  if(globalThis.workstrandDemo){practice=true;data=sampleWorkspace();render();return}
  if(local){readState(await call('state'));setInterval(refreshAI,4500)}
- else data=loadBrowserRows()
+ else{
+  data=await browserLock(openBrowserWorkspace)
+  window.addEventListener('storage',e=>{
+   if(!practice&&[null,workspaceKey,trashKey].includes(e.key)&&!unchanged())
+    tip(word('其他窗口已更新，请保留输入并刷新。','Another tab saved changes. Keep any edits and reload.'))
+  })
+ }
  window.addEventListener('hashchange',()=>{if(location.hash==='#progress'&&page!==9)nav(9);else if(page===9&&location.hash!=='#progress')nav(0)})
  recall();if(location.hash==="#demo")switchWorkspace();else render()
  }catch{center.textContent='读取数据失败。请检查本地服务或浏览器存储权限后刷新。'}
@@ -227,9 +233,16 @@ function help(){
 }
 async function add(){
  if(!draft.trim())return tip('请先填写记录')
+ const key=stateKey(),submitted=JSON.stringify({draft,project,linked})
  let t=draft.trim(),p=project||get(linked)?.p||guess(t),id=uid(),title=t.split('\n')[0]
  if(await save([{id,day,time:clock(),demo:practice,title,body:t.slice(title.length).trim(),p,link:linked,wiki:false},...data])){
- draft=linked=project='';remember();render();tip('已归入「'+nameOf(p)+'」'+(autoAI?'，正在整理':''))
+ if(stateKey()===key){
+  if(JSON.stringify({draft,project,linked})===submitted){draft=linked=project='';remember()}
+ }else try{
+  if(practice){if(sampleDraft.get(key)===submitted)sampleDraft.delete(key)}
+  else if(sessionStorage.getItem(key)===submitted)sessionStorage.removeItem(key)
+ }catch{}
+ render();tip('已归入「'+nameOf(p)+'」'+(autoAI?'，正在整理':''))
  }
 }
 /* WORKSPACE */

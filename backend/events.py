@@ -139,7 +139,8 @@ def _due(text, day):
     token = match.group()
     try:
         if token[0].isdigit():
-            return date.fromisoformat(token).isoformat()
+            year, month, dom = map(int, re.findall('[0-9]+', token))
+            return date(year, month, dom).isoformat()
         start = date.fromisoformat(day)
         offset = {'today': 0, '今天': 0, 'tomorrow': 1, '明天': 1, '后天': 2}.get(token)
         if offset is None:

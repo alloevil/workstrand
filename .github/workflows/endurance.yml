@@ -1,0 +1,24 @@
+name: Daily storage endurance
+on:
+  schedule:
+    - cron: '27 19 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tests/endurance.js
+        env:
+          WS_SEED: ${{ github.run_number }}
+      - run: node --expose-gc tests/soak.js
+        env:
+          WS_ROUNDS: '12000'

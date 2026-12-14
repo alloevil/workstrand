@@ -137,7 +137,11 @@ entries = [
     'src/ui.tsx',
     'src/workspace.css',
     'src/workspace.js',
+    'docs/COVERAGE.md',
     # tests
+    'tests/coverage_map.py', 'tests/model_grounding.py', 'tests/browser_context.js', 'tests/soak.js',
+    'tests/browser_qa.py', 'tests/requirements-browser.txt', 'tests/resilience.py',
+    'tests/state_model.py', 'tests/volume.js', 'tests/mutations.py', 'tests/endurance.js',
     'tests/__init__.py',
     'tests/test_curation.mjs',
     'tests/test_desk.py',

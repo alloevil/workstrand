@@ -1,0 +1,47 @@
+name: Published demo
+on:
+  page_build:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: published
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify deployment
+        working-directory: published
+        run: |
+          for n in {1..20}; do
+            if curl -fsSL --max-time 10 https://alloevil.github.io/workstrand/ -o /tmp/live.html && cmp -s /tmp/live.html index.html; then
+              grep -q "connect-src 'none'" index.html
+              grep -q 'globalThis.workstrandDemo = true' index.html
+              if grep -Eq 'localStorage|sessionStorage' index.html; then exit 1; fi
+              exit 0
+            fi
+            sleep 10
+          done
+          exit 1
+      - run: python -m pip install -r app/tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m tests.browser_qa --published ../published/index.html
+        working-directory: app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-demo
+          path: app/dist/qa/
+          retention-days: 7

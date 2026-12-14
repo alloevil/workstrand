@@ -18,7 +18,7 @@
   "events": {
     "conditional": "如果|假如|倘若|若是|^若|一旦|前提是|除非|等.{1,20}(?:后|再)|\\b(?:if|unless|provided that|once)\\b",
     "guard": "尚不|暂不|还不能|未提交|未解决|未完成|并不|不要|从未|不再|(?:暂|仍)?未(?:被)?(?:取消|重启)|未曾|尚未|并未|还未|未能|还没|没有|并非|是否|不确定|假设|预计|可能|打算|建议|考虑|希望|[？?]|(?:没|未|不)(?:完成|提交|解决|确认|取消|延期)|\\b(?:maybe|not|might|may|would|could|planned|suggested|proposed|should|hasn.t|didn.t|wasn.t)\\b",
-    "date": "(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|明天|后天|今天|(?:这|下|本)?周[一二三四五六日天]|today|tomorrow|(?:(?:next|this) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))",
+    "date": "(?:[0-9]{4}(?:-[0-9]{1,2}-[0-9]{1,2}|/[0-9]{1,2}/[0-9]{1,2}|年[0-9]{1,2}月[0-9]{1,2}日?)(?![0-9])|明天|后天|今天|(?:这|下|本)?周[一二三四五六日天]|today|tomorrow|(?:(?:next|this) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))",
     "verb": "(?:提交|交付|发送|整理|复测|复核|确认|联系|通知|审核|检查|完成|submit|send|check|review|deliver|test|call|finish)",
     "prefix": "^(?:#[^\\s，,。]+\\s+)?(?:[-*]\\s*)?(?:由于|(?:待办|任务|风险|todo|task|risk)\\s*[:：]|\\[ \\])?\\s*",
     "lead": "^(?:(?:我会|我将|需要|请|计划|我们|我|已|已经|原定|今天|本次)|(?:i will|we will|we need to|please|we|i|the)\\s+)*",

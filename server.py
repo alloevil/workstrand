@@ -62,10 +62,14 @@ def setup():
     WIKI.set()
 
 def state(c):
-    rev=c.execute('SELECT rev FROM app').fetchone()[0]
+    # Read the revision and its rows from the same SQLite snapshot. A
+    # concurrent writer can otherwise commit between two SELECT statements.
     rows=[]
     statuses=[]
-    for raw,status,ai in c.execute('SELECT raw,status,ai FROM notes ORDER BY pos'):
+    query='SELECT app.rev,n.raw,n.status,n.ai FROM app LEFT JOIN notes n ON 1=1 WHERE app.id=1 ORDER BY n.pos'
+    for rev,raw,status,ai in c.execute(query):
+        if raw is None:
+            continue
         x=json.loads(raw)
         if ai:
             x['knowledge']=json.loads(ai)
