@@ -1,0 +1,24 @@
+hold	尚需确认，@已提交
+hold	并未证实，@已提交
+hold	同事猜测，@已提交
+hold	不知真假，@已提交
+hold	请核对，@已提交
+hold	听说，@已提交
+hold	据说，@已提交
+hold	消息不实，@已提交
+hold	尚待核实，@已提交
+hold	@已完成，未经证实
+hold	如果通过，@已提交
+hold	计划，@已完成
+hold	未经确认|@已提交
+hold	I heard, the @ was submitted
+hold	Please verify, the @ was completed
+hold	The @ was submitted, reportedly
+hold	The @ was not submitted
+completed	@已提交
+completed	@已完成
+completed	The @ was submitted
+cancelled	@已取消
+rescheduled	@延期至周五
+conflict	@已取消|@已完成
+conflict	The @ was submitted|The @ was cancelled

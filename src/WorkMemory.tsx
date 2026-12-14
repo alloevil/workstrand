@@ -67,15 +67,20 @@ function EventHistory({w,events}:{w:any,events:any[]}){
  const t=w.word, labels=eventLabels(t)
  const states:Record<string,string>={
   stale:t('原记录已变更，请重新关联','Source changed. Relink to continue.'),
+  conflict:t('同时出现冲突，请忽略有误的事件','Conflicting updates. Ignore the incorrect event.'),
   applied:t('已应用','Applied'),ambiguous:t('关联待核对','Review link'),
   unmatched:t('未找到对应记录','No matching entry'),blocked:t('保留已有状态','Existing state retained'),
   invalid:t('日期无效','Invalid date'),ignored:t('已忽略','Ignored'),waiting:t('未更新状态','No state change')
+ }
+ const reasons:Record<string,string>={
+  reported:t('转述','Reported'),speculative:t('推测','Speculation'),denied:t('否定','Denial'),
+  planned:t('计划','Plan'),verification:t('需要核实','Needs verification'),context:t('上下文待核对','Check context')
  }
  if(!events.length)return null
  function card(e:any){
   const {source,target}=e
   return <div className="memoryFact" key={JSON.stringify([source.x.id,source.v])}>
-   <div className="bar"><b>{labels[e.type]}</b><small>{states[e.status]}</small></div>
+   <div className="bar"><b>{labels[e.type]}</b><small>{e.reason&&reasons[e.reason]+' · '}{states[e.status]}</small></div>
    <p>{source.v}</p><Evidence w={w} source={source}/>
    {target&&<div className="memoryCompare">
     <small>{t('关联原文','Linked entry')}</small><p>{target.v}</p><Evidence w={w} source={target}/>
@@ -89,7 +94,7 @@ function EventHistory({w,events}:{w:any,events:any[]}){
     <button className="line" onClick={()=>w.linkEvent(e,s)}>{t('确认关联','Confirm link')}</button>
    </div>)}
    {e.explicit&&<button className="link" onClick={()=>w.linkEvent(e,null)}>{t('解除人工关联','Clear manual link')}</button>}
-   {['applied','ignored'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
+   {['applied','ignored','conflict'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
     {e.status==='ignored'?t('恢复事件','Restore event'):t('忽略事件','Ignore event')}
    </button>}
   </div>

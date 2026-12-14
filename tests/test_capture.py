@@ -25,6 +25,8 @@ class CaptureTest(unittest.TestCase):
 
     def test_event_parity(self):
         cases = [
+            ['明天提交报告。', '同事猜测，报告已提交。', '报告已取消。报告重新开启。'],
+            ['明天提交报告。', '尚需确认，报告已提交。', '报告已提交。报告改到周五。'],
             ['We will submit the checklist tomorrow.', 'The checklist was moved to Friday.', 'The checklist was submitted.'],
             ['明天提交报告。','听说，报告已完成。','报告已完成。','明天提交报告。','报告已完成。'],
             ['明天提交报告。','报告已完成。','报告重新开启。','报告已完成。'],
@@ -43,7 +45,7 @@ class CaptureTest(unittest.TestCase):
         const rows=JSON.parse(require('fs').readFileSync(0,'utf8'))
         const view=replayEvents(rows,'2026-12-31')
         const src=r=>({note:r.x.id,quote:r.v,day:r.x.day,version:r.version})
-        console.log(JSON.stringify(view.events.map(e=>({type:e.type,status:e.status,source:src(e.source),
+        console.log(JSON.stringify(view.events.map(e=>({type:e.type,status:e.status,reason:e.reason,source:src(e.source),
             target:e.target&&src(e.target),when:e.when,before:e.before,daysEarly:e.daysEarly}))))
         """
         for notes in cases:

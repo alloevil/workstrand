@@ -25,7 +25,8 @@ def evidence(row, updates=None):
     ai = row.get('knowledge') or {}
     model = [(q.strip(), kind) for kind in _labels if isinstance(ai, dict) and isinstance(ai.get(kind), list)
              for q in ai[kind][:20] if isinstance(q, str) and q.strip()]
-    for raw in (row['title'] + '\n' + row['body']).splitlines():
+    heading = events.qualifier(row['title'])
+    for i, raw in enumerate((row['title'] + '\n' + row['body']).splitlines()):
         if _patterns['relation'].match(raw.strip()):
             yield raw.strip(), 'relation', 'rule'
             continue
@@ -34,8 +35,9 @@ def evidence(row, updates=None):
             if not sentence:
                 continue
             # Preserve previously reviewed, corrected or completed sentence keys.
+            reason = events.qualification(sentence, heading if i else None)
             units = [sentence] if (
-                sentence in locked or events.uncertain(sentence) or events.conditional.search(sentence)
+                sentence in locked or reason or events.conditional.search(sentence)
                 or _kind(_labels, sentence) or sentence.endswith(('?', '？'))
             ) else _patterns['clause'].split(sentence)
             for part in units:
@@ -44,7 +46,7 @@ def evidence(row, updates=None):
                     continue
                 if text in corrections:
                     yield text, corrections[text], 'user'
-                elif text not in locked and not _patterns['relation'].match(text) and (update := events.parse(text)):
+                elif text not in locked and not _patterns['relation'].match(text) and (update := ('unverified', '', '', '', reason) if reason else events.parse(text)):
                     if updates is not None:
                         updates[text] = update
                 elif _patterns['exclude'].search(text):

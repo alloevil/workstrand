@@ -31,6 +31,33 @@ The Python ontology report includes events, risks, and the effective task status
 
 A statement such as “Reportedly, the report was submitted” remains unverified. When a task recurs under the same name, a completed instance does not compete with a single open instance. Reopening clears the old due date until the next explicit reschedule. Project, date and note filters apply before replay for Agent and report inputs. The optional SAG directory is not queried under any of these filters.
 
+### Review conflicting updates
+
+The engine checks the full sentence and the entry title for hearsay, speculation, plans, denials and requests to verify. A comma does not make an unsupported lead-in reliable. The event history shows why an update was held. Check the source, then record a direct update if verified. This limited grammar can miss qualifications across separate sentences or notes.
+
+Events with identical day, time and creation timestamp are evaluated together. Conflicting outcomes or different new dates for a possible shared target leave its previous state intact. Ignore the incorrect event to recalculate. Restore it to undo the choice. Two records created at different instants follow their recorded order.
+
+### Local history and field measures
+
+The local server's SQLite journal can reconstruct source versions, including entries later deleted. Run this only on your own database. No historical endpoint is added to the assistant or MCP.
+
+```python
+from workstrand import analyze_as_of
+report = analyze_as_of("data/desk.sqlite3", "Pilot", "2026-12-10T17:30:00+08:00")
+```
+
+The instant selects the saved versions. Its local calendar date limits effective entries. Current rules replay those sources without cached model extractions. Missing coverage, integrity failures, reversed journal times and future cutoffs raise errors. The chain checks internal consistency and cannot authenticate the database against an external record.
+
+```sh
+python -m tests.benchmark_events
+python -m scripts.pilot --template ../private-pilot.csv 2027-01-31
+python -m scripts.pilot --report ../private-pilot.csv 2027-01-31
+```
+
+The benchmark checks the same examples in JavaScript and Python. Its fixed inputs cover 48 development cases and 131 bilingual patterns crossed with five histories for 655 test cases. The histories cover a fresh task, a revised deadline, a reply to one of two related tasks, a repeated task and a reopened task. The first test run matched 644/655. It missed ten completions and applied conflicting updates to different occurrences once. After fixes the regression suite matches 655/655, with 435 cases requiring no transition and 220 requiring a change. CI requires at least 95% exact results, zero incorrect transitions and agreement across engines. The cases share templates and the author of the rules supplied the labels. Independent field validation is outstanding.
+
+Choose the last day of the 30-day observation window for both CSV commands. Keep the file outside the repository. Each day record the reminders reviewed and how many were erroneous, automatic closures reviewed and how many were wrong, then distinct extracted items reviewed and how many needed correction. Use zero for no reviews on a logged day. Leave unobserved rows blank. For comparable tasks, optionally time both workflows in seconds including review. The report gives each error count and denominator. Unobserved rates are null. Saved time sums baseline minus assisted time on paired days only and can be negative. Only aggregates are printed. This self-reported sample can be biased.
+
 ## Reproduce the evaluation
 
 Run from a source checkout with Node 22 or later. No network or model required.
@@ -95,3 +122,15 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 **如何实测**　在本地连续使用 30 天，记录首次保存耗时，给提醒评价，并对照自己的每日清单记录遗漏。将备份放在仓库外。运行上方第三条命令，把最后一个参数替换为观察结束日。它只打印汇总数字，排除示例和 Wiki，按保留记录上的最新评价统计。未评价、忽略均不计入有用率。没有评价时返回 null。准确率需另用独立标注集运行第二条命令。
 
 独立验证目标为首次保存少于 30 秒，决定和待办 F1 各至少 90%，项目归属准确率至少 95%，变化 F1 至少 85%，原文可追溯率 100%，已评价提醒的有用率至少 85%。公布有用率时也要给出评价数。真实用户耗时、有用率和模型表现仍待验证。
+
+### 冲突核对与历史回放
+
+系统会结合标题和完整句子判断转述、推测、计划、否定和核实请求。在「事件记录」里查看暂缓原因，查证后另记明确结果。跨句或跨日志的限定语仍可能漏判。日期、时间、创建时间戳都相同的更新会一起判断。若可能指向同一任务，但结论或新期限冲突，保留原状态。忽略有误事件即可重算，恢复后可撤销选择。
+
+上方 Python 示例仅用于本机服务版数据库。它按带时区的时间点恢复当时保存的版本，按当地日期和当前规则回放，可能读到后来删除的原文。不会恢复模型缓存。时间早于日志起点、晚于当前时间、日志顺序异常或完整性校验失败时拒绝返回结果。原有按日期筛选的界面仍使用现存版本。
+
+### 如何理解新增的评测
+
+运行 `python -m tests.benchmark_events` 可对比网页和 Python 的结果。开发集 48 例，测试集由 131 种中英文表述和 5 种任务历史组合而成。首次测试匹配 644/655，漏判 10 例完成，另有 1 例将矛盾事件应用到新旧同名任务。修复后回归匹配 655/655，其中 435 例应保留原状态，220 例应变更。样本在改规则前固定，标签和规则由同一方编写，仍待独立标注和真实验证。
+
+上方两条 `scripts.pilot` 命令用同一个观察结束日，生成并统计仓库外的 30 天表格。每天按列填写复核提醒数及误提醒数、复核自动关闭数及错误关闭数、复核条目数及需人工纠正的条目数。未观察的日期留空，观察过但没有复核填零。最后两列选填可比任务的原流程秒数、使用工具并完成复核的秒数。只有成对计时才统计节省时间，允许负值。输出包含分母，无样本的比率为空。请勿填写工作原文或提交表格。

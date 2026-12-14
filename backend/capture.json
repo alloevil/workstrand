@@ -95,7 +95,15 @@
         "verb-object"
       ]
     ],
-    "uncertain": "听说|据说|据传|传闻|传言|听闻|待核实|待确认|未经证实|未核实|未确认|尚待确认|还没确认|请(?:帮忙)?(?:确认|核实)|消息不实|并不属实|不属实|不确定|无法确认|存疑|误报|谣言|可能|疑似|或许|假设|预计|是否|没有证据|并非|\\b(?:reportedly|allegedly|unconfirmed|unverified|rumou?rs?|not confirmed|not verified|i heard|please (?:check|confirm|verify)|might|may have|possibly|supposedly|unclear)\\b",
-    "changeCue": "已(?:经)?(?:提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前提交|延期至|改为|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|postponed|rescheduled|reopened|cancell?ed|reviewed|tested|called|finished)\\b"
+    "changeCue": "已(?:经)?(?:消除|提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前<verb>|延期至|改为|改到|调整至|推迟至|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|moved|postponed|rescheduled|reopened|cancell?ed|reviewed|tested|called|finished)\\b",
+    "qualification": {
+      "denied": "不属实|不实|误报|并非|否认|有误|错误|没有这回事|辟谣|谣言|并未|从未|尚未|还没|未曾|没有|\\b(?:not|false|denied|incorrect|never|hasn.t|didn.t|wasn.t)\\b",
+      "reported": "听说|据说|传闻|据传|传言|听闻|据称|转述|有人说|\\b(?:reportedly|allegedly|rumou?rs?|i heard|supposedly)\\b",
+      "speculative": "猜测|假设|推测|猜想|可能|或许|疑似|大概|推断|\\b(?:maybe|might|may have|possibly|guess|speculation|assume|hypothesis)\\b",
+      "planned": "^(?:#[^\\s，,。]+\\s+)?(?:拟|计划(?!书|表)|请(?!核对|确认|核实|帮忙))|计划[，,：:]|预计|打算|建议|希望|预期|假想|\\b(?:would|could|planned|proposed|should|expected)\\b",
+      "verification": "待核实|待确认|未(?:经)?(?:确认|证实|核对|核实)|请(?:帮忙)?(?:确认|核实|核对)|不确定|无法确认|存疑|是否|需(?:要)?(?:确认|核对|核实)|不知真假|求证|待查|待验证|核查中|\\b(?:unconfirmed|unverified|please (?:check|confirm|verify)|unclear|pending confirmation|unsubstantiated|to verify)\\b"
+    },
+    "followup": "^(?:(?:明天|后天|下周|下一步)(?:<verb>|约|跟进|安排|准备)|待办[:：]|风险[:：]|we will |tomorrow |next step[: ]|todo:|risk:)",
+    "cause": "^(?:#[^\\s，,。]+\\s+)?由于[^，,]{1,30}不足$"
   }
 }
