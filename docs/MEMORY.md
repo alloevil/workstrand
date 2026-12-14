@@ -5,11 +5,21 @@
 Open **Project memory** on the demo home page. The fictional AI+CAD team originally prioritized automatic dimensioning. It later moved drawing review ahead of dimensioning. The current sample has missing tolerances.
 
 1. Return to **Home**. Under **Today’s focus**, compare the two priority quotes. Select either date to inspect the entry and its version. Use **Review** to record your judgment. Only a human can confirm or withdraw a decision.
-2. Mark the overdue sample check **Done**. You can undo the action. Try **Tomorrow**, **Dismiss**, then **Set aside → Restore**. The first four reminders favor overdue tasks and conflicts. Use **Show all** for the rest.
+2. Mark the overdue sample check **Done**. You can undo the action. Try **Tomorrow**, **Dismiss**, then **Set aside → Restore**. Use **Show all** for the rest.
 3. Enter “AI+CAD. We decided to check tolerances first. We will send samples tomorrow.” Check the draft labels and save. Open **Project memory** on this entry. The new decision awaits review. The task is due tomorrow. Select a date and expand **Adjust labels** to correct a classification.
 4. Reload the public demo to discard edits. It uses an in-memory sample and blocks outgoing connections. The hosting provider still receives the page request. Use the local app for real notes.
 
-The app matches an explicit project, a unique known name or a compound name like AI+CAD. Check ambiguous matches manually. A bare “next week” opens a follow-up window on Monday without asserting an exact deadline. Recent risks cover seven days. Quiet projects need both an open undated task and seven days without updates. Owner overlap uses explicit Owner lines with optional start and exclusive end dates. Priority comparisons flag wording changes for review. Synonyms can create false alarms.
+The app matches an explicit project, a unique known name or a compound name like AI+CAD. Check ambiguous matches manually. A bare “next week” opens a follow-up window on Monday without asserting an exact deadline. Recent risks cover seven days. An undated task triggers a reminder after seven days without an update. Owner overlap uses explicit Owner lines with optional start and exclusive end dates. Priority comparisons flag wording changes for review. Synonyms can create false alarms.
+
+## Decide what to do first
+
+Expand the review report under **Today’s focus**. Two postponements affect technical review and pilot scheduling. Open **Project questions → What needs attention and why?** in AI+CAD and search for “Pilot scheduling” to see the original dependency lines and date changes.
+
+The first four cards reserve one place each for a task due today, a delivery needing follow-up or acceptance, and a conflicting event when available. Equal scores favor different projects. Timing contributes up to 30 points, downstream impact 25, an external commitment 15, a blocker or schedule warning 15, the current reminder’s rating 10 (5 unrated, 0 unhelpful) and inactivity 5. Snoozes, dismissals and follow-up cooldowns apply first.
+
+- Write `Depends on: Release | Review` to say Release needs Review. Optional dates after the names give an inclusive start and exclusive end. Only explicit links within one project count. Matching uses normalized names and skips ambiguous open tasks. Paths stop at four levels or 32 downstream names. A name alone can show impact, but comparing dates requires two open tasks with deadlines.
+- Two applied moves to later dates or an upstream deadline later than a downstream deadline trigger a schedule check. The signal estimates no probability and never changes dates or status.
+- One open task represents a project after 14 days with no recorded progress. The clock starts with the oldest open task or the last recorded start, resumption, receipt, acceptance, resolution or completion, whichever is later. Meetings, follow-ups and date changes do not reset it. Work outside the journal can cause false alarms.
 
 ## Follow an event across entries
 
@@ -144,11 +154,21 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 [在线体验](https://alloevil.github.io/workstrand/?lang=zh)中的 AI+CAD 团队最初优先做自动标注，后来转向智能审图。首批样本里有两份图纸缺少公差。
 
 1. 打开「今日关注」，对照两条优先级记录。点日期看原文和版本，点「核对」记录判断。系统不会自动撤回旧决定。
-2. 完成已过期的样本确认，试试「明天提醒」「忽略」和「稍后与已忽略 → 恢复提醒」。默认最多展示四条，优先展示过期任务和冲突。
+2. 完成已过期的样本确认，试试「明天提醒」「忽略」和「稍后与已忽略 → 恢复提醒」。默认展示四条，展开可查看全部。
 3. 输入「今天和设计部讨论了 AI+CAD，暂时放弃工艺生成，优先推进智能审图，下周约示例科技交流。」核对两项待确认决定和一项待办，保存后打开「项目记忆」。点日期回到原文，可以手动改分类。「下周」从下周一开始提醒，不推定截止日期。
 4. 公开演示仅使用虚构数据。刷新会清空改动。真实记录请使用本地版。
 
-系统识别明确指定的项目、唯一匹配的已有项目和 AI+CAD 这类复合名称。多个项目同时出现时请人工核对。近期风险覆盖七天。项目连续七天没有进展且仍有未定期待办时会提醒。负责人冲突按显式记录和有效期判断。优先级措辞改变可能误报。
+系统识别明确指定的项目、唯一匹配的已有项目和 AI+CAD 这类复合名称。多个项目同时出现时请人工核对。近期风险覆盖七天。未定期待办连续七天未更新时会提醒。负责人冲突按显式记录和有效期判断。优先级措辞改变可能误报。
+
+### 今天先做什么
+
+在「今日关注」展开复核报告，可以看到两次改期和受影响的技术评审、试点排期。打开 AI+CAD 的「项目问答」，选择「哪些事优先处理，为什么？」，搜索“试点排期”即可核对依赖原文和历次交付日期。
+
+前四条为今天到期、待催办或验收、事件冲突各预留一个位置，同分时优先覆盖不同项目。时间紧迫度最高 30 分，下游影响最高 25 分，外部承诺 15 分，阻塞或排期风险 15 分，本条反馈最高 10 分（未评价 5 分、没帮助 0 分），项目缺少进展记录 5 分。先排除已忽略、暂缓以及仍在催办冷却期的事项。
+
+- 写入 `依赖：上线 | 评审` 表示上线依赖评审。名称后可以追加 `| 开始日期 | 结束日期`，开始日生效，结束日失效。只沿同一项目中明确写出的关系查询，名称规范化后精确匹配，跳过重名的未完成任务。最多追踪四层、32 个下游名称。仅有名称也可显示影响，比较日期则要求上下游都有未完成任务和明确期限。
+- 同一事项有两次生效的延期，或上游晚于下游到期时，系统会提示核对排期。提示不计算延期概率，也不会自动改期或改变状态。
+- 项目连续 14 天没有记录进展时，在一条未完成任务上提示。从最早的未完成任务和最近一次开工、恢复、收件、验收、解决风险或完成工作中取较晚日期。会议、催办和改期不重置计时。线下有进展但没记入工作台时可能误报。
 
 ### 跨日志事件回放
 

@@ -249,3 +249,5 @@ for(const change of [{version:2},{accepted:false},{project:'Other'},{candidate:{
  assert.equal(desk([{...inferred,interpretation:{...review,...change}}]).tasks.length,0)
 }
 console.log('Colloquial statements, scoped aliases, explicit context links and reviewed model suggestions passed')
+
+require('./test_attention')

@@ -77,11 +77,9 @@ function ActionLog({w,item}:Props&{item:any}){
  </div>
 }
 
-export function FocusList({w}:Props){
- const t=w.word
- const [all,expand]=useState(false)
- const {active,hidden,top}=w.memory
- const names:Record<string,string>={
+function focusLabels(t:any):Record<string,string>{
+ return {
+  schedule:t('核对排期','Check dates'),stalled:t('核对项目进展','Check project activity'),
   today:t('今天到期','Due today'),overdue:t('已过期 · 待核对','Past due'),
   owner:t('负责人有重叠','Overlapping owners'),priority:t('优先级可能有变','Priority may have changed'),
   stale:t('决策依据已变','Evidence changed'),review:t('原决定已撤回','Decision withdrawn'),
@@ -94,15 +92,63 @@ export function FocusList({w}:Props){
   ambiguous:t('需要确认关联','Review link'),conflict:t('事件冲突','Conflicting updates'),
   staleLink:t('事件关联失效','Outdated event link'),invalid:t('日期无效','Invalid date')
  }
+}
+
+function Rationale({w,alert:a}:Props&{alert:any}){
+ const t=w.word,i=a.insight
+ const hints:string[]=[]
+ if(i?.paths.length)hints.push(t('影响 '+i.paths.length+' 项','Affects '+i.paths.length+' downstream'))
+ if(i?.inversion)hints.push(t('下游先到期','Downstream due first'))
+ if(i?.slips.length>=2)hints.push(t('已推迟 '+i.slips.length+' 次',i.slips.length+' postponements'))
+ if(i?.idle)hints.push(t('项目 '+i.idle.days+' 天未记录进展',i.idle.days+' days without recorded progress'))
+ if(a.useful!=null)hints.push(a.useful?t('你标记为有帮助','Marked helpful'):t('你标记为没帮助','Marked unhelpful'))
+ if(!hints.length)return null
+ function quote(r:any){
+  return <div className="priorityQuote">{r.v} <Evidence w={w} source={r}/></div>
+ }
+ const edges=new Set<any>()
+ for(const path of i?.paths||[])for(const edge of path.edges)edges.add(edge)
+ return <details className="priorityProof">
+  <summary>{hints.join(' · ')}</summary>
+  {i?.inversion&&<>
+   <b>{t('核对排期','Check dates')}</b>
+   <div>{t('上游预计 ','Upstream due ')}{a.source.when}{t('，下游截止 ',' · Downstream due ')}{i.inversion.when}</div>
+   {quote(i.inversion)}{i.inversion.update&&quote(i.inversion.update)}
+  </>}
+  {!!edges.size&&<>
+   <b>{t('可能受影响的工作','Potential impact')}</b>
+   <div>{i.paths.map((p:any)=>p.name).join(t('、',', '))}</div>
+   {i.limited&&<small>{t('仅显示前四层、最多 32 项。','Limited to four levels and 32 items.')}</small>}
+   {Array.from(edges).map((r:any,n:number)=><div key={n}>{quote(r)}</div>)}
+  </>}
+  {i?.slips.length>=2&&<>
+   <b>{t('建议重新确认交付时间','Reconfirm delivery dates')}</b>
+   {i.slips.map((e:any,n:number)=><div key={n}>{e.before} → {e.when}{quote(e.source)}</div>)}
+  </>}
+  {i?.idle&&<>
+   <b>{t('核对项目进展','Check project activity')}</b>
+   <div>{t('自 '+i.idle.since+' 以来未记录开工、恢复、收件或完成。','No start, resumption, receipt or completion recorded since '+i.idle.since+'.')}</div>
+   {quote(i.idle.evidence)}
+  </>}
+  {a.useful!=null&&<div>{t('反馈只调整这条提醒的排序。','Feedback adjusts only this reminder’s position.')}</div>}
+ </details>
+}
+
+export function FocusList({w}:Props){
+ const t=w.word
+ const [all,expand]=useState(false)
+ const {active,hidden,top}=w.memory
+ const names=focusLabels(t)
  function card(a:any,held=false){
   const s=a.source, x=s.x, other=a.related
-  const task=['today','tomorrow','overdue','quiet','week','review'].includes(a.type)
+  const task=['today','tomorrow','overdue','quiet','week','review','schedule','stalled'].includes(a.type)
   return <article className="attentionItem" key={a.id}>
    <div className="bar"><strong>{names[a.type]}</strong>
     {a.when&&a.type!=='quiet'&&<small>{a.when}</small>}
     <button className="memoryProject" onClick={()=>w.book(x.p,'memory')}>{x.p||t('未分类','Unassigned')} ↗</button>
    </div>
    <p>{s.v}</p><Evidence w={w} source={s}/>
+   {!held&&<Rationale w={w} alert={a}/>}
    {s.flow&&<p className="actionReason">{s.phase==='received'?t('已收件，请核对版本和内容再验收。','Check the version and contents before accepting.'):
     s.phase==='rejected'?t('等待对方重新交付。','Waiting for a replacement.'):s.flow.actor?
     (s.followed?t('上次催办 ','Last follow-up ')+s.followed+' · ':'')+
@@ -132,6 +178,9 @@ export function FocusList({w}:Props){
  return <div className="card attention" aria-label={t('今日关注','Today’s focus')}>
   <div className="row"><h2 className="grow">{t('今日关注','Today’s focus')}</h2><span className="count">{active.length}</span></div>
   <Brief w={w}/>
+  {!!active.length&&<details className="focusRules"><summary>{t('如何排序？','How is this ranked?')}</summary>
+   {t('综合期限、下游影响、交付承诺、阻塞或延期、你的反馈和项目进展。前四条尽量保留今天到期、待催办或验收、事件冲突各一条。点击提示可核对原文。','Ranked by timing, downstream impact, commitments, blockers or delays, feedback and project activity. The first four reserve space for a task due today, a delivery to check and a conflict when present. Expand hints to inspect sources.')}
+  </details>}
   {!active.length&&<p className="sub">{t('目前没有需要核对的提醒。','Nothing needs review right now.')}</p>}
   {(all?active:top).map((a:any)=>card(a))}
   {active.length>top.length&&<button className="link" onClick={()=>expand(!all)}>{all?t('收起','Show less'):t('查看全部','Show all')+' · '+active.length}</button>}
@@ -246,6 +295,7 @@ function ProjectQuestions({w,p}:Props&{p:string}){
  const t=w.word
  const [kind,choose]=useState('week'),[term,search]=useState(''),[limit,more]=useState(4)
  const questions=[
+  ['attention',t('哪些事优先处理，为什么？','What needs attention and why?')],
   ['week',t('未来七天哪些任务到期？','What is due in the next seven days?')],
   ['overdue',t('哪些任务已逾期？','What is overdue?')],
   ['tasks',t('还有哪些待办？','What is still open?')],
@@ -274,9 +324,10 @@ function ProjectQuestions({w,p}:Props&{p:string}){
   </div>
   <p className="sub" role="status">{results.length?t('匹配记录 ','Matching entries ')+results.length:t('未找到匹配依据。可调整问题或关键词。','No matching evidence. Try a different question or keyword.')}</p>
   {kind==='owners'&&w.memory.projects.get(p).owners.some((r:any,i:number,a:any[])=>r.name!==a[0].name)&&<p>{t('有多位负责人同时生效，请核对任期。','Multiple owners overlap. Check their effective dates.')}</p>}
-  {results.slice(0,limit).map(({source,state,when,related,before,changed}:any,i:number)=><div className="memoryFact" key={i}>
-   <div className="bar"><b>{names[state]}</b>{changed&&<small>{changed}</small>}{when&&<small>{before&&before+' → '}{when}</small>}<Evidence w={w} source={source}/></div>
+  {results.slice(0,limit).map(({source,state,when,related,before,changed,alert}:any,i:number)=><div className="memoryFact" key={i}>
+   <div className="bar"><b>{alert?focusLabels(t)[state]:names[state]}</b>{changed&&<small>{changed}</small>}{when&&<small>{before&&before+' → '}{when}</small>}<Evidence w={w} source={source}/></div>
    <p>{source.v}</p>
+   {alert&&<Rationale w={w} alert={alert}/>}
    {source.phase==='resumed'&&<small>{t('已恢复推进','Resumed')}</small>}
    {related&&<div className="memoryCompare"><p>{related.v}</p><Evidence w={w} source={related}/></div>}
    {source.flow&&<ActionLog w={w} item={source} key={source.workId}/>}

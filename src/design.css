@@ -460,3 +460,8 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
 .briefEntry{padding:8px 0;border-top:1px solid var(--edge);font-size:14px}
 .actionConfirm{flex-basis:100%;min-width:0}
 .actionReason{color:var(--sub)}
+.focusRules,.priorityProof{font-size:13px;line-height:1.55;margin:8px 0;color:var(--sub);overflow-wrap:anywhere}
+.priorityProof{background:var(--wash);border-radius:8px;padding:7px 10px}
+.priorityProof summary,.focusRules summary{cursor:pointer;color:var(--review);font-weight:600}
+.priorityProof b{display:block;margin:8px 0 2px;color:var(--ink)}
+.priorityQuote{margin:5px 0;padding-left:9px;border-left:2px solid var(--edge)}
