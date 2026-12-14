@@ -1,8 +1,27 @@
 """Offline smoke test. No user data, model access or SAG installation required."""
 import json, tempfile, threading, time, unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch, Mock
 import server as s
+
+@contextmanager
+def extraction_worker():
+    # Join before the temporary database and mocked model leave scope.
+    stop = threading.Event()
+    with patch.object(s, 'SIGNAL', threading.Event()):
+        s.setup()
+        thread = threading.Thread(target=s.worker, args=(stop,), daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            s.SIGNAL.set()
+            thread.join(timeout=5)
+            if thread.is_alive():
+                raise AssertionError('Extraction worker did not stop')
+
 
 def wait_result():
     for _ in range(100):
@@ -17,9 +36,9 @@ class Test(unittest.TestCase):
     def test_local(self):
         sample=dict(id='test',title='内容评审',body='待办：补齐样本。',day='2026-12-08',time='10:00',p='FAQ',wiki=False)
         reply=json.dumps(dict(summary='需补样本',todo=['补齐样本','凭空猜测']))
-        with tempfile.TemporaryDirectory() as root,patch.object(s,'DATA',Path(root)),patch.object(s,'AUTO',True),patch.object(s,'chat',side_effect=[reply,TimeoutError(),reply]):
-            s.setup()
-            threading.Thread(target=s.worker,daemon=True).start()
+        with tempfile.TemporaryDirectory() as root, patch.object(s, 'DATA', Path(root)), \
+             patch.object(s, 'AUTO', True), patch.object(s, 'chat', side_effect=[reply, TimeoutError(), reply]), \
+             extraction_worker():
             a=s.update(dict(rows=[sample],rev=0))
             self.assertEqual(a['pending'],1)
             self.assertIsNone(s.update(dict(rows=[],rev=0)))

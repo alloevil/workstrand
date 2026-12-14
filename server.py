@@ -146,12 +146,14 @@ def extract(x):
         result[field]=list(dict.fromkeys(v.strip() for v in k.get(field,[]) if isinstance(v,str) and v.strip() and v.strip() in record))[:20]
     return result
 
-def worker():
+def worker(stop=None):
     if not AUTO:
         return
     while True:
         SIGNAL.wait()
         SIGNAL.clear()
+        if stop is not None and stop.is_set():
+            return
         while True:
             with db() as c:
                 row=c.execute("SELECT id,digest,raw FROM notes WHERE status='pending' ORDER BY pos LIMIT 1").fetchone()
