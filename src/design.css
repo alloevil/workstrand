@@ -336,3 +336,28 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
 .peopleDesk .audit,.peopleDesk .card{overflow-wrap:anywhere}
 .peopleDesk .link{flex-shrink:0}
 .groupReview textarea{background:var(--surface);margin:12px 0;width:100%;padding:10px;border:1px solid var(--edge);color:var(--ink);border-radius:8px}
+
+/* First entry uses the regular composer, including its existing draft and save path. */
+.journal .firstEntry{margin:0 0 16px;padding:22px 24px;border:1px solid var(--edge);border-radius:16px;background:linear-gradient(118deg,var(--tint),var(--tint-end));max-width:none}
+.firstEntry h2{font-size:22px;letter-spacing:-.02em}
+.firstEntry p,.entryGuide p,.firstTip{color:var(--sub);font-size:14px;line-height:1.7}
+.firstEntry p{margin:6px 0 15px;max-width:56ch}
+.firstEntry .bar{gap:6px 12px}
+.firstEntry .link{white-space:normal;text-align:left}
+.entryGuide>div{margin:16px 0;padding-left:12px;border-left:3px solid var(--focus)}
+.entryGuide>div:nth-of-type(2){border-color:var(--ai)}
+.entryGuide>div:last-of-type{border-color:var(--sun)}
+.entryGuide b{color:var(--ink);font-size:15px}
+.entryGuide p{margin:3px 0}
+.entryGuide small,.firstStorage{color:var(--sub)}
+.firstTip{font-size:13px;margin:4px 0 18px}
+.firstLinks{background:var(--tint);padding:9px 14px;border-radius:12px;margin:0 0 14px;font-size:14px}
+.writing .firstEntry,.writing .firstLinks,.writing .firstTip{display:none}
+@media(max-width:740px){
+ .journal .firstEntry{padding:14px 16px;margin-bottom:10px}
+ .firstEntry h2{font-size:19px}
+ .firstEntry p{margin-bottom:8px}
+ .firstEntry .bar{gap:4px}
+ .firstEntry .link{padding-inline:5px}
+ .firstStorage{display:none}
+}

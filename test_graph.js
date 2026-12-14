@@ -61,3 +61,20 @@ for (const lang of ['zh','en']){
  ctx.turnPeriod(1);assert.equal(ctx.day,'2024-03-01')
  console.log(lang,'period tests OK')
 }
+
+// Exercise the actual first-entry example embedded in each generated language.
+for (const lang of ['zh','en']) {
+ const script=html.split('id="'+lang+'-app">')[1].split('</script>')[0]
+ const fill=script.slice(script.indexOf('function fillExample()'),script.indexOf('function follow(id)'))
+ const guess=script.slice(script.indexOf('function guess(t)'),script.indexOf('function pendingTasks'))
+ const ctx={draft:'',project:'',linked:'',projects:()=>[],word:(zh,en)=>lang==='zh'?zh:en,
+  $:()=>({focus(){},dispatchEvent(){}}),remember(){},Event:class {}}
+ vm.runInNewContext(fs.readFileSync('src/ontology.js','utf8')+'\n'+guess+fill,ctx)
+ ctx.fillExample()
+ assert.equal(ctx.guess(ctx.draft),lang==='zh'?'网站改版':'Redesign')
+ const [title,...lines]=ctx.draft.split('\n')
+ assert.deepEqual([...ctx.extract({title,body:lines.join('\n')}).items.map(o=>o.k)],['decision','todo'])
+ ctx.draft='draft in progress'
+ ctx.fillExample()
+ assert.equal(ctx.draft,'draft in progress')
+}

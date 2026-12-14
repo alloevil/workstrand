@@ -4,7 +4,7 @@ function validLinks(events){
   Array.isArray(e.refs)&&e.refs.length===2&&e.refs.every(r=>r&&typeof r.id==='string'&&/^[a-zA-Z0-9-]+$/.test(r.id)&&
    typeof r.quote==='string'&&r.quote.length<=240&&typeof r.p==='string'&&Number.isSafeInteger(r.version)&&r.version>0&&['risk','insight'].includes(r.kind)))
 }
-function workTitle(){return word('Workstrand · 事脉','Workstrand · Work log')}
+function workTitle(){return word('Workstrand 事脉 · 本地工作日志与决策追踪','Workstrand · Local-first work journal and decision log')}
 // Boundary between the plain JS editor and React views. No note content in HTML attributes.
 label.push(word('决策中心','Decisions'),word('项目总览','Overview'))
 label.push(word('产品进度','Progress'))

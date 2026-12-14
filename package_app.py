@@ -18,6 +18,8 @@ entries = [
     'src/bridge.js','src/ui.tsx','src/ui.bundle.js','start-plus.bat','start-plus.sh',
     'enhanced.py','intelligence.py','memory_engine.py','probe.py','office.py','mcp_server.py',
     'test_upgrade.py','requirements-plus.txt','windows.lock','Dockerfile','.dockerignore','compose.yaml',
+    'GUIDE.md','GUIDE.en.md','docs/images/start-zh.png','docs/images/start-en.png',
+    'docs/images/decision-zh.png','docs/images/decision-en.png',
     'README.md','README.en.md','ARCHITECTURE.md','.gitignore',
     'start.bat','settings.bat','start.sh','Start.command','settings.sh',
     'build.py','package_app.py','test_desk.py','test_graph.js',

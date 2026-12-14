@@ -103,7 +103,7 @@ function workspace(w:Host){
   </div>
  }
  function Evolution({p,setP}:{p:string,setP:(p:string)=>void}){
-  const [q,search]=useState(''),[focus,choose]=useState(''),[since,start]=useState(''),[until,end]=useState('')
+  const [q,search]=useState(''),[focus,choose]=useState(w.practice&&w.args.firstDecision&&w.get('trial-a')?'trial-a':''),[since,start]=useState(''),[until,end]=useState('')
   const all=events(pick(p),w.extract,w.decisionStatus)
   const chain=new Set<string>()
   if(focus){
