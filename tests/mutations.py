@@ -5,9 +5,10 @@ import sys
 import tempfile
 import zipfile
 
-TESTS={'events':['node','tests/test_events.js'],'attention':['node','tests/test_attention.js'],
+TESTS={'schedule':['node','tests/schedules.js'],'events':['node','tests/test_events.js'],'attention':['node','tests/test_attention.js'],
        'storage':['node','tests/test_browser_writes.js'],'db':[sys.executable,'-m','tests.resilience']}
 CASES=[
+ ('schedule','bridge.js','const older=saved.unified?[]:', 'const older=false?[]:'),
  ('events','events.js','[x.p,!!x.demo,risk,object]','[!!x.demo,risk,object]'),
  ('events','events.js','[x.p,!!x.demo,risk,object]','[x.p,risk,object]'),
  ('events','events.js',"if(type==='reopened'||type==='returned')item.when=''","if(type==='returned')item.when=''"),
@@ -44,7 +45,7 @@ def run():
             assert src.count(old)==1,old
             try:
                 target.write_text(src.replace(old,new),'utf8')
-                if test in ('storage','db'):
+                if test in ('storage','db','schedule'):
                     build()
                 result=execute(TESTS[test])
                 assert result.returncode and 'AssertionError' in result.stdout and (

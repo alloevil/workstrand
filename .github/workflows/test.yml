@@ -46,6 +46,7 @@ jobs:
       - run: python -m tests.coverage_map
       - run: python -m tests.model_grounding
       - run: python -m tests.resilience
+      - run: node tests/schedules.js
       - run: node tests/volume.js
       - run: python -m tests.state_model
       - name: Storage endurance and mutation checks
@@ -116,6 +117,14 @@ jobs:
           mv dist/qa dist/first
           python -m tests.browser_qa --seed 1214 --steps 60
       - uses: actions/upload-artifact@v4
+        with:
+          name: proof-${{ matrix.engine }}-${{ matrix.seed }}
+          path: |
+            dist/qa/result.json
+            dist/first/result.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: browser-${{ matrix.engine }}-${{ matrix.seed }}
@@ -125,8 +134,49 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m scripts.package_app
+      - run: python -m scripts.build_demo
+      - run: python -m pip install -r tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m tests.upgrade_browser
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-load-visual
+          path: dist/upgrade/
+          retention-days: 7
+          if-no-files-found: error
+
+  evidence:
+    needs: browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m scripts.build_demo
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: proof-*
+          path: reports
+      - run: python -m tests.evidence reports
+
   release:
-    needs: [test, browser]
+    needs: [test, browser, evidence, upgrade]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'alloevil/workstrand'
     runs-on: ubuntu-latest
     permissions:

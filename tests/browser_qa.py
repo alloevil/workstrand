@@ -7,6 +7,8 @@ from pathlib import Path
 import random
 import tempfile
 import zipfile
+from tests import dialog_checks
+from tests.coverage_map import validate_browser
 from playwright.sync_api import expect, sync_playwright
 
 PAGES=['工作台','每日简报','历史回顾','项目总览','决策中心','知识专题','Wiki 文档','Agent 助手','项目知识','产品进度']
@@ -215,6 +217,17 @@ def journeys(p):
     assert p.evaluate('data.filter(x=>x.wiki).length')==2
 
 
+    click(p,'关联 Wiki')
+    p.locator('#modal button').filter(has_text='Guide').first.click()
+    enter(p,'Linked note')
+    p.reload()
+    expect(p.locator('#note')).to_be_visible()
+    assert p.evaluate('''() => {
+        const doc=data.find(x=>x.wiki&&x.title.includes('Guide'))
+        return !!doc && data.find(x=>x.title==='Linked note')?.link===doc.id
+    }''')
+
+
 def migration(p):
     """Replay both commit boundaries, storage denial and a quota failure."""
     for committed in (False, True):
@@ -297,7 +310,7 @@ def compare_pixels(context, images):
         canvas.close()
 
 
-def demo(p,url,rng,log,expected):
+def demo(p,url,rng,log,expected,pages):
     requests=[]
     p.on('request',lambda r:requests.append(r.url) if r.url!=url else None)
     response=p.goto(url)
@@ -340,6 +353,7 @@ def demo(p,url,rng,log,expected):
             expect(p.locator('#side button[aria-current=page]')).to_contain_text(label)
             assert p.evaluate('document.documentElement.scrollWidth<=innerWidth+1'),(width,label)
             expect(p.locator('main').get_by_role('button',name='',exact=True)).to_have_count(0)
+            pages.append([width,p.locator('body').get_attribute('data-page'),label])
             p.screenshot(path=QA/f'{width}-{PAGES.index(label)}.png')
     # Compare repeat renders in the same environment, excluding hover and caret.
     if p.context.browser.browser_type.name=='chromium':
@@ -360,7 +374,8 @@ def demo(p,url,rng,log,expected):
 def run(args):
     QA.mkdir(parents=True,exist_ok=True)
     (QA/"failure.png").unlink(missing_ok=True)
-    report=dict(seed=args.seed,engine=args.engine,workspace=[],demo=[],errors=[],ok=False)
+    report=dict(seed=args.seed,engine=args.engine,workspace=[],demo=[],errors=[],ok=False,
+                pages=[],dialogs={},commit=os.getenv('GITHUB_SHA'),run=os.getenv('GITHUB_RUN_ID'))
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         options={}
         if args.engine=='chromium' and os.getenv('CHROMIUM_PATH'):
@@ -370,6 +385,25 @@ def run(args):
         ctx.set_default_timeout(10000)
         ctx.tracing.start(screenshots=True,snapshots=True)
         ctx.on('page',lambda page:page.on('pageerror',lambda e:report['errors'].append(str(e))))
+        observed=set()
+        def collect(msg):
+            if msg.text.startswith('ws-dialog:'):
+                observed.add(msg.text.split(':',1)[1])
+        def checked(name,func,*params):
+            observed.clear()
+            func(*params)
+            report['dialogs'][name]=sorted(observed)
+        if not args.published:
+            ctx.on('console',collect)
+            ctx.add_init_script("""addEventListener('load',()=>{
+              if(typeof openDialog!=='function')return
+              const show=openDialog
+              openDialog=function(kind,...args){
+                const result=show.call(this,kind,...args)
+                if(document.querySelector('#modal[open]')) console.info('ws-dialog:'+kind)
+                return result
+              }
+            })""")
         def page():
             p=ctx.new_page()
             p.clock.set_fixed_time('2026-12-14T02:00:00Z')
@@ -386,22 +420,29 @@ def run(args):
                 p.goto('http://127.0.0.1:8877/')
                 expect(p.locator('#note')).to_be_visible()
                 regressions(p,args.engine)
-                journeys(p)
+                checked('journeys',journeys,p)
                 migration(p)
+                p.close()
+                p=page()
+                checked('capture',dialog_checks.capture,p,file,click,enter,NOTE)
+                p.close()
+                p=page()
+                checked('reports',dialog_checks.reports,p,file,click)
                 p.close()
                 p=page()
                 second=file.with_name('trial.html')
                 second.write_bytes(file.read_bytes())
                 p.goto(second.as_uri())
                 expect(p.locator('#note')).to_be_visible()
-                exercise(p,random.Random(args.seed),args.steps,report['workspace'])
+                checked('exercise',exercise,p,random.Random(args.seed),args.steps,report['workspace'])
                 p.close()
                 p=page()
             file=Path(args.published or 'dist/demo/index.html')
             url='https://alloevil.github.io/workstrand/' if args.published else file.resolve().as_uri()
             report['sample']=hashlib.sha256(file.read_bytes()).hexdigest()
-            demo(p,url+'?lang=zh',random.Random(args.seed),report['demo'],file.read_bytes())
+            demo(p,url+'?lang=zh',random.Random(args.seed),report['demo'],file.read_bytes(),report['pages'])
             assert not report['errors'], report['errors']
+            validate_browser(report,args.engine,args.seed,args.steps,published=bool(args.published))
             report['ok']=True
         finally:
             (QA/'result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
