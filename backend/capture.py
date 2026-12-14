@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+from . import events
 
 _policy = json.loads(Path(__file__).with_name('capture.json').read_text(encoding='utf-8'))
 def _compile(spec):
@@ -16,7 +17,7 @@ def _kind(patterns, text):
     return next((k for k, pattern in patterns.items() if pattern.search(text)), '')
 
 
-def evidence(row):
+def evidence(row, updates=None):
     """Yield (quote, type, origin). An ignored quote remains available for correction."""
     corrections = {c['text']: c['kind'] for c in row.get('corrections') or []}
     reviewed = {r['quote'] for r in row.get('decisions') or []}
@@ -33,13 +34,19 @@ def evidence(row):
             if not sentence:
                 continue
             # Preserve previously reviewed, corrected or completed sentence keys.
-            units = [sentence] if sentence in locked or _kind(_labels, sentence) or sentence.endswith(('?', '？')) else _patterns['clause'].split(sentence)
+            units = [sentence] if (
+                sentence in locked or events.uncertain(sentence) or events.conditional.search(sentence)
+                or _kind(_labels, sentence) or sentence.endswith(('?', '？'))
+            ) else _patterns['clause'].split(sentence)
             for part in units:
                 text = part.strip()
                 if not text:
                     continue
                 if text in corrections:
                     yield text, corrections[text], 'user'
+                elif text not in locked and not _patterns['relation'].match(text) and (update := events.parse(text)):
+                    if updates is not None:
+                        updates[text] = update
                 elif _patterns['exclude'].search(text):
                     yield text, '', 'rule'
                 elif text in reviewed:

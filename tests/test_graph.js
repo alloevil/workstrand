@@ -1,10 +1,11 @@
 // Run after python build.py. Tests pure domain functions in both languages.
 const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict')
+const {makeEventEngine}=require('../src/events')
 const html=fs.readFileSync('dist/index.html','utf8')
 for(const lang of ['en','zh']){
  const code=html.split('id="'+lang+'-app">')[1].split('</script>')[0]
  const source=fs.readFileSync('src/ontology.js','utf8')
- const ctx={workstrandCapture:require('../backend/capture.json')}
+ const ctx={makeEventEngine,workstrandCapture:require('../backend/capture.json')}
  vm.runInNewContext(source,ctx)
  let note={id:'n1',title:'评审 @甲',body:'决定先试验。TODO: Call @EditorA. Risk: Delay.',p:'P'}
  const info=ctx.extract(note)
@@ -39,7 +40,7 @@ for (const lang of ['zh','en']){
   {day:'2024-03-01',p:'B',title:'exclude'}]
  const ctx={modelButton:()=>"",location:{},english:lang==='en',uiLocale:lang==='en'?'en-US':'zh-CN',day:'2024-02-29',
   logs:()=>rows,projects:()=>['A','B'],extract:()=>({items:[]}),tag:()=>'',demo:()=>'',chips:()=>'',color:()=>'blue',esc:x=>x,i:x=>x,B:(s,f,c)=>'<button class="'+c+'">'+s+'</button>',
-  center:{},rail:{},heading:{},local:false,practice:false,pendingTasks:()=>[],nameOf:x=>x,
+  center:{},rail:{},heading:{},local:false,practice:false,replayEvents:()=>({extract:()=>({items:[]})}),pendingTasks:()=>[],nameOf:x=>x,
   remember(){},recall(){},modal:{close(){}},nav(){},run:(q,list,txt)=>{ctx.report=txt}}
  vm.createContext(ctx)
  vm.runInContext(dates+'\n'+app,ctx)
@@ -67,7 +68,7 @@ for (const lang of ['zh','en']) {
  const script=html.split('id="'+lang+'-app">')[1].split('</script>')[0]
  const fill=script.slice(script.indexOf('function fillExample()'),script.indexOf('function follow(id)'))
  const guess=script.slice(script.indexOf('function guess(t)'),script.indexOf('function pendingTasks'))
- const ctx={workstrandCapture:require('../backend/capture.json'),draft:'',project:'',linked:'',projects:()=>[],word:(zh,en)=>lang==='zh'?zh:en,
+ const ctx={makeEventEngine,workstrandCapture:require('../backend/capture.json'),draft:'',project:'',linked:'',projects:()=>[],word:(zh,en)=>lang==='zh'?zh:en,
   $:()=>({focus(){},dispatchEvent(){}}),remember(){},Event:class {}}
  vm.runInNewContext(fs.readFileSync('src/ontology.js','utf8')+'\n'+guess+fill,ctx)
  ctx.fillExample()

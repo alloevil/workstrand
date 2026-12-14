@@ -33,6 +33,7 @@ jobs:
       - run: node tests/test_links.mjs
       - run: node tests/test_curation.mjs
       - run: node tests/test_memory.js
+      - run: node tests/test_events.js
       - run: node scripts/evaluate_memory.mjs
       - run: python -m tests.test_capture
       - run: python -m scripts.package_app

@@ -1,6 +1,6 @@
 {
   "sentence": "[\\n。！；;]|(?<=[.!?])\\s+",
-  "clause": "[，,]\\s*(?=(?:暂时放弃|优先推进|暂缓|改为|决定|确定采用|计划|下一步|明天|后天|下周|周[一二三四五六日]|今天要|需要|请|待办|风险|已完成|无需|不需要|we (?:postponed|prioritized|switched to|will|decided|agreed|chose)|we'll|tomorrow|next week|by (?:mon|tue|wed|thu|fri|sat|sun)|follow up|todo:|risk:))",
+  "clause": "[，,]\\s*(?=(?:[^，,。]{2,30}?(?:已提交|已完成|已解决|提前提交|延期至|推迟到|改为|重新开启)|暂时放弃|优先推进|暂缓|改为|决定|确定采用|计划|下一步|明天|后天|下周|周[一二三四五六日]|今天要|需要|请|待办|风险|已完成|无需|不需要|we (?:postponed|prioritized|switched to|will|decided|agreed|chose)|we'll|tomorrow|next week|by (?:mon|tue|wed|thu|fri|sat|sun)|follow up|todo:|risk:))",
   "relation": "^(?:关系|關係|relation|依赖|依賴|depends on|负责人|負責人|owner|归属|team|阶段|階段|phase)\\s*[:：]",
   "exclude": "尚未确定|没必要|不再需要|尚未达成一致|暂不决定|还没确定|未作决定|计划已取消|已跟进|已提交|已交付|\\b(?:we (?:didn't|haven't) (?:decide|agree)|we will not|we won't|we don't need to|no longer need to|undecided|resolved|completed)\\b|尚未决定|还没决定|未确定|未决定|没有决定|没决定|未达成一致|尚无结论|无需|不需要|不用再|是否|考虑是否|已取消|已经完成|已完成|已解决|尚在讨论|[？?]$|^(?:[-*]\\s*)?\\[x\\]|\\b(?:not (?:yet )?decided|no decision|no action|no need|not required|already completed|did not decide|haven't decided|still discussing|cancelled|canceled)\\b|^(?:completed|done)\\b",
   "labels": {
@@ -11,8 +11,91 @@
   },
   "signals": {
     "decision": "决定|决策|敲定|确定采用|达成一致|结论|最终采用|确认采用|明确采用|定为|同意采用|优先推进|暂时放弃|暂缓|改为|\\b(?:decided|agreed to|we chose|we agreed|we switched to|we postponed|we prioritized)\\b",
-    "risk": "风险|阻塞|卡点|未解决|延期|问题[:：]|瓶颈|\\b(?:risk|blocked|blocker|delay)\\b",
-    "todo": "^把[^，。！？]{1,30}(?:发给|交给|提交给)|待办|承诺|答应|截止|下一步|跟进|计划(?!书|表)|需要|明天|下周|后天|周[一二三四五六日](?:前|要|联系|约|复测|确认|提交|交付|完成)|\\b(?:to[- ]?do|next step|follow up|promised to|due by|we need to|we will|we'll|i will|i'll|i need to|please (?:send|review|call|check))\\b",
+    "risk": "^(?:#[^\\s，,。]+\\s+)?由于.{1,30}不足$|风险|阻塞|卡点|未解决|延期|问题[:：]|瓶颈|\\b(?:risk|blocked|blocker|delay)\\b",
+    "todo": "^把[^，。！？]{1,30}(?:发给|交给|提交给)|待办|承诺|答应|截止|下一步|跟进|计划(?!书|表)|需要|明天|下周|后天|周[一二三四五六日](?:之前|前|要|联系|约|复测|确认|提交|交付|完成)|\\b(?:to[- ]?do|next step|follow up|promised to|due by|we need to|we will|we'll|i will|i'll|i need to|please (?:send|review|call|check))\\b",
     "insight": "经验|教训|复盘|注意事项|解决方案|根因|心得|踩坑|\\b(?:lesson|insight|learned|root cause)\\b"
+  },
+  "events": {
+    "conditional": "如果|假如|倘若|若是|^若|一旦|前提是|除非|等.{1,20}(?:后|再)|\\b(?:if|unless|provided that|once)\\b",
+    "guard": "尚不|暂不|还不能|未提交|未解决|未完成|并不|不要|从未|不再|(?:暂|仍)?未(?:被)?(?:取消|重启)|未曾|尚未|并未|还未|未能|还没|没有|并非|是否|不确定|假设|预计|可能|打算|建议|考虑|希望|[？?]|(?:没|未|不)(?:完成|提交|解决|确认|取消|延期)|\\b(?:maybe|not|might|may|would|could|planned|suggested|proposed|should|hasn.t|didn.t|wasn.t)\\b",
+    "date": "(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|明天|后天|今天|(?:这|下|本)?周[一二三四五六日天]|today|tomorrow|(?:(?:next|this) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))",
+    "verb": "(?:提交|交付|发送|整理|复测|复核|确认|联系|通知|审核|检查|完成|submit|send|check|review|deliver|test|call|finish)",
+    "prefix": "^(?:#[^\\s，,。]+\\s+)?(?:[-*]\\s*)?(?:由于|(?:待办|任务|风险|todo|task|risk)\\s*[:：]|\\[ \\])?\\s*",
+    "lead": "^(?:(?:我会|我将|需要|请|计划|我们|我|已|已经|原定|今天|本次)|(?:i will|we will|we need to|please|we|i|the)\\s+)*",
+    "article": "^(?:the |a |an |把|将)",
+    "past": {
+      "submitted": "submit",
+      "sent": "send",
+      "checked": "check",
+      "reviewed": "review",
+      "delivered": "deliver",
+      "tested": "test",
+      "called": "call",
+      "finished": "finish"
+    },
+    "rules": [
+      [
+        "rescheduled",
+        "^(?:由于[^，,]{1,40}[，,]\\s*)?(?:原定<date>)?(.{2,80}?)(?:已)?(?:延期至|推迟到|推迟至|改为|改到|调整至)(<date>)(<verb>)?$",
+        "object-date-verb"
+      ],
+      [
+        "rescheduled",
+        "^(.{2,80}?) (?:was |is |has been )?(?:rescheduled|postponed|moved) (?:to|until|for) (<date>)$",
+        "object-date-verb"
+      ],
+      [
+        "resolved",
+        "^(.{2,40}?)(?:已经|已)补齐$",
+        "shortage"
+      ],
+      [
+        "resolved",
+        "^(.{2,80}?)(?:的问题|的风险)?(?:已|已经)(?:解决|解除|消除)$",
+        "object"
+      ],
+      [
+        "resolved",
+        "^(.{2,80}?) (?:was |is |has been )?resolved$",
+        "object"
+      ],
+      [
+        "resolved",
+        "^(?:风险已解除|已解决|resolved)\\s*[:：]\\s*(.{2,80})$",
+        "object"
+      ],
+      [
+        "cancelled",
+        "^(.{2,80}?)(?:(?:已|已经)取消| (?:was |is |has been )?cancell?ed)$",
+        "object"
+      ],
+      [
+        "reopened",
+        "^(.{2,80}?)(?:重新开启|重新打开| (?:was |is |has been )?reopened)$",
+        "object"
+      ],
+      [
+        "completed",
+        "^(.{2,80}?)(?:已经|已|提前)(?:提前)?(<verb>)(?:了)?$",
+        "object-verb"
+      ],
+      [
+        "completed",
+        "^(?:已经|已|提前)(?:提前)?(<verb>)(?:了)?(.{2,80})$",
+        "verb-object"
+      ],
+      [
+        "completed",
+        "^(.{2,80}?) (?:was |is |has been )?(completed|<past>)$",
+        "object-verb"
+      ],
+      [
+        "completed",
+        "^(?:(?:we|i) (?:have )?)?(completed|<past>) (.{2,80})$",
+        "verb-object"
+      ]
+    ],
+    "uncertain": "听说|据说|据传|传闻|传言|听闻|待核实|待确认|未经证实|未核实|未确认|尚待确认|还没确认|请(?:帮忙)?(?:确认|核实)|消息不实|并不属实|不属实|不确定|无法确认|存疑|误报|谣言|可能|疑似|或许|假设|预计|是否|没有证据|并非|\\b(?:reportedly|allegedly|unconfirmed|unverified|rumou?rs?|not confirmed|not verified|i heard|please (?:check|confirm|verify)|might|may have|possibly|supposedly|unclear)\\b",
+    "changeCue": "已(?:经)?(?:提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前提交|延期至|改为|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|postponed|rescheduled|reopened|cancell?ed|reviewed|tested|called|finished)\\b"
   }
 }

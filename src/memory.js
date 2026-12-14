@@ -1,6 +1,8 @@
 // Rebuild from live, scoped notes. No reminder or summary can overwrite a source.
 function workMemory(rows, today, domain) {
- const {extract, dueDate, relativeDay, status}=domain
+ const {dueDate,relativeDay,status}=domain
+ const view=domain.view||(typeof module!=='undefined'?require('./ontology').replayEvents:replayEvents)(rows,today)
+ const {extract}=view
  const projects=new Map(), alerts=[], active=[], hidden=[]
  const notes=rows.filter(x=>!x.wiki&&x.day<=today).sort((a,b)=>(b.day+b.time).localeCompare(a.day+a.time))
  const version=x=>1+(x.versions?.length||0)
@@ -16,7 +18,7 @@ function workMemory(rows, today, domain) {
   alerts.push(item)
  }
  for(const x of notes){
-  if(!projects.has(x.p))projects.set(x.p,{name:x.p,notes:[],decisions:[],tasks:[],risks:[],changes:[],people:new Set(),organizations:new Set(),owners:[],priorities:[]})
+  if(!projects.has(x.p))projects.set(x.p,{name:x.p,notes:[],events:[],decisions:[],tasks:[],risks:[],changes:[],people:new Set(),organizations:new Set(),owners:[],priorities:[]})
   const p=projects.get(x.p), info=extract(x)
   p.notes.push(x)
   for(const person of info.people)p.people.add(person)
@@ -41,15 +43,17 @@ function workMemory(rows, today, domain) {
     if(focus&&focus[1].trim())p.priorities.push({...decision,name:focus[1].trim().toLowerCase()})
    }
    if(o.k==='todo'&&!o.done){
-    const when=dueDate(o.v,x.day)
-    const nextWeek=!when&&/下周|下週|\bnext week\b/i.test(o.v)
+    const when=o.when??dueDate(o.v,x.day)
+    const nextWeek=o.when===undefined&&!when&&/下周|下週|\bnext week\b/i.test(o.v)
     const start=nextWeek?relativeDay(x.day,7-(new Date(x.day+'T12:00:00Z').getUTCDay()+6)%7):''
-    p.tasks.push({...source,when,start})
+    p.tasks.push({...source,when,start,update:o.update})
    }
-   if(o.k==='risk'&&state!=='withdrawn')p.risks.push(source)
+   if(o.k==='risk'&&!o.done&&state!=='withdrawn')p.risks.push(source)
   })
  }
+ for(const event of view.events)projects.get(event.source.x.p).events.push(event)
  for(const p of projects.values()){
+  p.events.reverse()
   const latest=p.notes[0]
   const excerpt=x=>[x.title,x.body].filter(Boolean).join('\n').slice(0,240)
   p.latest=ref(latest,excerpt(latest))
@@ -68,7 +72,7 @@ function workMemory(rows, today, domain) {
   for(const task of p.tasks){
    const prior=old.get(task.x.parent)
    if(prior){add('review',0,task,prior);continue}
-   if(task.when&&task.when<=today)add(task.when===today?'today':'overdue',task.when===today?2:0,task,null,task.when)
+   if(task.when&&task.when<=today)add(task.when===today?'today':'overdue',task.when===today?2:0,task,task.update,task.when)
    else if(task.start&&today>=task.start)add('week',3,task,null,task.start)
    else if(p.name&&!task.when&&!task.start&&latest.day<=relativeDay(today,-7))add('quiet',4,task,null,latest.day)
   }

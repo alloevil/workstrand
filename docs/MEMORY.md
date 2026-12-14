@@ -11,6 +11,26 @@ Open **Project memory** on the demo home page. The fictional AI+CAD team origina
 
 The app matches an explicit project, a unique known name or a compound name like AI+CAD. Check ambiguous matches manually. A bare “next week” opens a follow-up window on Monday without asserting an exact deadline. Recent risks cover seven days. Quiet projects need both an open undated task and seven days without updates. Owner overlap uses explicit Owner lines with optional start and exclusive end dates. Priority comparisons flag wording changes for review. Synonyms can create false alarms.
 
+## Follow an event across entries
+
+In a local workspace, save these separately in the same project on Monday, Tuesday and Wednesday. Keep the project tag on each entry.
+
+| Day | Entry | Expected change |
+| --- | --- | --- |
+| Monday | #Pilot We will submit the report tomorrow. Risk: Shortage. | One task due Tuesday and one open risk |
+| Tuesday | #Pilot The report was moved to Friday. | Friday replaces Tuesday |
+| Wednesday | #Pilot Shortage resolved. The report was submitted. | Both reminders clear. The report was two days early |
+
+Open **Project memory → Event history** to inspect both sources. **Ignore event** and **Restore event** recalculate the result. Cancellation and reopening work the same way. A checked task stays closed until you undo the manual check. A conditional note like “If approved, we will submit the report tomorrow” is held out of reminders. Record a definite commitment once its condition is met.
+
+The offline engine replays the current entries in time order through today when notes or the day change. Edits and deletions change the replay. This is a projection over the remaining notes, with no independent permanent event log. Unassigned entries cannot close tasks. An explicit follow-up narrows the search to its parent. The engine uses a limited set of English and Chinese forms and compares normalized subjects and actions. Shortened names and multiple candidates require review. **Confirm link** pins a source revision and span. Check the link again after editing the source. Review actions remain local to the workspace.
+
+The Python ontology report includes events, risks, and the effective task status. A cancelled task is closed with state cancelled. For a reschedule, the task's when field holds the revised date. The event's before and when fields show the two dates. Positive daysEarly counts calendar days before the effective deadline. Each event reports its source and match status. Run `node tests/test_events.js` and `python -m tests.test_capture` to check replay and parity. The 900-note scenario tests ten scripted projects over 90 days. It measures state consistency on repeated patterns only.
+
+## What can change a task
+
+A statement such as “Reportedly, the report was submitted” remains unverified. When a task recurs under the same name, a completed instance does not compete with a single open instance. Reopening clears the old due date until the next explicit reschedule. Project, date and note filters apply before replay for Agent and report inputs. The optional SAG directory is not queried under any of these filters.
+
 ## Reproduce the evaluation
 
 Run from a source checkout with Node 22 or later. No network or model required.
@@ -53,6 +73,22 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 4. 公开演示仅使用虚构数据。刷新会清空改动。真实记录请使用本地版。
 
 系统识别明确指定的项目、唯一匹配的已有项目和 AI+CAD 这类复合名称。多个项目同时出现时请人工核对。近期风险覆盖七天。项目连续七天没有进展且仍有未定期待办时会提醒。负责人冲突按显式记录和有效期判断。优先级措辞改变可能误报。
+
+### 跨日志事件回放
+
+在本地工作区分三次保存以下日志。每条使用同一个项目，时间按先后排列。
+
+| 日期 | 日志 | 预期结果 |
+| --- | --- | --- |
+| 周一 | #试点 明天提交智能审图方案。 | 周二到期 |
+| 周二 | #试点 由于样本不足，智能审图方案延期至周五。 | 日期改到周五，新增样本不足风险 |
+| 周三 | #试点 样本已经补齐，智能审图方案提前提交了。 | 风险解除，任务提前两天完成 |
+
+在「项目记忆 → 事件记录」查看原任务和变更原文。可忽略事件或恢复，修改、删除日志后会根据剩余记录重新计算。手动勾选的完成状态优先。取消和重新开启也有记录。
+
+引擎按日期、时间和创建顺序回放当前版本，未分类的日志不会自动关闭任务。只处理有限的中英文句式，出现简称或多个候选时需要确认关联。原记录版本变更后，该确认失效。条件句暂时保留，条件满足后需明确记录行动。没有另存一份永久事件日志。90 天、10 个项目、900 条记录的自动测试验证固定模式下的状态一致性。
+
+“听说，报告已提交”会标为待核实。同名任务重复出现时，已完成的任务不参与新的完成匹配。重开时清除旧期限，等待新日期。助手和报告先限定范围再计算状态。指定项目、日期或记录 ID 后不会调用独立 SAG 目录。
 
 **如何解读评测**　上表来自连续 30 天、每天一条的中英文虚构记录。初始给定三个已知项目名。决定命中 17/17，待办命中 15/16，漏掉了 11 月 27 日的一条隐含请求。优先级变化仅比较两条记录的日期。原文可追溯仅说明引文存在。样本参与了开发，结果只适合回归检查。
 

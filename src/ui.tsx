@@ -449,7 +449,7 @@ function workspace(w:Host){
  function Overview(){
   const [p,setP]=useState(w.args.project??'*'),[year,shift]=useState(+w.today.slice(0,4))
   const all=pick(p),notes=all.filter(x=>x.day.startsWith(year+'-')),facts=asFacts(notes)
-  const todo=facts.filter(r=>r.o.k==='todo'&&!r.o.done),risks=facts.filter(r=>r.o.k==='risk')
+  const todo=facts.filter(r=>r.o.k==='todo'&&!r.o.done),risks=facts.filter(r=>r.o.k==='risk'&&!r.o.done)
   const count=new Map<string,number>()
   for(const x of notes)count.set(x.day,(count.get(x.day)||0)+1)
   const first=new Date(year,0,1,12),offset=(first.getDay()+6)%7
@@ -490,6 +490,8 @@ function workspace(w:Host){
   const [p,setP]=useState(w.args.project??'*'),[start,from]=useState(w.args.start||''),[end,to]=useState(w.args.end||'')
   const [role,select]=useState<string>(w.args.role||'research'),[q,type]=useState(w.args.q||''),[use,ai]=useState(!!w.args.use&&w.model),[semantic,embed]=useState(false)
   const [sag,setSag]=useState(false)
+  const restricted=p!=='*'||!!start||!!end
+  useEffect(()=>{if(restricted)setSag(false)},[restricted])
   const [sample,check]=useState('')
   const [thread,change]=useState<Result[]>(w.thread),[busy,wait]=useState(false),[error,fail]=useState(''),[probe,showProbe]=useState('')
   const scope=JSON.stringify([p,start,end]),alive=useRef(true)
@@ -502,7 +504,7 @@ function workspace(w:Host){
    try{
     let result:any
     if(w.here){
-     result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:w.language.output('answer'),use,semantic,sag,previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
+     result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:w.language.output('answer'),use,semantic,sag:sag&&!restricted,previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
     }else{
      const candidates=rows.filter(x=>(p==='*'||x.p===p)&&(!start||x.day>=start)&&(!end||x.day<=end))
      const matches=candidates.map(x=>{
@@ -527,14 +529,15 @@ function workspace(w:Host){
   <div className="bar"><Project p={p} set={setP}/><input aria-label={t('起始日','Start')} type="date" value={start} onChange={e=>from(e.target.value)}/>–<input aria-label={t('结束日','End')} type="date" value={end} onChange={e=>to(e.target.value)}/></div>
   <div className="bar"><div className="grow">
    {w.model?<label><input type="checkbox" checked={use} onChange={e=>ai(e.target.checked)}/> {t('使用内网模型','Use configured model')}</label>:<small>{t('仅检索 · 模型需在本地版配置','Search only · configure a model locally')}</small>}
-   {w.config.mode?.startsWith('sag-')&&<label><input type="checkbox" checked={sag} onChange={e=>setSag(e.target.checked)}/> SAG</label>}
+   {w.config.mode?.startsWith('sag-')&&<label><input type="checkbox" disabled={restricted} checked={sag&&!restricted} onChange={e=>setSag(e.target.checked)}/> SAG</label>}
    {w.config.semantic&&<label><input type="checkbox" checked={semantic} onChange={e=>embed(e.target.checked)}/> {t('向量检索','Embeddings')}</label>}</div>
   <button className="primary" onClick={ask} disabled={busy}>{busy?t('检索中…','Working…'):use?t('开始分析','Analyze'):t('检索原文','Search')} ↑</button></div>
   {use&&<p className="sub">{t('将发送问题、同范围最近四次提问和匹配记录片段。仅对检索样本分析，完整周期报告请用工作台。','Sends your question, last four same-scope questions and matched snippets. Use the work log for full period reports.')}</p>}
-  {sag&&<p className="sub">{t('同时在独立 SAG 目录检索，结果单列，不受工作台项目与日期筛选限制。','SAG searches its own folder independently of the workspace filters.')}</p>}
+  {restricted&&w.config.mode?.startsWith('sag-')&&<p className="sub">{t('已限定项目或日期，独立 SAG 目录检索已禁用。','SAG is unavailable with a project or date filter.')}</p>}
+  {sag&&!restricted&&<p className="sub">{t('仅将本次问题交给独立 SAG 目录检索，结果单列。','Search the separate SAG index with this question. Results appear separately.')}</p>}
   {semantic&&<p className="sub">{t('将向配置的向量服务发送问题及范围内未缓存的记录片段。','Sends your query and uncached excerpts in scope to the embedding service.')}</p>}
   {error&&<p role="alert">{error}</p>}</div>
-  <div aria-live="polite">{[...thread].reverse().map((r,j)=><div key={thread.length-j} className="card"><small>{roles[r.role][0]} · {r.runtime}</small><h2>{r.q}</h2>
+  <div aria-live="polite">{thread.filter(r=>r.scope===scope).reverse().map((r,j)=><div key={thread.length-j} className="card"><small>{roles[r.role][0]} · {r.runtime}</small><h2>{r.q}</h2>
   <div className="bar">{r.steps.map((s,i)=><span className="origin" key={i}>{i+1} · {s.tool} · {s.count}</span>)}</div>
   {r.fallback&&<p>{t('部分能力不可用，已回退。','A fallback was used.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}

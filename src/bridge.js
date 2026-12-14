@@ -59,7 +59,19 @@ function desk(){
  const key='workstrand.trash'
  const trash=()=>practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
  mount=window.WorkstrandUI.mount(center,{
-  memory:page===0||page===4?workMemory(rows,today,{extract,dueDate,relativeDay,status:decisionStatus}):null,
+  memory:page===0||page===4?workMemory(rows,today,{view:eventView,dueDate,relativeDay,status:decisionStatus}):null,
+  linkEvent:async ({source:{x,v}},target)=>{
+   if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
+   const eventLinks=(x.eventLinks||[]).filter(b=>b.text!==v)
+   if(target)eventLinks.push({text:v,id:target.x.id,version:target.version,offset:target.offset,length:target.length})
+   return save(data.map(y=>y===x?{...x,eventLinks}:y))
+  },
+  toggleEvent:async ({source:{x,v}})=>{
+   if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
+   const ignored=new Set(x.ignoredEvents||[])
+   if(!ignored.delete(v))ignored.add(v)
+   return save(data.map(y=>y===x?{...x,ignoredEvents:[...ignored]}:y))
+  },
   rateReminder:async (alert,useful)=>{
    const note=alert.source.x
    if(busy||sandbox!==practice||revision!==rev||get(note.id)!==note)return false
@@ -331,7 +343,7 @@ function journalState(rows){
   side,topbar,mobile:$('mobileNav'),label,keys,icons,search,toggleTheme,languageToggle,createProject,projects:names,
   logs:logs().filter(x=>practice||!x.demo),hasDemo:data.some(x=>x.demo),color,noteDraft:draft,project,linked,autoAI,day,period,periodProject,
   a,b,goPeriod,selectRange,turnPeriod,weekday,shift,bounds,shortDate,date,monthShift,archive,filtered,recap,
-  get,guess,linkDoc,add,fillExample,paperTitle,overviewText,ask,report,copyText,edit,help,captureTemplate,summarizePeriod,statusText,
+  replayEvents,get,guess,linkDoc,add,fillExample,paperTitle,overviewText,ask,report,copyText,edit,help,captureTemplate,summarizePeriod,statusText,
   result:legacyAgent?{query,answer,refs}:null,backend:local&&!practice?backend:word('浏览器检索','Browser search'),
   history:{from,until,term,filter,kind,month},historySet:x=>{({from,until,term,filter,kind,month}=x)},
   choose:p=>{if(p==='!')return createProject();project=p;remember();render()},

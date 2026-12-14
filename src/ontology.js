@@ -78,11 +78,15 @@ function matchProject(text,known){
  if(new Set(names.map(p=>p.toLowerCase())).size!==1)return ''
  return known.find(p=>p.toLowerCase()===names[0].toLowerCase())||names[0]
 }
-function extract(x){
+const engine=(typeof module!=='undefined'?require('./events').makeEventEngine:makeEventEngine)(capturePolicy.events)
+const replayEvents=(rows,day)=>engine.replay(rows,day,capture,dueDate)
+let eventView
+function extract(x){return eventView?eventView.extract(x):capture(x)}
+function capture(x){
  if(cache.has(x))return cache.get(x)
  let t=x.title+'\n'+x.body, ai=x.knowledge
  let people=[...new Set([...(t.match(/(?:^|\s|[，：、])@[\p{L}\p{N}_·-]+/gu)||[]).map(v=>v.split('@')[1]),...(Array.isArray(ai?.people)?ai.people.filter(v=>typeof v==='string'):[])])]
- const parts=[],items=[],seen=new Set()
+ const parts=[],items=[],updates=[],seen=new Set()
  const corrections=new Map((x.corrections||[]).map(c=>[c.text,c.kind]))
  const reviewed=new Set((x.decisions||[]).map(r=>r.quote))
  const closed=new Set(x.closed||[])
@@ -95,7 +99,12 @@ function extract(x){
   if(!v||seen.has(v))return
   seen.add(v);parts.push(v)
   let k='',origin='rule'
+  const update=!locked(v)&&!r.relation.test(v)&&engine.parse(v)
   if(corrections.has(v)){k=corrections.get(v);origin='user'}
+  else if(update){
+   updates.push({v,update})
+   return
+  }
   else if(r.exclude.test(v))return
   else if(reviewed.has(v)||closed.has(v)){k=reviewed.has(v)?'decision':'todo';origin='user'}
   else if(!r.relation.test(v)){
@@ -123,7 +132,7 @@ function extract(x){
   if(r.relation.test(raw.trim())){consume(raw.trim());continue}
   for(const part of raw.split(r.sentence)){
    const s=part.trim()
-   if(locked(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s)
+   if(locked(s)||engine.uncertain(s)||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s)
    else for(const unit of s.split(r.clause))consume(unit.trim())
   }
  }
@@ -137,13 +146,13 @@ function extract(x){
  const originals=[...new Set(people.filter(v=>v&&t.includes(v)).map(v=>v.trim().replace(/^@/,'')))]
  const identities=[...new Map(originals.map(n=>resolvePerson(x,n)).map(v=>[v.key,v])).values()]
  people=identities.map(a=>a.label)
- let info={people,identities,originals,organizations,items,parts,summary:ai?.summary||x.title}
+ let info={people,identities,originals,organizations,items,parts,updates,summary:ai?.summary||x.title}
  cache.set(x,info);return info
 }
 function revise(x,next){
  if(JSON.stringify(x.images||[])===JSON.stringify(next.images||[])&&!['title','body','p','day','link'].some(k=>(x[k]||'')!==(next[k]||'')))return x
  const {versions=[],...snapshot}=x
- return {...next,knowledge:null,versions:[...versions,{...snapshot,archivedAt:new Date().toISOString()}]}
+ return {...next,eventLinks:[],ignoredEvents:[],knowledge:null,versions:[...versions,{...snapshot,archivedAt:new Date().toISOString()}]}
 }
 function graph(rows){
  const objects=new Map(),relations=[]
@@ -208,8 +217,7 @@ function dueDate(t,base){
  return relativeDay(base,target-dow+((prefix==='下'||prefix==='next'||(!prefix&&target<dow))?7:0))
 }
 function identity(v){return v.normalize('NFKC').toLowerCase().replace(/[\s。.!！]+$/g,'').replace(/\s+/g,' ').trim()}
-function analyzeEvent(x){
- const f=extract(x)
+function analyzeEvent(f){
  const meetings=f.parts.filter(v=>/开会|会议|评审会|周会|例会|约见|meeting|sync with|standup/i.test(v)&&!/(已取消|取消会议|cancelled|canceled)/i.test(v))
  const measures=[]
  for(const v of f.parts){
@@ -218,11 +226,11 @@ function analyzeEvent(x){
    measures.push({name:m[1].trim(),value:m[2]+(m[3]||'').replace('％','%'),unit:(m[3]||'').replace('％','%'),v})
   }
  }
- return {f,meetings,measures}
+ return {meetings,measures}
 }
 function createIndex(){
  const memo=new Map()
- return function index(rows,now){
+ return function index(rows,now,view=replayEvents(rows,now)){
   const pages=new Map(),tasks=[],meetings=[],stale=[],changes=[],seen=new Set()
   const list=rows.filter(x=>!x.wiki).sort((a,b)=>(b.day+b.time).localeCompare(a.day+a.time))
   function pageFor(type,name,person){
@@ -232,9 +240,10 @@ function createIndex(){
   }
   for(const x of list){
    seen.add(x.id)
+   const f=view.extract(x)
    const sig=JSON.stringify([x.title,x.body,x.closed,x.knowledge,x.aliases,x.corrections,x.p,x.identityLog,x.decisions,x.versions?.length])
-   if(memo.get(x.id)?.sig!==sig)memo.set(x.id,{sig,...analyzeEvent(x)})
-   const {f,meetings:ms,measures}=memo.get(x.id)
+   if(memo.get(x.id)?.sig!==sig)memo.set(x.id,{sig,...analyzeEvent(f)})
+   const {meetings:ms,measures}=memo.get(x.id)
    const project=pageFor('project',x.p)
    const groups=[project,...f.identities.map(a=>pageFor('person',a.label,a)),...f.organizations.map(n=>pageFor('org',n))]
    for(const g of groups)g.notes.push(x)
@@ -248,7 +257,7 @@ function createIndex(){
     project.metrics.get(key).push({...o,x})
    }
    f.items.forEach((o,n)=>{
-    if(o.k==='todo'&&!o.done)tasks.push({...o,x,n,when:dueDate(o.v,x.day)})
+    if(o.k==='todo'&&!o.done)tasks.push({...o,x,n,when:o.when??dueDate(o.v,x.day)})
     for(const g of groups){
      const id=JSON.stringify([x.p,o.k,identity(o.v),o.k==='todo'?x.id:''])
      if(!g.facts.has(id))g.facts.set(id,{...o,refs:[]})
@@ -270,4 +279,4 @@ function createIndex(){
   return {pages:[...pages.values()],tasks:tasks.sort((a,b)=>(a.when||'z').localeCompare(b.when||'z')),meetings:meetings.sort((a,b)=>a.when.localeCompare(b.when)),stale,changes}
  }
 }
-if(typeof module!=='undefined')module.exports={relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
+if(typeof module!=='undefined')module.exports={replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}

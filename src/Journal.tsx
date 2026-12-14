@@ -1,4 +1,4 @@
-import {FocusList} from './WorkMemory'
+import {FocusList,eventLabels} from './WorkMemory'
 import {Language} from './Language'
 import React,{useState,useRef,useEffect} from 'react'
 import {createPortal} from 'react-dom'
@@ -76,7 +76,8 @@ export function Home({w}:Props){
  const first=daily&&!w.practice&&!w.rows.length
  const single=daily&&!w.practice&&logs.length===1&&list.length===1
  const days=[...new Set<string>(list.map((x:any)=>x.day))]
- const facts=(daily?logs:list).flatMap((x:any)=>w.extract(x).items.map((o:any,n:number)=>({...o,x,n})))
+ const getFacts=daily?w.extract:w.replayEvents(list,b<today?b:today).extract
+ const facts=(daily?logs:list).flatMap((x:any)=>getFacts(x).items.map((o:any,n:number)=>({...o,x,n})))
  const tasks=facts.filter((o:any)=>o.k==='todo'&&!o.done),decisions=facts.filter((o:any)=>o.k==='decision')
  const weekStart=w.bounds(day,'week')[0],week=Array.from({length:7},(_,j)=>w.shift(weekStart,j))
  const I=(k:string)=><Icon w={w} k={k}/>
@@ -126,6 +127,7 @@ export function Home({w}:Props){
   <div className="bar"><b>{inProject||t('未分类','Unassigned')}</b>
    {[...info.people.map((n:string)=>'@'+n),...info.organizations].map((s:string)=><small key={s}>{s}</small>)}
   </div>
+  {info.updates.map(({v,update}:any)=><div className="draftFact" key={v}><span className="chip">{eventLabels(t)[update.type]}</span><span>{v}</span></div>)}
   {info.items.slice(0,5).map((o:any)=><div className="draftFact" key={o.v}><span className={'chip '+o.k}>{w.allKinds[o.k]}</span><span>{o.v}</span></div>)}
   {info.items.length>5&&<small>+ {info.items.length-5}</small>}
  </div>}
