@@ -139,6 +139,7 @@ entries = [
     'src/workspace.js',
     'docs/COVERAGE.md',
     # tests
+    'tests/dialog_checks.py', 'tests/evidence.py', 'tests/upgrade_browser.py', 'tests/schedules.js',
     'tests/coverage_map.py', 'tests/model_grounding.py', 'tests/browser_context.js', 'tests/soak.js',
     'tests/browser_qa.py', 'tests/requirements-browser.txt', 'tests/resilience.py',
     'tests/state_model.py', 'tests/volume.js', 'tests/mutations.py', 'tests/endurance.js',

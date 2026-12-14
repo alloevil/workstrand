@@ -1,4 +1,9 @@
 """Offline acceptance fixtures for attributed suggestions. No real model calls."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import server
 from workstrand import analyze
 
 CASES=[
@@ -13,7 +18,36 @@ CASES=[
 ]
 
 
+def drafts():
+    with TemporaryDirectory() as tmp, patch.object(server,'DATA',Path(tmp)), patch.object(server,'AUTO',False):
+        server.setup()
+        rev=0
+        for project,quote,fake in CASES:
+            note=dict(id='a',p=project,title='Review',day='2026-12-14',time='10:00',body=quote)
+            rows=[note,dict(note,id='b',p='Other',body='Outside scope '+fake)]
+            rev=server.update(dict(rows=rows,rev=rev))['rev']
+            request=dict(ids=['a'],mode='topic',rev=rev)
+            good=dict(text='Source',refs=[dict(id='a',quote=quote)])
+            wrong=dict(text='Unmatched',refs=[dict(id='a',quote=fake)])
+            extra=dict(text='Mixed',refs=good['refs']+[dict(id='b',quote=fake)])
+            with patch.object(server,'chat',return_value=json.dumps(dict(items=[good,wrong,extra]))) as chat:
+                result=server.synthesis(request)
+                assert result==dict(items=[good],omitted=2,batches=1),result
+                assert 'Outside scope' not in chat.call_args.args[1]
+                assert server.synthesis(dict(request,rev=rev-1)) is None
+                assert chat.call_count==1
+            def revise(*args):
+                nonlocal rev
+                rev=server.update(dict(rows=[dict(note,body='Changed')],rev=rev))['rev']
+                return json.dumps(dict(items=[good]))
+            with patch.object(server,'chat',side_effect=revise) as chat:
+                assert server.synthesis(request) is None
+                assert chat.call_count==1
+        print(len(CASES),'draft scenarios passed, including edits during inference')
+
+
 def run():
+    drafts()
     for project,quote,fake in CASES:
         for proposals in [[quote,fake],[fake],[],[quote,quote]]:
             note=dict(id='one',title='Review',body='Record '+quote+' after review',p=project,

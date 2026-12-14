@@ -5,6 +5,7 @@ import json, os, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 from urllib.error import HTTPError
 from tests.test_service import launch
+from tests.coverage_map import entries, mapping, read
 
 NOTE = dict(id='a', p='QA', title='Pilot', body='明天提交报告', day='2026-12-14', time='09:00')
 # Interrupt the actual save transaction after the old rows have been removed.
@@ -69,7 +70,9 @@ def verify(root):
         for path in 'synthesis deep-fusion wiki-revision project-links edition-review'.split():
             call('/'+path,{},400)
         assert call('/state')['rows']==rows
-        assert len(routes)==20
+        names=mapping(read('docs/COVERAGE.md'))
+        codes={'标准请求':200,'拒绝无效请求':400}
+        assert routes=={k:codes[names['api.'+k][0]] for k in entries()['api']},routes
         rev=call('/state')['rev']
         for _ in range(12):
             rows=race(send,rev)

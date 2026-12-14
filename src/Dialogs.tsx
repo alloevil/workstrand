@@ -144,7 +144,12 @@ function Extra({w}:DialogProps){
  {w.read&&<input type="file" id="vaultFile" accept=".wsbk"/>}<input type="password" id="pass1" autoComplete="new-password" placeholder={t('至少 12 个字符','12 characters minimum')}/>
  {!w.read&&<input type="password" id="pass2" autoComplete="new-password" placeholder={t('再次输入密码','Repeat password')}/>}<button id="vaultGo" className="primary">{w.title}</button><div role="alert" id="vaultError"/></>
  case 'link':return <><button className="full" onClick={()=>w.choose('')}>{t('解除关联','Unlink')}</button>{w.docs.map((x:any)=><button key={x.id} className="full" onClick={()=>w.choose(x.id)}>{x.title}</button>)}<button className="soft" onClick={()=>w.edit(null,true)}>{t('新建文档','New document')}</button></>
- case 'project':return <><p className="sub">{t('写下项目名称，保存第一条记录时创建。','The project will appear when you save its first note.')}</p><input id="newName" maxLength={72} placeholder={t('项目名称','Project name')} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)w.begin()}}/><button className="primary" onClick={w.begin}>{t('写第一条记录','Write a note')}</button></>
+ case 'project':return <><p className="sub">{t('写下项目名称，保存第一条记录时创建。','The project will appear when you save its first note.')}</p><input id="newName" maxLength={72} placeholder={t('项目名称','Project name')} onKeyDown={e=>{
+  if(e.key==='Enter'&&!e.nativeEvent.isComposing&&e.keyCode!==229){
+   e.preventDefault()
+   w.begin()
+  }
+ }}/><button className="primary" onClick={w.begin}>{t('写第一条记录','Write a note')}</button></>
  case 'template':return <>{[t('会议纪要','Meeting notes'),t('方案评审','Decision'),t('项目复盘','Retrospective'),t('输入 /','Insert /')].map((label,j)=><button key={j} className={j===3?'link':'full'} onClick={()=>w.choose(['meeting','choice','retro','/'][j])}>{label}</button>)}</>
  case 'copy':return <textarea readOnly value={w.text}/>
  case 'setup':return <><p>{t('本机版请运行 Model.bat 或 settings.bat、settings.sh，配置完整模型接口地址和模型名。网页版记录可从数据管理导出。','Use Model.bat or settings.bat / settings.sh to configure the endpoint and model. Transfer browser notes via Data management.')}</p>{w.hosted&&<a href="Workstrand.zip" download>Workstrand.zip</a>}</>

@@ -24,3 +24,4 @@ dist/*.zip
 
 dist/demo/
 dist/qa/
+dist/upgrade/
