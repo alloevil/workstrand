@@ -21,7 +21,7 @@ function follow(id){
   const t=$('more').value.trim(),dt=$('when').value,title=t.split('\n')[0]
   if(!t||!dt)return alert('请填写内容和日期')
   if(dt<x.day)return alert('后续日期不能早于原记录')
-  if(await save([{id:uid(),parent:id,title,body:t.slice(title.length).trim(),day:dt,time:clock(),p:x.p,wiki:false},...data]))book(x.p,'timeline')
+  if(await save([{id:uid(),parent:id,demo:practice,title,body:t.slice(title.length).trim(),day:dt,time:clock(),p:x.p,wiki:false},...data]))book(x.p,'timeline')
  }})
  $('more').focus()
 }

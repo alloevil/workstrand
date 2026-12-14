@@ -49,6 +49,7 @@ seed.push(...[
  ['plan-c',-6,word('清单交付','Checklist delivery'),word('样本已经补齐，审图清单已提交。','Sample shortage resolved. The checklist was submitted.')],
  ['scope2',-10,word('首轮试点','First pilot'),word('决定：优先推进自动标注。','Decision: We prioritized automatic dimensioning.')],
  ['scope3',-3,word('试点范围调整','Pilot scope review'),word('暂缓自动标注，优先推进智能审图，明天联系示例科技确认样本。','We postponed automatic dimensioning, we prioritized drawing review. TODO: Confirm the samples tomorrow.')],
+ ['gate',-1,word('评审条件','Review prerequisite'),word('如果补齐公差，明天提交复核报告。','If the tolerances arrive, submit the review report tomorrow.')],
  ['scope4',0,word('样本核对','Sample audit'),word('已核对首批样本。风险：两份图纸缺少公差。','First batch ready. Risk: Two drawings have missing tolerances.')]
 ].map(([id,n,title,body])=>({id,p:'AI+CAD',title,body,time:'10:00',day:date(n),wiki:false,demo:true})))
 const indexNotes=createIndex()

@@ -59,6 +59,24 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(report['events'][0]['status'], 'waiting')
         self.assertEqual(report['events'][-1]['status'], 'invalid')
 
+    def test_condition_activation(self):
+        gate = dict(id='g', title='📐 评审', body='如果公差补齐，明天提交验收报告', day='2026-12-07',
+                    p='Pilot', time='10:00')
+        task = dict(id='t', title='待办：2026-12-09 提交验收报告', body='', day='2026-12-08',
+                    p='Pilot', time='10:00', parent='g', activation=dict(version=1, offset=5, length=len(gate['body'])))
+        def check(*rows, day='2026-12-08'):
+            return analyze(rows, 'Pilot', day)['events'][0]
+        self.assertEqual(check(gate, task)['status'], 'activated')
+        self.assertEqual(check(gate, task)['target']['note'], 't')
+        self.assertEqual(check(gate, task, day=gate['day'])['status'], 'waiting')
+        self.assertEqual(check(gate, task, dict(task, id='other'))['status'], 'conflict')
+        for change in [dict(versions=[{}]), dict(parent='x'), dict(p='Other'), dict(activation={}),
+                       dict(demo=True), dict(wiki=True), dict(activation=dict(version=1, offset=6, length=3))]:
+            self.assertEqual(check(gate, dict(task, **change))['status'], 'waiting')
+        self.assertEqual(check(dict(gate, versions=[{}]), task)['status'], 'waiting')
+        finish = dict(gate, id='f', title='验收报告已提交', body='', day='2026-12-09')
+        self.assertTrue(analyze([gate, finish, task], 'Pilot', finish['day'])['tasks'][0]['done'])
+
     def test_event_context(self):
         from workstrand import agent_context
         rows = [dict(id=str(i), day=f'2026-12-0{7+i}', time='10:00', title='', body=text, p='Pilot')

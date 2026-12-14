@@ -128,6 +128,7 @@ function normalize(rows){
  return rows.map(x=>{
  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||typeof x.day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time??''].every(v=>typeof v==='string'))throw Error()
  const k=x.knowledge
+ if(x.activation!=null&&(!x.parent||![x.activation.version,x.activation.offset,x.activation.length].every(Number.isSafeInteger)||x.activation.version<1||x.activation.offset<0||x.activation.length<1))throw Error()
  if(x.eventLinks!=null&&(!Array.isArray(x.eventLinks)||x.eventLinks.some(b=>!b||![b.text,b.id].every(s=>typeof s==='string')||![b.version,b.offset,b.length].every(Number.isSafeInteger)||b.version<1||b.offset<0||b.length<1)))throw Error()
  if(x.ignoredEvents!=null&&(!Array.isArray(x.ignoredEvents)||x.ignoredEvents.some(v=>typeof v!=='string')))throw Error()
  if(x.ratings!=null&&(!Array.isArray(x.ratings)||x.ratings.some(r=>!r||typeof r.id!=='string'||typeof r.useful!=='boolean'||!/^\d{4}-\d\d-\d\d$/.test(r.day))))throw Error()
@@ -195,7 +196,7 @@ function help(){
 async function add(){
  if(!draft.trim())return tip('请先填写记录')
  let t=draft.trim(),p=project||get(linked)?.p||guess(t),id=uid(),title=t.split('\n')[0]
- if(await save([{id,day,time:clock(),title,body:t.slice(title.length).trim(),p,link:linked,wiki:false},...data])){
+ if(await save([{id,day,time:clock(),demo:practice,title,body:t.slice(title.length).trim(),p,link:linked,wiki:false},...data])){
  draft=linked=project='';remember();render();tip('已归入「'+nameOf(p)+'」'+(autoAI?'，正在整理':''))
  }
 }

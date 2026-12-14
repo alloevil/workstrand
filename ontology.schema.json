@@ -290,6 +290,7 @@
             "ambiguous",
             "conflict",
             "applied",
+            "activated",
             "blocked",
             "waiting",
             "invalid",

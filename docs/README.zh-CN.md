@@ -21,7 +21,7 @@
 
 1. [下载源码 ZIP](https://github.com/alloevil/workstrand/archive/refs/heads/main.zip) 并完整解压。
 2. 用允许本地存储的浏览器打开 `dist/index.html`。无需安装软件或接入模型。
-3. 点「体验今日关注」进入临时示例，再点「项目记忆」查看 AI+CAD。点日期回看原文。在线演示仅供虚构数据使用，刷新后重置。
+3. 点「体验今日关注」进入临时示例，再点「项目记忆」查看 AI+CAD。在「项目问答」选择问题并筛选原文。在「事件记录」安排核对，或在条件满足后创建待办。在线演示仅供虚构数据使用，刷新后重置。
 
 下列[发布包](https://github.com/alloevil/workstrand/releases/latest)适合日常使用。体验最新功能请使用上方源码或在线演示。
 

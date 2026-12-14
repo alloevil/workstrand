@@ -159,6 +159,27 @@ function makeEventEngine(spec){
    }
    flush()
   }
+  // A confirmed condition creates an independent task. Match the exact
+  // source span and version, never infer satisfaction from a similar note.
+  const activations=new Map()
+  for(const x of notes){
+   const a=x.activation
+   if(!a||!x.parent||!x.p||x.versions?.length)continue
+   const items=facts.get(x).items
+   if(items.length!==1||items[0].k!=='todo'||items[0].v!==x.title)continue
+   const id=JSON.stringify([x.parent,x.p,!!x.demo,a.version,a.offset,a.length])
+   if(!activations.has(id))activations.set(id,[])
+   activations.get(id).push(ref(x,x.title,0))
+  }
+  for(const e of events){
+   if(e.type!=='conditional'||e.status!=='waiting')continue
+   const {x,version,offset,length}=e.source
+   const matches=activations.get(JSON.stringify([x.id,x.p,!!x.demo,version,offset,length]))
+   if(matches?.length===1&&matches[0].x.day>=x.day){
+    e.status='activated'
+    e.target=matches[0]
+   }else if(matches?.length>1)e.status='conflict'
+  }
   return {events,extract:x=>facts.get(x)||capture(x)}
  }
  return {conditional,qualifier,qualification,parse,replay}

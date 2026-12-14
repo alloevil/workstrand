@@ -435,3 +435,16 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
  .attentionActions button{min-height:36px}
  .draftFacts{padding:10px}
 }
+
+.questionInputs{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(120px,1fr);gap:10px;margin:12px 0}
+.questionInputs :is(input,select),.gateForm input{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.projectQuestions .memoryFact b{color:var(--focus);font-size:14px}
+.projectQuestions .memoryFact p{margin:3px 0}
+.projectQuestions .memoryCompare{margin-top:8px}
+.gateForm{margin:8px 0;padding:14px;background:var(--wash);border-radius:10px}
+.gateForm label{display:block;font-size:14px;margin-bottom:9px}
+.gateForm label input{display:block;margin-top:5px}
+.scheduleReview{flex-basis:100%;flex-wrap:wrap}
+.scheduleReview input{max-width:100%;min-width:0;font-size:14px}
+.eventHistory .memoryFact:focus{outline:2px solid var(--focus);outline-offset:4px;border-radius:6px;scroll-margin:90px}
+@media(max-width:700px){.questionInputs{grid-template-columns:minmax(0,1fr)}.questionInputs select{font-size:14px}}

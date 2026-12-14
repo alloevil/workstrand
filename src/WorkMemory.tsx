@@ -1,4 +1,4 @@
-import React, {useState} from 'react'
+import React, {useEffect,useRef,useState} from 'react'
 
 type Props = {w:any}
 
@@ -10,6 +10,18 @@ function Evidence({w,source}:{w:any,source:any}){
  </button>
 }
 
+function Schedule({w,alert,condition=false}:{w:any,alert:any,condition?:boolean}){
+ const t=w.word
+ const [open,toggle]=useState(false),[when,set]=useState('')
+ return <>
+  <button className="link" aria-expanded={open} onClick={()=>toggle(!open)}>{condition?t('安排核对','Schedule review'):t('选日期','Pick date')}</button>
+  {open&&<div className="bar scheduleReview">
+   <input aria-label={t('提醒日期','Reminder date')} type="date" min={w.date(1)} value={when} onChange={e=>set(e.target.value)}/>
+   <button className="line" disabled={!when||when<=w.today} onClick={()=>w.reminder(alert,when)}>{t('设置提醒','Set reminder')}</button>
+  </div>}
+ </>
+}
+
 export function FocusList({w}:Props){
  const t=w.word
  const [all,expand]=useState(false)
@@ -19,11 +31,14 @@ export function FocusList({w}:Props){
   owner:t('负责人有重叠','Overlapping owners'),priority:t('优先级可能有变','Priority may have changed'),
   stale:t('决策依据已变','Evidence changed'),review:t('原决定已撤回','Decision withdrawn'),
   quiet:t('七天以上无新记录','No entry for 7+ days'),risk:t('近期风险','Recent risk'),
-  week:t('本周起待跟进','Weekly follow-up')
+  week:t('本周起待跟进','Weekly follow-up'),tomorrow:t('明天到期','Due tomorrow'),
+  conditional:t('核对条件','Check condition'),unverified:t('消息待核实','Unverified report'),
+  ambiguous:t('需要确认关联','Review link'),conflict:t('事件冲突','Conflicting updates'),
+  staleLink:t('事件关联失效','Outdated event link'),invalid:t('日期无效','Invalid date')
  }
  function card(a:any,held=false){
   const s=a.source, x=s.x, other=a.related
-  const task=['today','overdue','quiet','week','review'].includes(a.type)
+  const task=['today','tomorrow','overdue','quiet','week','review'].includes(a.type)
   return <article className="attentionItem" key={a.id}>
    <div className="bar"><strong>{names[a.type]}</strong>
     {a.when&&a.type!=='quiet'&&<small>{a.when}</small>}
@@ -33,12 +48,13 @@ export function FocusList({w}:Props){
    {other&&<div className="memoryCompare"><small>{t('对照记录','Compare')}</small>
     <p>{other.v}</p><Evidence w={w} source={other}/></div>}
    {held?<div className="bar"><small>{a.until==='dismissed'?t('已忽略','Dismissed'):t('下次提醒 ','Returns ')+a.until}</small>
-    <button className="link" onClick={()=>w.reminder(a,'')}>{t('恢复提醒','Restore')}</button></div>:
+    <button className="link" onClick={()=>w.reminder(a,'',true)}>{t('恢复提醒','Restore')}</button></div>:
     <div className="bar attentionActions">
-     {task?<button className="line" onClick={()=>w.taskFlip(x.id,s.n)}>{t('完成','Done')}</button>:
+     {a.event?<button className="line" onClick={()=>w.reviewEvent(s)}>{t('核对事件','Review event')}</button>:task?<button className="line" onClick={()=>w.taskFlip(x.id,s.n)}>{t('完成','Done')}</button>:
       ['priority','stale'].includes(a.type)?<button className="line" onClick={()=>w.decisionForm(x.id,s.n)}>{t('核对','Review')}</button>:
        <button className="line" onClick={()=>w.follow(x.id)}>{t('跟进','Follow up')}</button>}
      <button className="link" onClick={()=>w.reminder(a,w.date(1))}>{t('明天提醒','Tomorrow')}</button>
+     <Schedule w={w} alert={a}/>
      <button className="link" onClick={()=>w.reminder(a,'dismissed')}>{t('忽略','Dismiss')}</button>
     </div>}
    {!held&&<div className="bar memoryRating">
@@ -66,6 +82,7 @@ export const eventLabels=(t:any):Record<string,string>=>({
 function EventHistory({w,events}:{w:any,events:any[]}){
  const t=w.word, labels=eventLabels(t)
  const states:Record<string,string>={
+  activated:t('已转为待办','Task created'),
   stale:t('原记录已变更，请重新关联','Source changed. Relink to continue.'),
   conflict:t('同时出现冲突，请忽略有误的事件','Conflicting updates. Ignore the incorrect event.'),
   applied:t('已应用','Applied'),ambiguous:t('关联待核对','Review link'),
@@ -76,14 +93,22 @@ function EventHistory({w,events}:{w:any,events:any[]}){
   reported:t('转述','Reported'),speculative:t('推测','Speculation'),denied:t('否定','Denial'),
   planned:t('计划','Plan'),verification:t('需要核实','Needs verification'),context:t('上下文待核对','Check context')
  }
+ const focus=w.args.reviewSource
+ const selected=events.find(e=>e.source.x.id===focus?.x.id&&e.source.v===focus?.v)
+ const [review,setReview]=useState(false)
+ const visible=review?events.filter(e=>['conflict','ambiguous','stale','waiting','invalid'].includes(e.status)):events
+ const ordered=selected&&visible.includes(selected)?[selected,...visible.filter(e=>e!==selected)]:visible
+ const active=useRef<HTMLDivElement>(null)
+ useEffect(()=>{if(selected)active.current?.focus()},[selected])
  if(!events.length)return null
  function card(e:any){
   const {source,target}=e
-  return <div className="memoryFact" key={JSON.stringify([source.x.id,source.v])}>
+  const alert=w.memory.projects.get(source.x.p)?.reviewAlerts.get(e)
+  return <div className="memoryFact" ref={e===selected?active:undefined} tabIndex={-1} key={JSON.stringify([source.x.id,source.v])}>
    <div className="bar"><b>{labels[e.type]}</b><small>{e.reason&&reasons[e.reason]+' · '}{states[e.status]}</small></div>
    <p>{source.v}</p><Evidence w={w} source={source}/>
    {target&&<div className="memoryCompare">
-    <small>{t('关联原文','Linked entry')}</small><p>{target.v}</p><Evidence w={w} source={target}/>
+    <small>{e.status==='activated'?t('新待办','New task'):t('关联原文','Linked entry')}</small><p>{target.v}</p><Evidence w={w} source={target}/>
    </div>}
    {e.type==='reopened'&&e.status==='applied'&&<small>{t('重开时已清除旧期限','Previous deadline cleared on reopening')}</small>}
    {e.when&&<p>{e.before&&e.before+' → '}{e.when}</p>}
@@ -94,7 +119,10 @@ function EventHistory({w,events}:{w:any,events:any[]}){
     <button className="line" onClick={()=>w.linkEvent(e,s)}>{t('确认关联','Confirm link')}</button>
    </div>)}
    {e.explicit&&<button className="link" onClick={()=>w.linkEvent(e,null)}>{t('解除人工关联','Clear manual link')}</button>}
-   {['applied','ignored','conflict'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
+   {e.type==='conditional'&&e.status==='waiting'&&source.x.p&&<Condition w={w} event={e} alert={alert}/>}
+   {e.status==='waiting'&&e.type==='unverified'&&<p className="sub">{t('请查证后另记明确结果。忽略这条消息不会改变任务状态。','Verify first, then record the outcome in a new entry. Ignoring this report leaves the task unchanged.')}</p>}
+   {['waiting','stale','invalid','ambiguous'].includes(e.status)&&<button className="link" onClick={()=>w.edit(source.x.id)}>{t('编辑原文','Edit source')}</button>}
+   {['applied','ignored','conflict','waiting','ambiguous','invalid','stale'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
     {e.status==='ignored'?t('恢复事件','Restore event'):t('忽略事件','Ignore event')}
    </button>}
   </div>
@@ -102,8 +130,79 @@ function EventHistory({w,events}:{w:any,events:any[]}){
  return <article className="card eventHistory">
   <h2>{t('事件记录','Event history')} <span className="count">{events.length}</span></h2>
   <p className="sub">{t('仅在项目内唯一匹配时更新状态。忽略事件可重新计算，不改原文。','Only unique project matches change state. Ignore an event to recalculate without editing the entry.')}</p>
-  {events.slice(0,4).map(card)}
-  {events.length>4&&<details><summary>{t('更多','More')}</summary>{events.slice(4).map(card)}</details>}
+  <button className="line" aria-pressed={review} onClick={()=>setReview(!review)}>{review?t('全部事件','All events'):t('只看待核对','Needs review')}</button>
+  {ordered.slice(0,4).map(card)}
+  {!ordered.length&&<p>{t('没有待核对事件。','No events to review.')}</p>}
+  {ordered.length>4&&<details><summary>{t('更多','More')} · {ordered.length-4}</summary>{ordered.slice(4).map(card)}</details>}
+ </article>
+}
+
+function Condition({w,event,alert}:{w:any,event:any,alert:any}){
+ const t=w.word
+ const [open,show]=useState(false),[action,write]=useState(''),[when,set]=useState('')
+ const [error,fail]=useState(false),[busy,wait]=useState(false)
+ async function submit(){
+  wait(true)
+  if(!await w.activate(event,action,when)){wait(false);fail(true)}
+ }
+ return <div className="condition">
+  <div className="bar">
+   <button className="line" aria-expanded={open} onClick={()=>show(!open)}>{t('条件已满足','Condition met')}</button>
+   {!!alert&&<Schedule w={w} alert={alert} condition/>}
+   {alert?.until&&alert.until!=='dismissed'&&<>
+    <small>{t('核对日期 ','Review on ')}{alert.until}</small>
+    <button className="link" onClick={()=>w.reminder(alert,'')}>{t('取消提醒','Cancel reminder')}</button>
+   </>}
+  </div>
+  {open&&<div className="gateForm">
+   <label>{t('填写一项明确动作，不含日期','One action without a date')}
+    <input maxLength={180} value={action} onChange={e=>write(e.target.value)} placeholder={t('提交复核报告','Submit the review report')}/>
+   </label>
+   <label>{t('截止日期','Deadline')}<input type="date" value={when} min={w.today} onChange={e=>set(e.target.value)}/></label>
+   <p className="sub">{t('另存为当前项目的新记录，原始条件保留。','Save a separate entry in this project and keep the original condition.')}</p>
+   {(w.autoAI||w.config.autoWiki)&&<p>{t('保存后可能发送到已配置的模型。','Saving may send this entry to the configured model.')}</p>}
+   <button className="primary" disabled={busy||!action.trim()||!when||when<w.today} onClick={submit}>{t('确认并创建待办','Confirm and create task')}</button>
+   {error&&<p role="alert">{t('未保存。请检查动作、日期和最新记录。','Not saved. Check the action, date and latest entry.')}</p>}
+  </div>}
+ </div>
+}
+
+function ProjectQuestions({w,p}:Props&{p:string}){
+ const t=w.word
+ const [kind,choose]=useState('week'),[term,search]=useState(''),[limit,more]=useState(4)
+ const questions=[
+  ['week',t('未来七天哪些任务到期？','What is due in the next seven days?')],
+  ['overdue',t('哪些任务已逾期？','What is overdue?')],
+  ['tasks',t('还有哪些待办？','What is still open?')],
+  ['progress',t('近七天有哪些状态变更？','What changed in the last seven days?')],
+  ['changes',t('历次变更的依据是什么？','What evidence explains each change?')],
+  ['review',t('哪些事件需要核对？','Which events need review?')],
+  ['risks',t('哪些风险还没解除？','Which risks remain open?')],
+  ['decisions',t('哪些决定已经确认？','Which decisions are confirmed?')],
+  ['owners',t('当前记录的负责人是谁？','Who is listed as owner?')]
+ ]
+ const names:Record<string,string>={...eventLabels(t),confirmed:t('已确认','Confirmed'),risk:t('未解除','Open risk'),
+  activated:t('已建待办','Task created'),due:t('到期','Due'),overdue:t('逾期','Overdue'),today:t('今天到期','Due today'),
+  undated:t('无明确期限','No exact deadline'),owner:t('负责人','Owner'),invalid:t('日期无效','Invalid date'),
+  stale:t('关联已失效','Stale link'),conflict:t('冲突','Conflict'),ambiguous:t('关联待核对','Review link')}
+ const results=w.projectAnswer(p,kind,term)
+ return <article className="card projectQuestions">
+  <div className="row wrap"><h2 className="grow">{t('项目问答','Project questions')}</h2><small>{t('本地查询 · 仅限当前项目','Local · This project only')}</small></div>
+  <div className="questionInputs">
+   <select aria-label={t('选择问题','Select question')} value={kind} onChange={e=>{choose(e.target.value);more(4)}}>
+    {questions.map(([key,title])=><option key={key} value={key}>{title}</option>)}
+   </select>
+   <input type="search" value={term} aria-label={t('筛选原文','Filter evidence')} placeholder={t('输入原文关键词','Filter by keyword')} onChange={e=>{search(e.target.value);more(4)}}/>
+  </div>
+  <p className="sub" role="status">{results.length?t('匹配记录 ','Matching entries ')+results.length:t('未找到匹配依据。可调整问题或关键词。','No matching evidence. Try a different question or keyword.')}</p>
+  {kind==='owners'&&w.memory.projects.get(p).owners.some((r:any,i:number,a:any[])=>r.name!==a[0].name)&&<p>{t('有多位负责人同时生效，请核对任期。','Multiple owners overlap. Check their effective dates.')}</p>}
+  {results.slice(0,limit).map(({source,state,when,related,before}:any,i:number)=><div className="memoryFact" key={i}>
+   <div className="bar"><b>{names[state]}</b>{when&&<small>{before&&before+' → '}{when}</small>}<Evidence w={w} source={source}/></div>
+   <p>{source.v}</p>
+   {related&&<div className="memoryCompare"><p>{related.v}</p><Evidence w={w} source={related}/></div>}
+   {kind==='review'&&<button className="line" onClick={()=>w.reviewEvent(source)}>{t('核对事件','Review event')}</button>}
+  </div>)}
+  {results.length>limit&&<button className="link" onClick={()=>more(limit+10)}>{t('查看更多','Show more')}</button>}
  </article>
 }
 
@@ -132,6 +231,7 @@ export function MemoryPage({w,p}:Props&{p:string}){
     <div><b>{t('最近进展','Latest update')}</b>{item(latest)}</div>
    </div>
   </article>
+  <ProjectQuestions w={w} p={p} key={p}/>
   <EventHistory w={w} events={memory.events}/>
   {[[t('已确认的决定','Confirmed decisions'),decisions.filter((d:any)=>d.state==='confirmed')],
     [t('待核对的决定','Unverified decisions'),decisions.filter((d:any)=>d.state!=='confirmed')],

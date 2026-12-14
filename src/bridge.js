@@ -58,8 +58,24 @@ function desk(){
  $('grid').className='newViews'
  const key='workstrand.trash'
  const trash=()=>practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
+ const memory=page===0||page===4?workMemory(rows,today,{view:eventView,dueDate,relativeDay,status:decisionStatus}):null
  mount=window.WorkstrandUI.mount(center,{
-  memory:page===0||page===4?workMemory(rows,today,{view:eventView,dueDate,relativeDay,status:decisionStatus}):null,
+  memory,
+  reviewEvent:source=>{
+   launchArgs={reviewSource:source}
+   book(source.x.p,'memory')
+  },
+  projectAnswer:(p,q,filter)=>projectAnswer(memory.projects.get(p),today,q,filter),
+  activate:async (event,text,when)=>{
+   const s=event.source,x=s.x
+   if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x||!memory.projects.get(x.p)?.events.includes(event))return false
+   const task=conditionTask(event,text,when,today,word('待办：','TODO: '),capture)
+   if(!task)return false
+   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
+   const ok=await save([{...task,id:uid(),time:clock()},...data])
+   if(ok)tip(word('已创建待办，可在原文中编辑或删除','Task created. Edit or delete its entry to revise it.'))
+   return ok
+  },
   linkEvent:async ({source:{x,v}},target)=>{
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
    const eventLinks=(x.eventLinks||[]).filter(b=>b.text!==v)
@@ -79,13 +95,14 @@ function desk(){
    if(alert.useful!==useful)ratings.push({id:alert.id,day:today,useful})
    return save(data.map(x=>x===note?{...x,ratings}:x))
   },
-  reminder:async (alert,until)=>{
+  reminder:async (alert,until,restore=false)=>{
    const note=alert.source.x
    if(busy||sandbox!==practice||revision!==rev||get(note.id)!==note)return false
    const reminders=(note.reminders||[]).filter(r=>r.id!==alert.id)
-   if(until)reminders.push({id:alert.id,until})
+   const value=restore&&['conditional','risk'].includes(alert.type)?today:until
+   if(value)reminders.push({id:alert.id,until:value})
    const ok=await save(data.map(x=>x===note?{...x,reminders}:x))
-   if(ok)tip(until?word('已移至稍后查看','Moved to set aside'):word('提醒已恢复','Reminder restored'))
+   if(ok)tip(restore?word('提醒已恢复','Reminder restored'):until?word('已移至稍后查看','Moved to set aside'):word('已取消提醒','Reminder cancelled'))
    return ok
   },
   ...journalState(rows),impactExample:globalThis.impactExample?.[uiLocale.startsWith('zh')?'zh':'en'],language:globalThis.WSLocale,page,args,rev:revision,here,model,config:here?runtimeState:{},today,word,decisionLabel,decisionStatus,decisionForm,
