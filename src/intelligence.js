@@ -106,7 +106,7 @@ function modelDraft(isTopic){
 
  const version=rev
  openDialog('synthesis',title,{scope,rows,size,claimLine,fusionLine,
-  request:()=>call('synthesis',{rev:version,mode:p?'topic':'period',scope,ids:rows.map(x=>x.id),lang:english?'en':'zh'}),
+  request:()=>call('synthesis',{rev:version,mode:p?'topic':'period',scope,ids:rows.map(x=>x.id),lang:globalThis.WSLocale.output('report')}),
   exportPage:(result,wiki)=>{
    let md='# '+title+' · '+scope+'\n'
    for(const o of result.items){

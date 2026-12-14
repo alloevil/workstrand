@@ -1,0 +1,6 @@
+[
+  {"id":"plan","p":"Pilot","title":"Decision: Test all pages","body":"","day":"2026-12-01","time":"09:00","decisions":[{"state":"withdrawn","version":1,"quote":"Decision: Test all pages","at":"2026-12-08T12:00:00Z","reason":"Start with one section","options":"","owner":"","reviewer":"","replacedBy":"new"}]},
+  {"id":"task","p":"Pilot","parent":"plan","title":"Checklist","body":"TODO: Prepare tests for all pages","day":"2026-12-02","time":"10:00"},
+  {"id":"new","p":"Pilot","title":"Decision: Test the FAQ first","body":"","day":"2026-12-08","time":"12:00","parent":"plan","replaces":{"id":"plan","quote":"Decision: Test all pages"}},
+  {"id":"rollout","p":"Pilot","title":"Review plan","body":"Depends on: Checklist | Scope\nDepends on: Launch | Checklist\nOwner: Editor A | 2026-12-01 | 2026-12-10\nOwner: Editor B | 2026-12-08","day":"2026-12-01","time":"08:45"}
+]

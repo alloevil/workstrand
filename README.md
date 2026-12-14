@@ -4,7 +4,11 @@
 
 [**下载源码 ZIP**](https://github.com/alloevil/workstrand/archive/refs/heads/main.zip) · [Windows 内网配置](#windows-内网配置) · [使用指南](GUIDE.md) · [English](README.en.md)
 
-[![跨平台测试](https://github.com/alloevil/workstrand/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/alloevil/workstrand/actions/workflows/test.yml) · [Apache-2.0](LICENSE) · Python 3.9+ · 中文 / English
+[![跨平台测试](https://github.com/alloevil/workstrand/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/alloevil/workstrand/actions/workflows/test.yml) · [Apache-2.0](LICENSE) · Python 3.9+ · 简中、English 及六种预览语言
+
+**V16** · [正式版本与 Windows 免安装包](https://github.com/alloevil/workstrand/releases) · [工作本体与影响分析](V16.md) · [Python SDK / MCP](V16.md#work-ontology-api-and-sdk)
+
+图纸变更后，需要复核哪些工作？在「决策中心 → 影响分析」选择变更对象，沿依赖查看每一级的原文依据。可直接试用内置样例。本机版支持分析自己的项目。
 
 ## 第一次使用
 

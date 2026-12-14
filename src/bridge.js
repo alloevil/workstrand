@@ -6,6 +6,12 @@ function validLinks(events){
 }
 function workTitle(){return word('Workstrand 事脉 · 本地工作日志与决策追踪','Workstrand · Local-first work journal and decision log')}
 // Boundary between the plain JS editor and React views. No note content in HTML attributes.
+if(globalThis.WSLocale){
+ const zhLabels=['工作台','历史回顾','Wiki 文档','Agent 助手','项目知识']
+ const enLabels=['Home','History','Wiki Document','Agent Assistant','Projects']
+ enLabels.forEach((k,i)=>{label[i]=word(zhLabels[i],k)})
+ Object.assign(allKinds,{decision:word('决策','Decision'),todo:word('待办','Task'),risk:word('风险','Risk'),insight:word('经验','Lesson')})
+}
 label.push(word('决策中心','Decisions'),word('项目总览','Overview'))
 label.push(word('产品进度','Progress'))
 keys.push('scales','chart','progress')
@@ -53,7 +59,7 @@ function desk(){
  const key='workstrand.trash'
  const trash=()=>practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
  mount=window.WorkstrandUI.mount(center,{
-  ...journalState(rows),page,args,rev:revision,here,model,config:here?runtimeState:{},today,word,decisionLabel,decisionStatus,decisionForm,
+  ...journalState(rows),impactExample:globalThis.impactExample?.[uiLocale.startsWith('zh')?'zh':'en'],language:globalThis.WSLocale,page,args,rev:revision,here,model,config:here?runtimeState:{},today,word,decisionLabel,decisionStatus,decisionForm,
   checked,topicName,reportArchive,category,taskFlip,reviewChange,allKinds,resolveName,snapshotTopic,downloadTopic,modelDraft,
   topicKey:topic,chooseTopic:key=>{topic=key},hosted:!local&&!standalone,
   openFeature:(n,opts,demo)=>{

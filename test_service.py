@@ -51,7 +51,7 @@ def exercise(package):
         row=dict(id='sample',title='Initial help page',body='FAQ',day='2026-12-09',
                  time='10:00',p='Help',wiki=False)
         with launch(root) as call:
-            assert b'Workstrand V15' in call('/')
+            assert b'Workstrand V16' in call('/')
             assert call('/state')['rev']==0
             call('/save',dict(rev=0,rows=[row]))
             first=call('/journal',{})['first']

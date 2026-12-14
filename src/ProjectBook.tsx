@@ -90,7 +90,7 @@ function Revision({w,docs,entries}:{w:any,docs:any[],entries:Plan['added']}){
  async function suggest(){
   wait(true);reset()
   try{
-   const result=await w.call('wiki-revision',{rev:w.rev,doc:id,paragraph,clips:clips.map(({id,version,quote})=>({id,version,quote})),lang:t('zh','en')})
+   const result=await w.call('wiki-revision',{rev:w.rev,doc:id,paragraph,clips:clips.map(({id,version,quote})=>({id,version,quote})),lang:w.language.output('report')})
    if(result.proposal)show(result.proposal)
    else tell(t('本次没有通过引用检查的修改建议。','No proposed change passed citation checks.'))
   }catch{tell(t('请求失败或材料已变化。请刷新后重试。','Request failed or material changed. Reload and retry.'))}finally{wait(false)}

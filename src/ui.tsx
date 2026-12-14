@@ -1,3 +1,4 @@
+import {Impact} from './Impact'
 import {Owl,Deep} from './Advanced'
 export {dialog} from './Dialogs'
 import {Shell,Home,History,Report} from './Journal'
@@ -345,9 +346,9 @@ function workspace(w:Host){
   const facts=asFacts(pick(p)).filter(r=>r.o.k==='decision')
   const filters=['all','pending','confirmed','withdrawn','stale']
   const listed=facts.filter(r=>filter==='all'||filter===r.state).filter(({x,o})=>(x.title+x.p+o.v).toLowerCase().includes(q.trim().toLowerCase()))
-  const [mode,select]=useState(w.args.evolution?'evolution':w.args.people?'people':w.args.facts?'facts':w.args.journal?'history':'list')
-  return <><Header title={t('决策中心','Decisions')} hint={t('沿原文追踪判断、依据和后续变化。','Trace each decision to its source and revisions.')}><div className="deskTabs"><button className={mode==='list'?'chosen':''} onClick={()=>select('list')}>{t('决策记录','Decisions')}</button><button className={mode==='evolution'?'chosen':''} onClick={()=>select('evolution')}>{t('演变时间线','Timeline')}</button><button className={mode==='facts'?'chosen':''} onClick={()=>select('facts')}>{t('时态查询','As of')}</button><button className={mode==='people'?'chosen':''} onClick={()=>select('people')}>{t('人物核对','People')}</button><button className={mode==='history'?'chosen':''} onClick={()=>select('history')}>{t('回放与恢复','Replay & restore')}</button></div></Header>
-  {mode==='evolution'?<Evolution p={p} setP={setP}/>:mode==='people'?<People initial={p}/>:mode==='facts'?<Timeline initial={p}/>:mode==='history'?<Journal/>:<div className="deskCols"><div><div className="deskFilters"><input type="search" value={q} placeholder={t('搜索决策、项目或标题','Find a decision, project or title')} onChange={e=>search(e.target.value)}/><Project p={p} set={setP}/></div>
+  const [mode,select]=useState(w.args.impact?'impact':w.args.evolution?'evolution':w.args.people?'people':w.args.facts?'facts':w.args.journal?'history':'list')
+  return <><Header title={t('决策中心','Decisions')} hint={t('沿原文追踪判断、依据和后续变化。','Trace each decision to its source and revisions.')}><div className="deskTabs"><button className={mode==='list'?'chosen':''} onClick={()=>select('list')}>{t('决策记录','Decisions')}</button><button className={mode==='evolution'?'chosen':''} onClick={()=>select('evolution')}>{t('演变时间线','Timeline')}</button><button className={mode==='impact'?'chosen':''} onClick={()=>select('impact')}>{t('影响分析','Impact')}</button><button className={mode==='facts'?'chosen':''} onClick={()=>select('facts')}>{t('时态查询','As of')}</button><button className={mode==='people'?'chosen':''} onClick={()=>select('people')}>{t('人物核对','People')}</button><button className={mode==='history'?'chosen':''} onClick={()=>select('history')}>{t('回放与恢复','Replay & restore')}</button></div></Header>
+  {mode==='impact'?<Impact w={w} initial={p}/>:mode==='evolution'?<Evolution p={p} setP={setP}/>:mode==='people'?<People initial={p}/>:mode==='facts'?<Timeline initial={p}/>:mode==='history'?<Journal/>:<div className="deskCols"><div><div className="deskFilters"><input type="search" value={q} placeholder={t('搜索决策、项目或标题','Find a decision, project or title')} onChange={e=>search(e.target.value)}/><Project p={p} set={setP}/></div>
   <div className="bar">{filters.map(k=><button key={k} className={filter===k?'active':'muted'} onClick={()=>set(k)}>{k==='all'?t('全部','All'):w.decisionLabel(k)} · {k==='all'?facts.length:facts.filter(v=>v.state===k).length}</button>)}</div>
   {!logs.length?<Blank/>:!listed.length?<p className="empty">{t('没有符合条件的决策。用「决定：」记录一项决定，或从原文校正分类。','No matches. Use “Decision:” or classify a sentence in a source.')}</p>:<div className="thread">{listed.map(({x,o,n,state})=>{
    const id=x.id+'-'+n,events=x.decisions?.filter(e=>e.quote===o.v)||[],last=events.at(-1)
@@ -501,7 +502,7 @@ function workspace(w:Host){
    try{
     let result:any
     if(w.here){
-     result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:t('zh','en'),use,semantic,sag,previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
+     result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:w.language.output('answer'),use,semantic,sag,previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
     }else{
      const candidates=rows.filter(x=>(p==='*'||x.p===p)&&(!start||x.day>=start)&&(!end||x.day<=end))
      const matches=candidates.map(x=>{

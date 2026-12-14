@@ -69,6 +69,18 @@ function extract(x){
   if(/尚未决定|未确定|无需|不需要|是否|[？?]$/.test(s))continue
   if(/^(?:[-*]\s*)?\[x\]|^(?:已完成|已解决)/i.test(s))continue
   if(/^(?:not decided|no decision|no action|completed|done)\b/i.test(s))continue
+  const explicit=s.match(/^(?:[-*]\s*)?([^:：]{1,32}?)\s*[:：]/u)?.[1]?.toLowerCase()
+  if(explicit){
+   const tags={
+    decision:['决定','決定','决策','決策','结论','結論','decision','결정','entscheidung','décision','decisión'],
+    todo:['待办','待辦','任务','任務','todo','to-do','task','action item','タスク','할 일','aufgabe','à faire','tarea'],
+    risk:['风险','風險','阻塞','问题','問題','risk','リスク','위험','risiko','risque','riesgo'],
+    insight:['经验','經驗','lesson','insight','教訓','교훈','erkenntnis','leçon','lección']
+   }
+   const key=Object.keys(tags).find(k=>tags[k].includes(explicit))
+   if(key){put(key,s);continue}
+   if(['depends on','依赖','依賴','关系','關係','relation','owner','负责人','負責人','phase','阶段','階段'].includes(explicit))continue
+  }
   const enKind=/\b(?:to[- ]?do|task:|action item|next step|follow up|promised to|due by|we need to)\b/i.test(s)?'todo':/\b(?:risk|blocked|blocker|delay)\b/i.test(s)?'risk':/\b(?:decision|decided|agreed to|we chose)\b/i.test(s)?'decision':/\b(?:lesson|insight|learned|root cause)\b/i.test(s)?'insight':''
   if(enKind){put(enKind,s);continue}
   let k=/^(决定|决策|结论)[:：]/.test(s)?'decision':/^(风险|阻塞|问题)[:：]/.test(s)?'risk':/待办|TODO|承诺|答应|截止|下一步|跟进|计划|需要|明天|下周|^\s*[-*]?\s*\[ \]/i.test(s)?'todo':/风险|阻塞|卡点|未解决|延期|问题[:：]|瓶颈/.test(s)?'risk':/决定|决策|敲定|确定|达成一致|结论|最终采用|确认采用|明确采用|定为|同意采用/.test(s)?'decision':/经验|教训|复盘|注意事项|解决方案|根因|心得|踩坑/.test(s)?'insight':''
@@ -143,11 +155,15 @@ function dueDate(t,base){
   const s=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
   return !isNaN(Date.parse(s))&&relativeDay(s,0)===s?s:''
  }
- if(/后天|day after tomorrow/i.test(t))return relativeDay(base,2)
- if(/明天|明日|tomorrow/i.test(t))return relativeDay(base,1)
- if(/今天|今日|today/i.test(t))return base
- const w=t.match(/(下|本|这)?(?:周|星期)([一二三四五六日天])|\b(next |this )?(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?\b/i)
- if(!w)return ''
+ if(/后天|後天|明後日|모레|übermorgen|après-demain|pasado mañana|day after tomorrow/i.test(t))return relativeDay(base,2)
+ if(/明天|明日(?!曜)|내일|\b(?:morgen|demain|mañana|tomorrow)\b/i.test(t))return relativeDay(base,1)
+ if(/今天|今日|오늘|\b(?:heute|aujourd[’']hui|hoy|today)\b/i.test(t))return base
+ const w=t.match(/(下|本|这|這)?(?:周|週|星期)([一二三四五六日天])|\b(next |this )?(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?\b/i)
+ if(!w){
+  const week=['月曜日|월요일|montag|lundi|lunes','火曜日|화요일|dienstag|mardi|martes','水曜日|수요일|mittwoch|mercredi|miércoles','木曜日|목요일|donnerstag|jeudi|jueves','金曜日|금요일|freitag|vendredi|viernes','土曜日|토요일|samstag|samedi|sábado','日曜日|일요일|sonntag|dimanche|domingo']
+  const i=week.findIndex(names=>names.split('|').some(v=>t.toLowerCase().includes(v)))
+  return i<0?'':relativeDay(base,(i-(new Date(base+'T12:00:00Z').getUTCDay()+6)%7+7)%7)
+ }
  const dow=(new Date(base+'T12:00:00Z').getUTCDay()+6)%7
  const target=w[2]?Math.min(6,'一二三四五六日天'.indexOf(w[2])):['mon','tue','wed','thu','fri','sat','sun'].indexOf(w[4].toLowerCase())
  const prefix=(w[1]||w[3]||'').trim().toLowerCase()

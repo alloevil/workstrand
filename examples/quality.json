@@ -1,0 +1,8 @@
+{
+  "namespace": "quality",
+  "predicates": {
+    "uses": "dependency",
+    "reviewer": "single",
+    "checks": "many"
+  }
+}

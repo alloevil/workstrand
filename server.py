@@ -208,6 +208,9 @@ def respond(d):
 def dispatch(path,d):
     if path in ('/save','/retry'):
         return update(d,path=='/retry')
+    if path=='/ontology':
+        import workstrand
+        return workstrand.dispatch(SELF,d)
     if path=='/deep-fusion':
         import deepfusion
         return deepfusion.dispatch(SELF,d)

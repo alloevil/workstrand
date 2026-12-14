@@ -6,6 +6,10 @@
 
 [![Cross-platform tests](https://github.com/alloevil/workstrand/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/alloevil/workstrand/actions/workflows/test.yml) · [Apache-2.0](LICENSE) · Python 3.9+ · English / 中文
 
+**V16** · [Releases and portable Windows build](https://github.com/alloevil/workstrand/releases) · [Work ontology, Python SDK and MCP](V16.md#work-ontology-api-and-sdk)
+
+What needs review when a specification changes? Open **Decisions → Impact** to follow project dependencies back to the original notes. Explore the fictional sample offline or start the local server for your projects. English and Simplified Chinese are the primary languages, with six additional preview locales for core actions.
+
 ## Try your first entry
 
 1. **Extract the ZIP** and open the folder containing `start.bat`. For a preview, open `dist/index.html` in your browser. For daily use, start the local server as shown below.

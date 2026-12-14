@@ -24,16 +24,25 @@ if left: raise ValueError('Missing English translation: '+str(left))
 extra='\n'.join((src/name).read_text(encoding='utf8') for name in ['ontology.js','interactions.js','decisions.js','intelligence.js','bridge.js'])
 body=body.replace('\ninit()','\n'+extra+'\ninit()')
 en=en.replace('\ninit()','\n'+extra+'\ninit()')
+from workstrand import analyze
+sample = analyze(json.loads((base/'examples/impact.json').read_text(encoding='utf8')), 'Pilot', '2026-12-08', changed='Scope')
+sample_zh = analyze(json.loads((base/'examples/impact.zh.json').read_text(encoding='utf8')), '试点', '2026-12-08', changed='测试范围')
 loader="""
-const english=(localStorage.getItem('workstrand.language')||(/^en/i.test(navigator.language)?'en':'zh'))==='en'
-document.documentElement.dataset.theme=localStorage.getItem('wsTheme')||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')
-const uiLocale=english?'en-US':'zh-CN'
-document.documentElement.lang=uiLocale
-if(english)document.title='Workstrand · Work log'
 const appScript=document.createElement('script')
 appScript.textContent=document.getElementById(english?'en-app':'zh-app').textContent
 document.body.appendChild(appScript)
 """
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError('Duplicate translation')
+    return dict(pairs)
+tables={key:json.loads((base/'locales'/(key+'.json')).read_text(encoding='utf8'),object_pairs_hook=unique)
+        for key in ['zh-TW','ja','ko','de','fr','es']}
+for name,table in tables.items():
+    if set(table)!=set(tables['ja']) or not all(isinstance(v,str) and v.strip() for v in table.values()):
+        raise ValueError('Incomplete core catalog: '+name)
+loader='const catalogs='+json.dumps(tables,ensure_ascii=False).replace('<',r'\u003c')+';\n'+(src/'language.js').read_text(encoding='utf8')+loader
+loader='globalThis.impactExample='+json.dumps({'en':sample,'zh':sample_zh},ensure_ascii=False).replace('<',r'\u003c')+';\n'+loader
 head=head.replace('</style>',(src/'design.css').read_text(encoding='utf8')+(src/'progress.css').read_text(encoding='utf8')+'</style>')
 bundle=(src/'ui.bundle.js').read_text(encoding='utf8')
 compiled=head+'<script>'+bundle+'</script>'+'<script type="text/plain" id="zh-app">'+body+'</script><script type="text/plain" id="en-app">'+en+'</script><script>'+loader+'</script></html>'

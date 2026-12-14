@@ -361,3 +361,26 @@ button.receiptLabel:hover{box-shadow:0 0 0 1px var(--focus)}
  .firstEntry .link{padding-inline:5px}
  .firstStorage{display:none}
 }
+
+/* Project-scoped impact analysis */
+.impact{margin-top:20px;overflow-wrap:anywhere}
+.impactHint,.impactControls{margin:14px 0;padding:16px;border-radius:12px;background:var(--tint)}
+.impactControls label{display:grid;gap:4px;font-size:13px;min-width:0;flex:1 1 170px}
+.impactControls :is(input,select){background:var(--surface);border-radius:8px;color:var(--ink);padding:9px;width:100%}
+.impactCards{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:14px;align-items:start}
+.impactCards h2{margin-bottom:14px}
+.impactCards p,.impactSource small{font-size:14px;color:var(--sub)}
+.impactCards article>div+div{margin-top:14px;border-top:1px solid var(--edge);padding-top:14px}
+.impactSource{display:grid;gap:4px;margin:10px 0;padding:9px 14px;background:var(--soft);border-radius:9px}
+.impactSource button{justify-self:start;padding:0}
+.impact summary{cursor:pointer;color:var(--focus);padding:6px 0}
+.impact pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.languagePanel{width:min(390px,92vw);padding:24px;border:1px solid var(--edge);background:var(--surface);color:var(--ink);border-radius:17px}
+#note.firstDraft{min-height:8.8em}
+@media(max-width:520px){#note.firstDraft{min-height:10.2em}}
+.languagePanel label{display:grid;gap:4px;margin:16px 0;font-size:14px}
+.languagePanel select{padding:9px;background:var(--soft);color:var(--ink);border-radius:8px;width:100%}
+.languagePanel .bar{justify-content:flex-end}
+.languagePanel::backdrop{background:#14291f66}
+.langBtn{white-space:nowrap}
+@media(max-width:520px){.langBtn span{display:none}.langBtn{padding-inline:4px}}

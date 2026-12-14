@@ -24,7 +24,9 @@ def enabled(s,k):
     return str(s.opt(k)).lower() in ('true','yes','1')
 
 def prompt(role,lang):
-    return ROLES[role]+(' Answer in English. ' if lang=='en' else ' 用中文作答。')+RULES
+    names={'zh':'Simplified Chinese','zh-TW':'Traditional Chinese','en':'English',
+           'fr':'French','de':'German','es':'Spanish','ko':'Korean','ja':'Japanese'}
+    return ROLES[role]+' Answer in '+names.get(lang,'Simplified Chinese')+'. '+RULES
 
 def verify(response,records):
     obj=json.loads(response[response.index('{'):response.rindex('}')+1])
