@@ -3,6 +3,7 @@ import sys
 from backend import memory_engine as mem
 from backend import intelligence as intel
 SELF=sys.modules[__name__]
+from datetime import date
 import hashlib
 import json
 import os
@@ -76,6 +77,27 @@ def state(c):
                 modelReady=bool(opt('MODEL_URL') and opt('MODEL_NAME')),backend=backend,mode=MODE,
                 pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
 
+def validate_days(row):
+    """Reject impossible dates before replacing any part of a workspace."""
+    def check(value):
+        if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+            raise ValueError('Invalid calendar day')
+
+    for note in (row, *row.get('versions', [])):
+        if note is row or 'day' in note:
+            check(note['day'])
+        for key in ('checks', 'ratings'):
+            for item in note.get(key) or []:
+                check(item['day'])
+        for item in note.get('reminders') or []:
+            if item['until'] != 'dismissed':
+                check(item['until'])
+        for item in note.get('decisions') or []:
+            for key in ('support', 'against'):
+                if item.get(key) is not None:
+                    check(item[key]['day'])
+
+
 def update(d,retry=False):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
@@ -85,6 +107,8 @@ def update(d,retry=False):
         if retry:
             c.execute("UPDATE notes SET status='pending' WHERE status='failed'")
         else:
+            for row in d['rows']:
+                validate_days(row)
             if prev['rows'] is not None:
                 c.execute('INSERT INTO backups VALUES (?,?)',(prev['rev'],dump(prev['rows'])))
                 c.execute('DELETE FROM backups WHERE rev<=?',(prev['rev']-10,))

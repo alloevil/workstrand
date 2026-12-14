@@ -46,7 +46,12 @@ function choose(el){if(el.value==='!'){el.value=project;return createProject()}p
 function linkDoc(){
  openDialog('link','关联 Wiki',{docs:docs().filter(x=>practice||!x.demo),choose:id=>{linked=id;remember();modal.close();render()}})
 }
-function removeItem(id){if(confirm(deleteMessage())){if(practice||!local)localTrash(get(id));if(linked===id)linked='';save(data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x.parent===id?{...x,parent:''}:x))}}
+async function removeItem(id){
+ if(!confirm(deleteMessage()))return
+ const removed=get(id)
+ const next=data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x.parent===id?{...x,parent:''}:x)
+ if(await save(next,removed)&&linked===id){linked='';remember()}
+}
 function matches(q){let terms=q.toLowerCase().split(/\s+/).filter(Boolean);return data.filter(x=>terms.every(t=>[x.title,x.body,x.p,x.day,x.knowledge?.summary,...extract(x).people,...extract(x).items.map(y=>y.v)].join(' ').toLowerCase().includes(t)))}
 function search(){findOverlay()}
 let seq=0,legacyAgent=false
@@ -77,7 +82,15 @@ function manage(){
 }
 function clearDemo(){if(confirm('清除全部未编辑的示例？')){answer=query=linked='';refs=[];save(data.filter(x=>!x.demo))}}
 function markdown(){download('SAG-'+today+'.md',data.map(x=>'# '+x.title+'\n\n'+x.day+' '+x.p+' '+(get(x.link)?.title||'')+'\n\n'+x.body).join('\n\n'))}
-async function restore(el){try{let a=JSON.parse(await el.files[0].text());if(!Array.isArray(a)||a.some(x=>typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time||''].every(v=>typeof v==='string'))||new Set(a.map(x=>x.id)).size!==a.length)throw Error();if(confirm('用备份替换当前数据？'))save(a)}catch{alert('备份格式不正确')}}
+async function restore(el){
+ try{
+  const rows=JSON.parse(await el.files[0].text())
+  if(!Array.isArray(rows)||new Set(rows.map(x=>x.id)).size!==rows.length)throw Error()
+  if(!checkDays(rows))return
+  normalize(rows)
+  if(confirm('用备份替换当前数据？'))await save(rows)
+ }catch{alert('备份格式不正确')}
+}
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}if(e.target.id==='note'&&(e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();add()}})
 document.querySelector('section').onclick=()=>side.classList.remove('open')
 const standalone=location.protocol==='file:'
@@ -158,18 +171,44 @@ async function call(path,obj){
  if(!r.ok)throw Error(r.status===409?'其他窗口已更新，请备份输入并刷新页面。':'本地服务不可用，请检查启动窗口。')
  return r.json()
 }
-async function save(next){
+// Keep the exact bytes read, including legacy entries before normalization.
+let browserSnapshot
+function loadBrowserRows(){
+ browserSnapshot=localStorage.getItem('sagdesk1')
+ return normalize(JSON.parse(browserSnapshot||'null')||[])
+}
+async function writeBrowserRows(next,removed){
+ const raw=JSON.stringify(next)
+ function commit(){
+  if(localStorage.getItem('sagdesk1')!==browserSnapshot)return false
+  if(removed)localTrash(removed)
+  localStorage.setItem('sagdesk1',raw)
+  browserSnapshot=raw
+  return true
+ }
+ // Serialize even simultaneous saves where Web Locks is available.
+ return navigator.locks?.request?navigator.locks.request('workstrand.sagdesk1',commit):commit()
+}
+async function save(next,removed=null){
  if(busy){alert('正在保存，请稍后重试');return false}
  busy=true
  try{
+ if(!checkDays(next))return false
  next=normalize(next)
  const existingIds=new Set(data.map(x=>x.id))
  for(const x of next)if(!existingIds.has(x.id)&&!x.createdAt)x.createdAt=new Date().toISOString()
- if(practice){practiceData=data=next}
+ if(practice){if(removed)localTrash(removed);practiceData=data=next}
  else if(local)readState(await call('save',{rows:next,rev}))
- else{localStorage.setItem('sagdesk1',JSON.stringify(next));data=next}
+ else{
+  if(!await writeBrowserRows(next,removed)){
+   alert('其他窗口已更新，请备份输入并刷新页面。')
+   return false
+  }
+  data=next
+ }
  activeThread=[];demoThread=[];answer=query='';refs=[];seq++;busy=false;modal.close();render();return true
- }catch(e){busy=false;alert(local?e.message:'保存失败，请检查备份格式或可用空间。');return false}
+ }catch(e){alert(local?e.message:'保存失败，请检查备份格式或可用空间。');return false}
+ finally{busy=false}
 }
 async function refreshAI(){
  if([2,3,5,6,7,8,9].includes(page)||practice||!local||busy||modal.open||!pending||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('q')?.value)return
@@ -187,7 +226,7 @@ async function init(){
  try{
  if(globalThis.workstrandDemo){practice=true;data=sampleWorkspace();render();return}
  if(local){readState(await call('state'));setInterval(refreshAI,4500)}
- else data=normalize(JSON.parse(localStorage.getItem('sagdesk1')||'null')||[])
+ else data=loadBrowserRows()
  window.addEventListener('hashchange',()=>{if(location.hash==='#progress'&&page!==9)nav(9);else if(page===9&&location.hash!=='#progress')nav(0)})
  recall();if(location.hash==="#demo")switchWorkspace();else render()
  }catch{center.textContent='读取数据失败。请检查本地服务或浏览器存储权限后刷新。'}

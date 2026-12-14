@@ -81,3 +81,5 @@ async function checkVault(){
  console.log('Backup roundtrip and incorrect password OK')
 }
 checkVault().catch(e=>{console.error(e);process.exitCode=1})
+
+require('./test_browser_writes')

@@ -751,7 +751,12 @@ function choose(el){if(el.value==='!'){el.value=project;return createProject()}p
 function linkDoc(){
  openDialog('link','关联 Wiki',{docs:docs().filter(x=>practice||!x.demo),choose:id=>{linked=id;remember();modal.close();render()}})
 }
-function removeItem(id){if(confirm(deleteMessage())){if(practice||!local)localTrash(get(id));if(linked===id)linked='';save(data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x.parent===id?{...x,parent:''}:x))}}
+async function removeItem(id){
+ if(!confirm(deleteMessage()))return
+ const removed=get(id)
+ const next=data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x.parent===id?{...x,parent:''}:x)
+ if(await save(next,removed)&&linked===id){linked='';remember()}
+}
 function matches(q){let terms=q.toLowerCase().split(/\s+/).filter(Boolean);return data.filter(x=>terms.every(t=>[x.title,x.body,x.p,x.day,x.knowledge?.summary,...extract(x).people,...extract(x).items.map(y=>y.v)].join(' ').toLowerCase().includes(t)))}
 function search(){findOverlay()}
 let seq=0,legacyAgent=false
@@ -782,7 +787,15 @@ function manage(){
 }
 function clearDemo(){if(confirm('清除全部未编辑的示例？')){answer=query=linked='';refs=[];save(data.filter(x=>!x.demo))}}
 function markdown(){download('SAG-'+today+'.md',data.map(x=>'# '+x.title+'\n\n'+x.day+' '+x.p+' '+(get(x.link)?.title||'')+'\n\n'+x.body).join('\n\n'))}
-async function restore(el){try{let a=JSON.parse(await el.files[0].text());if(!Array.isArray(a)||a.some(x=>typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time||''].every(v=>typeof v==='string'))||new Set(a.map(x=>x.id)).size!==a.length)throw Error();if(confirm('用备份替换当前数据？'))save(a)}catch{alert('备份格式不正确')}}
+async function restore(el){
+ try{
+  const rows=JSON.parse(await el.files[0].text())
+  if(!Array.isArray(rows)||new Set(rows.map(x=>x.id)).size!==rows.length)throw Error()
+  if(!checkDays(rows))return
+  normalize(rows)
+  if(confirm('用备份替换当前数据？'))await save(rows)
+ }catch{alert('备份格式不正确')}
+}
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}if(e.target.id==='note'&&(e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();add()}})
 document.querySelector('section').onclick=()=>side.classList.remove('open')
 const standalone=location.protocol==='file:'
@@ -863,18 +876,44 @@ async function call(path,obj){
  if(!r.ok)throw Error(r.status===409?'其他窗口已更新，请备份输入并刷新页面。':'本地服务不可用，请检查启动窗口。')
  return r.json()
 }
-async function save(next){
+// Keep the exact bytes read, including legacy entries before normalization.
+let browserSnapshot
+function loadBrowserRows(){
+ browserSnapshot=localStorage.getItem('sagdesk1')
+ return normalize(JSON.parse(browserSnapshot||'null')||[])
+}
+async function writeBrowserRows(next,removed){
+ const raw=JSON.stringify(next)
+ function commit(){
+  if(localStorage.getItem('sagdesk1')!==browserSnapshot)return false
+  if(removed)localTrash(removed)
+  localStorage.setItem('sagdesk1',raw)
+  browserSnapshot=raw
+  return true
+ }
+ // Serialize even simultaneous saves where Web Locks is available.
+ return navigator.locks?.request?navigator.locks.request('workstrand.sagdesk1',commit):commit()
+}
+async function save(next,removed=null){
  if(busy){alert('正在保存，请稍后重试');return false}
  busy=true
  try{
+ if(!checkDays(next))return false
  next=normalize(next)
  const existingIds=new Set(data.map(x=>x.id))
  for(const x of next)if(!existingIds.has(x.id)&&!x.createdAt)x.createdAt=new Date().toISOString()
- if(practice){practiceData=data=next}
+ if(practice){if(removed)localTrash(removed);practiceData=data=next}
  else if(local)readState(await call('save',{rows:next,rev}))
- else{localStorage.setItem('sagdesk1',JSON.stringify(next));data=next}
+ else{
+  if(!await writeBrowserRows(next,removed)){
+   alert('其他窗口已更新，请备份输入并刷新页面。')
+   return false
+  }
+  data=next
+ }
  activeThread=[];demoThread=[];answer=query='';refs=[];seq++;busy=false;modal.close();render();return true
- }catch(e){busy=false;alert(local?e.message:'保存失败，请检查备份格式或可用空间。');return false}
+ }catch(e){alert(local?e.message:'保存失败，请检查备份格式或可用空间。');return false}
+ finally{busy=false}
 }
 async function refreshAI(){
  if([2,3,5,6,7,8,9].includes(page)||practice||!local||busy||modal.open||!pending||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('q')?.value)return
@@ -892,7 +931,7 @@ async function init(){
  try{
  if(globalThis.workstrandDemo){practice=true;data=sampleWorkspace();render();return}
  if(local){readState(await call('state'));setInterval(refreshAI,4500)}
- else data=normalize(JSON.parse(localStorage.getItem('sagdesk1')||'null')||[])
+ else data=loadBrowserRows()
  window.addEventListener('hashchange',()=>{if(location.hash==='#progress'&&page!==9)nav(9);else if(page===9&&location.hash!=='#progress')nav(0)})
  recall();if(location.hash==="#demo")switchWorkspace();else render()
  }catch{center.textContent='读取数据失败。请检查本地服务或浏览器存储权限后刷新。'}
@@ -1530,26 +1569,54 @@ function relativeDay(base,n){
  d.setUTCDate(d.getUTCDate()+n)
  return d.toISOString().slice(0,10)
 }
-function dueDate(t,base){
- const explicit=t.match(/(?:^|[^\d])(\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?/)
+function calendarDay(value){
+ return typeof value==='string'&&/^\d{4}-\d\d-\d\d$/.test(value)&&!value.startsWith('0000')&&
+  Number.isFinite(Date.parse(value))&&relativeDay(value,0)===value
+}
+// Keep the matched text alongside the resolved day so dependency names and
+// deadlines use the same grammar. No date is removed from the source note.
+function deadlineMention(t,base){
+ const explicit=t.match(/(?:^|[^\d])((\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?)(?!\d)/)
  if(explicit){
-  const [y,m,d]=explicit.slice(explicit[1]?1:4,explicit[1]?4:7)
-  const s=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
-  return !isNaN(Date.parse(s))&&relativeDay(s,0)===s?s:''
+  const [y,m,d]=explicit.slice(explicit[2]?2:5,explicit[2]?5:8)
+  const when=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
+  return calendarDay(when)?{when,token:explicit[1]}:null
  }
- if(/后天|後天|明後日|모레|übermorgen|après-demain|pasado mañana|day after tomorrow/i.test(t))return relativeDay(base,2)
- if(/明天|明日(?!曜)|내일|\b(?:morgen|demain|mañana|tomorrow)\b/i.test(t))return relativeDay(base,1)
- if(/今天|今日|오늘|\b(?:heute|aujourd[’']hui|hoy|today)\b/i.test(t))return base
+ if(!calendarDay(base))return null
+ const relative=(token,n)=>({when:relativeDay(base,n),token})
+ const later=t.match(/后天|後天|明後日|모레|übermorgen|après-demain|pasado mañana|day after tomorrow/i)
+ if(later)return relative(later[0],2)
+ const tomorrow=t.match(/明天|明日(?!曜)|내일|\b(?:morgen|demain|mañana|tomorrow)\b/i)
+ if(tomorrow)return relative(tomorrow[0],1)
+ const current=t.match(/今天|今日|오늘|\b(?:heute|aujourd[’']hui|hoy|today)\b/i)
+ if(current)return {token:current[0],when:base}
  const w=t.match(/(下|本|这|這)?(?:周|週|星期)([一二三四五六日天])|\b(next |this )?(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?\b/i)
+ const dow=(new Date(base+'T12:00:00Z').getUTCDay()+6)%7
  if(!w){
   const week=['月曜日|월요일|montag|lundi|lunes','火曜日|화요일|dienstag|mardi|martes','水曜日|수요일|mittwoch|mercredi|miércoles','木曜日|목요일|donnerstag|jeudi|jueves','金曜日|금요일|freitag|vendredi|viernes','土曜日|토요일|samstag|samedi|sábado','日曜日|일요일|sonntag|dimanche|domingo']
-  const i=week.findIndex(names=>names.split('|').some(v=>t.toLowerCase().includes(v)))
-  return i<0?'':relativeDay(base,(i-(new Date(base+'T12:00:00Z').getUTCDay()+6)%7+7)%7)
+  const lower=t.toLowerCase()
+  for(const [i,names] of week.entries()){
+   const token=names.split('|').find(v=>lower.includes(v))
+   if(token)return relative(t.slice(lower.indexOf(token),lower.indexOf(token)+token.length),(i-dow+7)%7)
+  }
+  return null
  }
- const dow=(new Date(base+'T12:00:00Z').getUTCDay()+6)%7
  const target=w[2]?Math.min(6,'一二三四五六日天'.indexOf(w[2])):['mon','tue','wed','thu','fri','sat','sun'].indexOf(w[4].toLowerCase())
  const prefix=(w[1]||w[3]||'').trim().toLowerCase()
- return relativeDay(base,target-dow+((prefix==='下'||prefix==='next'||(!prefix&&target<dow))?7:0))
+ return relative(w[0],target-dow+((prefix==='下'||prefix==='next'||(!prefix&&target<dow))?7:0))
+}
+function dueDate(t,base){
+ return deadlineMention(t,base)?.when||''
+}
+function taskTopic(item,day){
+ if(item.flow?.topic)return item.flow.topic
+ const name=item.v.replace(/^(?:待办|待辦|todo|task)\s*[:：]\s*/i,'').replace(/[.。]$/,'').trim()
+ const token=deadlineMention(name,day)?.token
+ if(!token)return name
+ // Only trim dates at the boundaries. Preserve dates embedded in a title.
+ if(name.startsWith(token))return name.slice(token.length).trim()||name
+ if(name.endsWith(token))return name.slice(0,-token.length).trim()||name
+ return name
 }
 function identity(v){return v.normalize('NFKC').toLowerCase().replace(/[\s。.!！]+$/g,'').replace(/\s+/g,' ').trim()}
 function analyzeEvent(f){
@@ -1641,20 +1708,17 @@ function periodWork(rows,start,end,project,today){
  }
  return {...view,tasks,changes}
 }
-if(typeof module!=='undefined')module.exports={periodWork,replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
+if(typeof module!=='undefined')module.exports={taskTopic,calendarDay,periodWork,replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
 
 // Compute a read-only projection from this project's replayed work, never from the wiki.
 function analyzeAttention(p,today,extract,ref){
  if(!p.name||!p.tasks.length)return
  const normalize=s=>s.normalize('NFKC').trim().toLowerCase()
  const scoped=(x,s)=>Number(!!x.demo)+'|'+normalize(s)
- const topic=o=>o.flow?.topic||o.v.replace(/^(?:待办|待辦|todo)\s*[:：]\s*/i,'')
-  .replace(/^(?:\d{4}-\d\d-\d\d|今天|明天|后天|周[一二三四五日六天]|today\b|tomorrow\b)\s*/i,'')
-  .replace(/[.。]$/,'').trim()
- const valid=d=>/^\d{4}-\d\d-\d\d$/.test(d)&&!isNaN(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
+ const {taskTopic:topic,calendarDay:valid}=typeof module!=='undefined'?require('./ontology'):{taskTopic,calendarDay}
  const graph=new Map(), open=new Map(), closed=new Set(), moves=new Map(), progress=new Map()
  for(const x of p.notes){
-  for(const o of extract(x).items)if(o.k==='todo'&&o.done)closed.add(scoped(x,topic(o)))
+  for(const o of extract(x).items)if(o.k==='todo'&&o.done)closed.add(scoped(x,topic(o,x.day)))
   for(const line of (x.title+'\n'+x.body).split(/\r?\n/)){
    const m=line.trim().match(/^(关系|關係|relation|依赖|依賴|depends on)\s*[:：](.+)$/i)
    if(!m)continue
@@ -1670,7 +1734,7 @@ function analyzeAttention(p,today,extract,ref){
   }
  }
  for(const task of p.tasks){
-  const k=scoped(task.x,topic(task))
+  const k=scoped(task.x,topic(task,task.x.day))
   open.set(k,open.has(k)?null:task)
  }
  for(const e of p.events){
@@ -1688,7 +1752,7 @@ function analyzeAttention(p,today,extract,ref){
  for(const task of p.tasks){
   const demo=!!task.x.demo, prior=oldest.get(demo)
   if(!prior||task.x.day<prior.x.day||(task.x.day===prior.x.day&&task.workId<prior.workId))oldest.set(demo,task)
-  const root=scoped(task.x,topic(task))
+  const root=scoped(task.x,topic(task,task.x.day))
   const info=task.insight={paths:[],slips:task.when?(moves.get(task.workId)||[]):[]}
   if(open.get(root)!==task)continue
   // Follow reverse edges breadth first. Keep one shortest proof per downstream name.
@@ -2306,6 +2370,22 @@ function modelDraft(isTopic){
 }
 function paperTitle(){return word('工作记录','Field note')}
 
+// Validate imports before confirmation and all writes before changing storage.
+// Existing malformed entries remain readable for export and repair.
+function checkDays(rows){
+ function valid(x){
+  return calendarDay(x.day)&&
+   (x.checks??[]).every(c=>calendarDay(c.day))&&
+   (x.ratings??[]).every(r=>calendarDay(r.day))&&
+   (x.reminders??[]).every(r=>r.until==='dismissed'||calendarDay(r.until))&&
+   (x.decisions??[]).every(d=>[d.support,d.against].every(e=>!e||calendarDay(e.day)))
+ }
+ const bad=rows.findIndex(x=>!valid(x)||(x.versions??[]).some(v=>v.day!==undefined&&!valid(v)))
+ if(bad<0)return true
+ alert(word('第 '+(bad+1)+' 条记录的日期无效，请检查原文和历史版本。未保存任何更改。',
+  'Invalid date in entry '+(bad+1)+'. Check the entry and its history. No changes saved.'))
+ return false
+}
 function validLinks(events){
  return Array.isArray(events)&&events.every(e=>e&&['accepted','dismissed','pending'].includes(e.action)&&
   typeof e.reason==='string'&&e.reason.length<=360&&typeof e.model==='boolean'&&typeof e.at==='string'&&Number.isFinite(Date.parse(e.at))&&
@@ -2379,7 +2459,6 @@ function desk(){
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
    const candidate=extract(x).candidate
    if(!candidate&&accepted!==null)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const interpretation=accepted===null?undefined:{accepted,project:x.p,version:1+(x.versions?.length||0),day:x.day,candidate}
    const next={...x,interpretation}
    if(accepted&&!capture(next).items.some(o=>o.v===candidate.quote&&o.origin==='user'&&o.k==='todo'))return false
@@ -2394,7 +2473,6 @@ function desk(){
    const view=replayEvents([...rows,child],today)
    const applied=view.events.filter(e=>e.source.x===child)
    if(applied.length!==1||applied[0].type!==type||applied[0].status!=='applied'||applied[0].workId!==item.workId)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const ok=await save([child,...data])
    if(ok)tip(word('已记录后续，未发送消息','Follow-up logged. No message sent.'))
    return ok
@@ -2404,7 +2482,6 @@ function desk(){
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x||!memory.projects.get(x.p)?.events.includes(event))return false
    const task=conditionTask(event,text,when,today,word('待办：','TODO: '),capture)
    if(!task)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const ok=await save([{...task,id:uid(),time:clock()},...data])
    if(ok)tip(word('已创建待办，可在原文中编辑或删除','Task created. Edit or delete its entry to revise it.'))
    return ok
@@ -2459,7 +2536,6 @@ function desk(){
   publishHighlights:async ({doc,body,next,conflict,changed})=>{
    if(!changed||conflict||!window.WorkstrandUI.validSection(next)||next.project!==group||page!==4||
       sandbox!==practice||rev!==revision||rows.some(x=>get(x.id)!==x))return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const base=doc||{id:uid(),wiki:true,p:group,title:nameOf(group)+word(' · 项目要点',' · Project highlights'),demo:sandbox}
    const target={...base,body,curated:next,day:today,time:clock()}
    const ok=await save([doc?revise(doc,target):target,...data.filter(x=>x!==doc)])
@@ -2744,7 +2820,12 @@ function choose(el){if(el.value==='!'){el.value=project;return createProject()}p
 function linkDoc(){
  openDialog('link','Link Wiki',{docs:docs().filter(x=>practice||!x.demo),choose:id=>{linked=id;remember();modal.close();render()}})
 }
-function removeItem(id){if(confirm(deleteMessage())){if(practice||!local)localTrash(get(id));if(linked===id)linked='';save(data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x.parent===id?{...x,parent:''}:x))}}
+async function removeItem(id){
+ if(!confirm(deleteMessage()))return
+ const removed=get(id)
+ const next=data.filter(x=>x.id!==id).map(x=>x.link===id?{...x,link:''}:x.parent===id?{...x,parent:''}:x)
+ if(await save(next,removed)&&linked===id){linked='';remember()}
+}
 function matches(q){let terms=q.toLowerCase().split(/\s+/).filter(Boolean);return data.filter(x=>terms.every(t=>[x.title,x.body,x.p,x.day,x.knowledge?.summary,...extract(x).people,...extract(x).items.map(y=>y.v)].join(' ').toLowerCase().includes(t)))}
 function search(){findOverlay()}
 let seq=0,legacyAgent=false
@@ -2775,7 +2856,15 @@ function manage(){
 }
 function clearDemo(){if(confirm('Remove all unedited examples?')){answer=query=linked='';refs=[];save(data.filter(x=>!x.demo))}}
 function markdown(){download('SAG-'+today+'.md',data.map(x=>'# '+x.title+'\n\n'+x.day+' '+x.p+' '+(get(x.link)?.title||'')+'\n\n'+x.body).join('\n\n'))}
-async function restore(el){try{let a=JSON.parse(await el.files[0].text());if(!Array.isArray(a)||a.some(x=>typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time||''].every(v=>typeof v==='string'))||new Set(a.map(x=>x.id)).size!==a.length)throw Error();if(confirm('Replace all data with this backup?'))save(a)}catch{alert('Invalid backup file')}}
+async function restore(el){
+ try{
+  const rows=JSON.parse(await el.files[0].text())
+  if(!Array.isArray(rows)||new Set(rows.map(x=>x.id)).size!==rows.length)throw Error()
+  if(!checkDays(rows))return
+  normalize(rows)
+  if(confirm('Replace all data with this backup?'))await save(rows)
+ }catch{alert('Invalid backup file')}
+}
 document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}if(e.target.id==='note'&&(e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();add()}})
 document.querySelector('section').onclick=()=>side.classList.remove('open')
 const standalone=location.protocol==='file:'
@@ -2856,18 +2945,44 @@ async function call(path,obj){
  if(!r.ok)throw Error(r.status===409?'Another window saved changes. Copy your draft and reload.':'Local server unavailable. Check the console.')
  return r.json()
 }
-async function save(next){
+// Keep the exact bytes read, including legacy entries before normalization.
+let browserSnapshot
+function loadBrowserRows(){
+ browserSnapshot=localStorage.getItem('sagdesk1')
+ return normalize(JSON.parse(browserSnapshot||'null')||[])
+}
+async function writeBrowserRows(next,removed){
+ const raw=JSON.stringify(next)
+ function commit(){
+  if(localStorage.getItem('sagdesk1')!==browserSnapshot)return false
+  if(removed)localTrash(removed)
+  localStorage.setItem('sagdesk1',raw)
+  browserSnapshot=raw
+  return true
+ }
+ // Serialize even simultaneous saves where Web Locks is available.
+ return navigator.locks?.request?navigator.locks.request('workstrand.sagdesk1',commit):commit()
+}
+async function save(next,removed=null){
  if(busy){alert('Saving, please wait');return false}
  busy=true
  try{
+ if(!checkDays(next))return false
  next=normalize(next)
  const existingIds=new Set(data.map(x=>x.id))
  for(const x of next)if(!existingIds.has(x.id)&&!x.createdAt)x.createdAt=new Date().toISOString()
- if(practice){practiceData=data=next}
+ if(practice){if(removed)localTrash(removed);practiceData=data=next}
  else if(local)readState(await call('save',{rows:next,rev}))
- else{localStorage.setItem('sagdesk1',JSON.stringify(next));data=next}
+ else{
+  if(!await writeBrowserRows(next,removed)){
+   alert('Another window saved changes. Copy your draft and reload.')
+   return false
+  }
+  data=next
+ }
  activeThread=[];demoThread=[];answer=query='';refs=[];seq++;busy=false;modal.close();render();return true
- }catch(e){busy=false;alert(local?e.message:'Save failed. Check the backup or free space.');return false}
+ }catch(e){alert(local?e.message:'Save failed. Check the backup or free space.');return false}
+ finally{busy=false}
 }
 async function refreshAI(){
  if([2,3,5,6,7,8,9].includes(page)||practice||!local||busy||modal.open||!pending||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('q')?.value)return
@@ -2885,7 +3000,7 @@ async function init(){
  try{
  if(globalThis.workstrandDemo){practice=true;data=sampleWorkspace();render();return}
  if(local){readState(await call('state'));setInterval(refreshAI,4500)}
- else data=normalize(JSON.parse(localStorage.getItem('sagdesk1')||'null')||[])
+ else data=loadBrowserRows()
  window.addEventListener('hashchange',()=>{if(location.hash==='#progress'&&page!==9)nav(9);else if(page===9&&location.hash!=='#progress')nav(0)})
  recall();if(location.hash==="#demo")switchWorkspace();else render()
  }catch{center.textContent='Could not load notes. Check local storage or your local service and reload.'}
@@ -3523,26 +3638,54 @@ function relativeDay(base,n){
  d.setUTCDate(d.getUTCDate()+n)
  return d.toISOString().slice(0,10)
 }
-function dueDate(t,base){
- const explicit=t.match(/(?:^|[^\d])(\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?/)
+function calendarDay(value){
+ return typeof value==='string'&&/^\d{4}-\d\d-\d\d$/.test(value)&&!value.startsWith('0000')&&
+  Number.isFinite(Date.parse(value))&&relativeDay(value,0)===value
+}
+// Keep the matched text alongside the resolved day so dependency names and
+// deadlines use the same grammar. No date is removed from the source note.
+function deadlineMention(t,base){
+ const explicit=t.match(/(?:^|[^\d])((\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?)(?!\d)/)
  if(explicit){
-  const [y,m,d]=explicit.slice(explicit[1]?1:4,explicit[1]?4:7)
-  const s=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
-  return !isNaN(Date.parse(s))&&relativeDay(s,0)===s?s:''
+  const [y,m,d]=explicit.slice(explicit[2]?2:5,explicit[2]?5:8)
+  const when=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
+  return calendarDay(when)?{when,token:explicit[1]}:null
  }
- if(/后天|後天|明後日|모레|übermorgen|après-demain|pasado mañana|day after tomorrow/i.test(t))return relativeDay(base,2)
- if(/明天|明日(?!曜)|내일|\b(?:morgen|demain|mañana|tomorrow)\b/i.test(t))return relativeDay(base,1)
- if(/今天|今日|오늘|\b(?:heute|aujourd[’']hui|hoy|today)\b/i.test(t))return base
+ if(!calendarDay(base))return null
+ const relative=(token,n)=>({when:relativeDay(base,n),token})
+ const later=t.match(/后天|後天|明後日|모레|übermorgen|après-demain|pasado mañana|day after tomorrow/i)
+ if(later)return relative(later[0],2)
+ const tomorrow=t.match(/明天|明日(?!曜)|내일|\b(?:morgen|demain|mañana|tomorrow)\b/i)
+ if(tomorrow)return relative(tomorrow[0],1)
+ const current=t.match(/今天|今日|오늘|\b(?:heute|aujourd[’']hui|hoy|today)\b/i)
+ if(current)return {token:current[0],when:base}
  const w=t.match(/(下|本|这|這)?(?:周|週|星期)([一二三四五六日天])|\b(next |this )?(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?\b/i)
+ const dow=(new Date(base+'T12:00:00Z').getUTCDay()+6)%7
  if(!w){
   const week=['月曜日|월요일|montag|lundi|lunes','火曜日|화요일|dienstag|mardi|martes','水曜日|수요일|mittwoch|mercredi|miércoles','木曜日|목요일|donnerstag|jeudi|jueves','金曜日|금요일|freitag|vendredi|viernes','土曜日|토요일|samstag|samedi|sábado','日曜日|일요일|sonntag|dimanche|domingo']
-  const i=week.findIndex(names=>names.split('|').some(v=>t.toLowerCase().includes(v)))
-  return i<0?'':relativeDay(base,(i-(new Date(base+'T12:00:00Z').getUTCDay()+6)%7+7)%7)
+  const lower=t.toLowerCase()
+  for(const [i,names] of week.entries()){
+   const token=names.split('|').find(v=>lower.includes(v))
+   if(token)return relative(t.slice(lower.indexOf(token),lower.indexOf(token)+token.length),(i-dow+7)%7)
+  }
+  return null
  }
- const dow=(new Date(base+'T12:00:00Z').getUTCDay()+6)%7
  const target=w[2]?Math.min(6,'一二三四五六日天'.indexOf(w[2])):['mon','tue','wed','thu','fri','sat','sun'].indexOf(w[4].toLowerCase())
  const prefix=(w[1]||w[3]||'').trim().toLowerCase()
- return relativeDay(base,target-dow+((prefix==='下'||prefix==='next'||(!prefix&&target<dow))?7:0))
+ return relative(w[0],target-dow+((prefix==='下'||prefix==='next'||(!prefix&&target<dow))?7:0))
+}
+function dueDate(t,base){
+ return deadlineMention(t,base)?.when||''
+}
+function taskTopic(item,day){
+ if(item.flow?.topic)return item.flow.topic
+ const name=item.v.replace(/^(?:待办|待辦|todo|task)\s*[:：]\s*/i,'').replace(/[.。]$/,'').trim()
+ const token=deadlineMention(name,day)?.token
+ if(!token)return name
+ // Only trim dates at the boundaries. Preserve dates embedded in a title.
+ if(name.startsWith(token))return name.slice(token.length).trim()||name
+ if(name.endsWith(token))return name.slice(0,-token.length).trim()||name
+ return name
 }
 function identity(v){return v.normalize('NFKC').toLowerCase().replace(/[\s。.!！]+$/g,'').replace(/\s+/g,' ').trim()}
 function analyzeEvent(f){
@@ -3634,20 +3777,17 @@ function periodWork(rows,start,end,project,today){
  }
  return {...view,tasks,changes}
 }
-if(typeof module!=='undefined')module.exports={periodWork,replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
+if(typeof module!=='undefined')module.exports={taskTopic,calendarDay,periodWork,replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
 
 // Compute a read-only projection from this project's replayed work, never from the wiki.
 function analyzeAttention(p,today,extract,ref){
  if(!p.name||!p.tasks.length)return
  const normalize=s=>s.normalize('NFKC').trim().toLowerCase()
  const scoped=(x,s)=>Number(!!x.demo)+'|'+normalize(s)
- const topic=o=>o.flow?.topic||o.v.replace(/^(?:待办|待辦|todo)\s*[:：]\s*/i,'')
-  .replace(/^(?:\d{4}-\d\d-\d\d|今天|明天|后天|周[一二三四五日六天]|today\b|tomorrow\b)\s*/i,'')
-  .replace(/[.。]$/,'').trim()
- const valid=d=>/^\d{4}-\d\d-\d\d$/.test(d)&&!isNaN(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
+ const {taskTopic:topic,calendarDay:valid}=typeof module!=='undefined'?require('./ontology'):{taskTopic,calendarDay}
  const graph=new Map(), open=new Map(), closed=new Set(), moves=new Map(), progress=new Map()
  for(const x of p.notes){
-  for(const o of extract(x).items)if(o.k==='todo'&&o.done)closed.add(scoped(x,topic(o)))
+  for(const o of extract(x).items)if(o.k==='todo'&&o.done)closed.add(scoped(x,topic(o,x.day)))
   for(const line of (x.title+'\n'+x.body).split(/\r?\n/)){
    const m=line.trim().match(/^(关系|關係|relation|依赖|依賴|depends on)\s*[:：](.+)$/i)
    if(!m)continue
@@ -3663,7 +3803,7 @@ function analyzeAttention(p,today,extract,ref){
   }
  }
  for(const task of p.tasks){
-  const k=scoped(task.x,topic(task))
+  const k=scoped(task.x,topic(task,task.x.day))
   open.set(k,open.has(k)?null:task)
  }
  for(const e of p.events){
@@ -3681,7 +3821,7 @@ function analyzeAttention(p,today,extract,ref){
  for(const task of p.tasks){
   const demo=!!task.x.demo, prior=oldest.get(demo)
   if(!prior||task.x.day<prior.x.day||(task.x.day===prior.x.day&&task.workId<prior.workId))oldest.set(demo,task)
-  const root=scoped(task.x,topic(task))
+  const root=scoped(task.x,topic(task,task.x.day))
   const info=task.insight={paths:[],slips:task.when?(moves.get(task.workId)||[]):[]}
   if(open.get(root)!==task)continue
   // Follow reverse edges breadth first. Keep one shortest proof per downstream name.
@@ -4299,6 +4439,22 @@ function modelDraft(isTopic){
 }
 function paperTitle(){return word('工作记录','Field note')}
 
+// Validate imports before confirmation and all writes before changing storage.
+// Existing malformed entries remain readable for export and repair.
+function checkDays(rows){
+ function valid(x){
+  return calendarDay(x.day)&&
+   (x.checks??[]).every(c=>calendarDay(c.day))&&
+   (x.ratings??[]).every(r=>calendarDay(r.day))&&
+   (x.reminders??[]).every(r=>r.until==='dismissed'||calendarDay(r.until))&&
+   (x.decisions??[]).every(d=>[d.support,d.against].every(e=>!e||calendarDay(e.day)))
+ }
+ const bad=rows.findIndex(x=>!valid(x)||(x.versions??[]).some(v=>v.day!==undefined&&!valid(v)))
+ if(bad<0)return true
+ alert(word('第 '+(bad+1)+' 条记录的日期无效，请检查原文和历史版本。未保存任何更改。',
+  'Invalid date in entry '+(bad+1)+'. Check the entry and its history. No changes saved.'))
+ return false
+}
 function validLinks(events){
  return Array.isArray(events)&&events.every(e=>e&&['accepted','dismissed','pending'].includes(e.action)&&
   typeof e.reason==='string'&&e.reason.length<=360&&typeof e.model==='boolean'&&typeof e.at==='string'&&Number.isFinite(Date.parse(e.at))&&
@@ -4372,7 +4528,6 @@ function desk(){
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
    const candidate=extract(x).candidate
    if(!candidate&&accepted!==null)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const interpretation=accepted===null?undefined:{accepted,project:x.p,version:1+(x.versions?.length||0),day:x.day,candidate}
    const next={...x,interpretation}
    if(accepted&&!capture(next).items.some(o=>o.v===candidate.quote&&o.origin==='user'&&o.k==='todo'))return false
@@ -4387,7 +4542,6 @@ function desk(){
    const view=replayEvents([...rows,child],today)
    const applied=view.events.filter(e=>e.source.x===child)
    if(applied.length!==1||applied[0].type!==type||applied[0].status!=='applied'||applied[0].workId!==item.workId)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const ok=await save([child,...data])
    if(ok)tip(word('已记录后续，未发送消息','Follow-up logged. No message sent.'))
    return ok
@@ -4397,7 +4551,6 @@ function desk(){
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x||!memory.projects.get(x.p)?.events.includes(event))return false
    const task=conditionTask(event,text,when,today,word('待办：','TODO: '),capture)
    if(!task)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const ok=await save([{...task,id:uid(),time:clock()},...data])
    if(ok)tip(word('已创建待办，可在原文中编辑或删除','Task created. Edit or delete its entry to revise it.'))
    return ok
@@ -4452,7 +4605,6 @@ function desk(){
   publishHighlights:async ({doc,body,next,conflict,changed})=>{
    if(!changed||conflict||!window.WorkstrandUI.validSection(next)||next.project!==group||page!==4||
       sandbox!==practice||rev!==revision||rows.some(x=>get(x.id)!==x))return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const base=doc||{id:uid(),wiki:true,p:group,title:nameOf(group)+word(' · 项目要点',' · Project highlights'),demo:sandbox}
    const target={...base,body,curated:next,day:today,time:clock()}
    const ok=await save([doc?revise(doc,target):target,...data.filter(x=>x!==doc)])

@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json, os, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
+from urllib.error import HTTPError
 
 # Bind an ephemeral loopback port and suppress opening a browser in CI.
 bootstrap = """
@@ -54,6 +55,18 @@ def exercise(package):
             assert b'Workstrand V16' in call('/')
             assert call('/state')['rev']==0
             call('/save',dict(rev=0,rows=[row]))
+            # A bad entry late in a restore must leave both the revision and all records intact.
+            for invalid in [dict(day=d) for d in ('0000-02-01','2026-02-30','2023-02-29','2026-04-31','20260101')]+[
+                dict(checks=[dict(day='2026-02-30')]),dict(versions=[dict(day='2025-02-29')]),
+                dict(ratings=[dict(day='2026-13-10')]),dict(reminders=[dict(until='2026-02-29')])]:
+                try:
+                    call('/save',dict(rev=1,rows=[dict(row,title='Replaced'),dict(row,id='bad',**invalid)]))
+                except HTTPError as exc:
+                    assert exc.code==400
+                else:
+                    raise AssertionError(invalid)
+                persisted=call('/state')
+                assert persisted['rev']==1 and persisted['rows']==[row]
             first=call('/journal',{})['first']
             time.sleep(0.02)
             call('/save',dict(rev=1,rows=[dict(row,title='Updated help page')]))
@@ -61,6 +74,8 @@ def exercise(package):
             assert call('/state')['rows'][0]['title']=='Updated help page'
             history=call('/journal',dict(until=first))
             assert history['ok'] and history['rows']==[row]
+            leap=dict(row,day='2024-02-29',reminders=[dict(id='x',until='dismissed')])
+            assert call('/save',dict(rev=2,rows=[leap]))['rows']==[leap]
         print(package,'restart and history OK')
 
 if __name__=='__main__':
