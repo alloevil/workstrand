@@ -301,7 +301,11 @@ function periodWork(rows,start,end,project,today){
     changes.push({...c,x,workId:o.workId})
     touched.add(o.workId)
    }
-   if(!o.done&&(x.day>=start||touched.has(o.workId)||o.ready?.x.day>=start))tasks.push({...o,x,n,carry:x.day<start})
+   const when=o.when??dueDate(o.v,x.day)
+   const due=!!when&&when>=start&&when<=end
+   if(!o.done&&(due||x.day>=start||touched.has(o.workId)||o.ready?.x.day>=start)){
+    tasks.push({...o,x,n,when,carry:x.day<start,due})
+   }
   }
  }
  return {...view,tasks,changes}

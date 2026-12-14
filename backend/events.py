@@ -31,6 +31,7 @@ def flow(text):
     return None
 
 
+_receipt_correction = _compile(spec['receiptCorrection'])
 _corrections = [_compile(spec[k]) for k in ('correction', 'retraction')]
 caveat = _compile(spec['caveat'])
 conditional = _compile(spec['conditional'])
@@ -69,6 +70,8 @@ def qualifier(text):
 
 
 def correction(text):
+    if match := _receipt_correction.match(_clean(text)):
+        return 'rejected', (match[1] or match[2]).strip(), '', ''
     for rule in _corrections:
         m = rule.match(_clean(text))
         if m:
@@ -78,7 +81,7 @@ def correction(text):
 def qualification(text, heading=None):
     if not heading and correction(text):
         return None
-    if (not heading and any(expr.match(_clean(text)) for kind, expr, _ in _rules if kind == 'returned') and not qualifier(text)
+    if (not heading and any(expr.match(_clean(text)) for kind, expr, _ in _rules if kind in ('returned','missing')) and not qualifier(text)
             and not _guard.search(text) and not conditional.search(text)):
         return None
     if not _change_cue.search(text) or conditional.search(text):
@@ -112,7 +115,9 @@ def parse(text):
         if match:
             parts = dict(zip(order, match.groups()))
             if 'actor' in parts:
-                return kind, parts['object'].strip(), '@' + parts['actor'].strip(), ''
+                return kind, parts['object'].strip(), '@' + parts['actor'].strip(), parts.get('date', '')
+            if kind == 'missing':
+                return kind, parts['object'].strip(), '', ''
             if kind == 'resumed':
                 return kind, parts['object'].strip(), '@resume', ''
             name = parts['shortage'] + '不足' if 'shortage' in parts else parts['object']
@@ -180,6 +185,12 @@ def replay(scoped, evidence, ref):
         for event, target, quote, manual, when, kind, x, item in pending:
             if event['status'] == 'conflict':
                 continue
+            if item.get('flow', {}).get('actor') and not manual:
+                inspecting = item.get('state') == 'received'
+                decision = kind in ('accepted', 'rejected')
+                if kind != 'cancelled' and inspecting != decision:
+                    event['status'] = 'conflict'
+                    continue
             if (manual or item['done'] != (kind in revives)
                     or kind in ('corrected', 'returned') and item.get('state') != 'completed'):
                 disputed = (kind in revives and manual or item['done'] and kind in ('completed', 'cancelled')
@@ -197,12 +208,20 @@ def replay(scoped, evidence, ref):
                 deadline = previous
                 if deadline:
                     event['daysEarly'] = (date.fromisoformat(deadline) - date.fromisoformat(x['day'])).days
-            if kind not in ('followed', 'rescheduled'):
+            if kind in ('received', 'rejected'):
+                item.pop('when', None)
+            if kind in ('received', 'rejected', 'rescheduled'):
+                item.pop('followed', None)
+            if kind in ('received', 'rejected'):
+                item['flow'].pop('date', None)
+            if kind == 'rescheduled' and item.get('flow', {}).get('actor'):
+                item['flow'].update(mode='promise', date=when)
+            if kind not in ('followed', 'rescheduled', 'received', 'rejected'):
                 item.pop('flow', None)
                 item.pop('ready', None)
             if kind == 'followed':
                 item['followed'] = x['day']
-            item.update(done=kind not in revives and kind not in ('rescheduled', 'followed', 'resumed'),
+            item.update(done=kind not in revives and kind not in ('rescheduled', 'followed', 'resumed', 'received', 'rejected', 'started'),
                         state=kind, update=event['source'])
         contenders.clear()
         pending.clear()
@@ -212,15 +231,26 @@ def replay(scoped, evidence, ref):
         inputs = []
         for x in batch:
             updates = {}
-            facts[x['id']] = list(dict.fromkeys(evidence(x, updates)))
-            for quote, kind, _ in facts[x['id']]:
+            facts[x['id']] = []
+            for quote, kind, origin in dict.fromkeys(evidence(x, updates)):
+                track = flow(quote) if kind == 'todo' else None
+                if (track and track['mode'] == 'promise' and origin == 'rule' and x.get('p')
+                        and quote not in (x.get('closed') or []) and quote not in (x.get('ignoredEvents') or [])
+                        and _due(track['date'], x['day'])):
+                    obj, verb = track['topic'].lower(), '@' + track['actor'].lower()
+                    matches = [c for c in index[False, obj] if c[2] == verb and c[4].get('flow', {}).get('actor')
+                               and not c[4]['done'] and c[4].get('state') != 'received'
+                               and (not x.get('parent') or x['parent'] == c[0]['id'])]
+                    if len(matches) == 1 and instant(matches[0][0]) != instant(x):
+                        updates[quote] = ('rescheduled', obj, verb, track['date'])
+                        continue
+                facts[x['id']].append((quote, kind, origin))
                 if kind not in ('todo', 'risk'):
                     continue
                 risk = kind == 'risk'
                 obj, verb = _subject(quote, risk=risk)
                 manual = quote in (x.get('closed') or []) and not risk
                 item = dict(done=manual, workId=work_id(x, kind, quote))
-                track = None if risk else flow(quote)
                 if track:
                     obj = track['topic'].lower()
                     verb = '@' + track.get('actor', 'resume').lower()
@@ -261,20 +291,28 @@ def replay(scoped, evidence, ref):
                 if token and not when:
                     event['status'] = 'invalid'
                     continue
+                if kind == 'rescheduled' and verb and not verb.startswith('@'):
+                    literal = verb + obj
+                    if any(c[4].get('flow', {}).get('actor') for c in index[False, literal]):
+                        obj, verb = literal, ''
                 risk = kind == 'resolved'
                 def eligible(c):
                     return ((not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or verb == c[2])
+                            and (kind != 'started' or not c[4].get('flow'))
                             and (kind != 'resumed' or c[4].get('flow', {}).get('dependency'))
-                            and (kind not in ('followed', 'received') or c[4].get('flow', {}).get('actor'))
+                            and (kind not in ('followed', 'received', 'accepted', 'rejected') or c[4].get('flow', {}).get('actor'))
                             and (kind != 'completed' or not c[4].get('flow', {}).get('actor')))
-                if risk or kind == 'supplied':
+                if risk or kind in ('supplied', 'missing'):
                     for c in dependencies[obj.removesuffix('不足')]:
                         if (c[4]['done'] or not c[4].get('flow', {}).get('dependency')
                                 or instant(c[0]) == instant(x) or not eligible(c)):
                             continue
-                        c[4]['ready'] = event['source']
+                        if kind == 'missing':
+                            c[4].pop('ready', None)
+                        else:
+                            c[4]['ready'] = event['source']
                         event['status'] = 'suggested'
-                    if kind == 'supplied':
+                    if kind in ('supplied', 'missing'):
                         continue
                 link = next((b for b in x.get('eventLinks') or [] if b['text'] == text), None)
                 choices = [c for c in index[risk, obj] if eligible(c)]

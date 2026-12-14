@@ -106,12 +106,13 @@ function periodRows(){
 function summarizePeriod(){
  const list=periodRows().filter(x=>practice||!x.demo),[a,b]=bounds(day,period)
  const scoped=periodWork(logs().filter(x=>practice||!x.demo),a,b,periodProject,today)
- if(!list.length&&!scoped.changes.length)return tip(word('没有可汇总的记录','No entries to summarize'))
+ if(!list.length&&!scoped.changes.length&&!scoped.tasks.length)return tip(word('没有可汇总的记录','No entries to summarize'))
  const title=({week:word('工作周报','Weekly report'),month:word('工作月报','Monthly report'),range:word('工作回顾','Work review')})[period]
  const items=[...new Set(list.map(x=>x.p))].map(p=>'【'+nameOf(p)+'】\n'+list.filter(x=>x.p===p).map(x=>x.day+'  '+(typeof visibleNote==='function'?visibleNote(x):x.title+' '+x.body)).join('\n')).join('\n\n')
  const tasks=scoped.tasks.map(o=>'• '+nameOf(o.x.p)+' · '+o.v+
   (o.carry?word('（上期转入）',' (carried over)'):'')+
-  (o.state==='resumed'?word(' · 已恢复推进',' · Resumed'):o.state==='followed'?word(' · 已催办，等待反馈',' · Followed up, awaiting reply'):o.ready?word(' · 可核对恢复',' · Check readiness'):o.flow?.actor?word(' · 等待反馈',' · Awaiting reply'):o.flow?.dependency?word(' · 阻塞',' · Blocked'):'')+
+  (o.due?word(' · 本期到期',' · Due this period'):'')+
+  (o.state==='started'?word(' · 进行中',' · In progress'):o.state==='received'?word(' · 待验收',' · Awaiting acceptance'):o.state==='rejected'?word(' · 已退回待重交',' · Awaiting replacement'):o.state==='resumed'?word(' · 已恢复推进',' · Resumed'):o.state==='followed'?word(' · 已催办，等待反馈',' · Followed up, awaiting reply'):o.ready?word(' · 可核对恢复',' · Check readiness'):o.flow?.actor?word(' · 等待反馈',' · Awaiting reply'):o.flow?.dependency?word(' · 阻塞',' · Blocked'):'')+
   (['reopened','returned'].includes(o.state)?word('（待定日期）',' (date pending)'):o.when?' → '+o.when:''))
  const changes=scoped.changes.map(c=>c.day+' · '+nameOf(c.x.p)+' · '+(c.done?word('手动完成','Checked'):word('撤销勾选','Unchecked'))+' · '+c.quote)
  const sources=[...new Set([...list,...scoped.tasks.map(o=>o.x),...scoped.changes.map(c=>c.x)])]

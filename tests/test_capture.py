@@ -25,6 +25,12 @@ class CaptureTest(unittest.TestCase):
 
     def test_event_parity(self):
         cases = [
+            ['尺寸验证因标注样本不足暂停','标注样本已补齐','更正，标注样本仍不足'],
+            ['明天提交审图报告','审图报告已开始推进'],
+            ['示例科技承诺周五提供复核报告','示例科技承诺下周二提供复核报告','已收到示例科技的复核报告','已退回示例科技的复核报告'],
+            ['示例科技承诺周五提供复核报告','复核报告延期至下周二','已收到示例科技的复核报告','更正，收到的是旧版，复核报告还没收到'],
+            ['示例科技承诺周五提供复核报告','示例科技的复核报告改到下周二','已收到示例科技的复核报告。后来发现是旧版。'],
+            ['Acme promised to send plans by Friday.', 'Received plans from Acme.', 'Accepted plans from Acme.'],
             ['示例科技承诺周五提供复核报告。','已催办示例科技的复核报告。','已收到示例科技的复核报告。'],
             ['等待样本组反馈抽检结果。','已收到样本组的抽检结果。'],
             ['智能审图验证因图纸样本不足暂停。','图纸样本已补齐。','智能审图验证已恢复推进。'],
@@ -93,6 +99,10 @@ class CaptureTest(unittest.TestCase):
             task = analyze([paused, dict(supply, **override)], 'Pilot', end)['tasks'][0]
             self.assertNotIn('ready', task)
         rows.extend([note(4, '已收到示例科技的复核报告'), note(5, '尺寸验证已恢复推进')])
+        view = projected(rows, today=end)
+        self.assertNotIn(promise['title'], view['0']['closed'])
+        self.assertEqual(view['0']['workStates'][promise['title']]['state'], 'received')
+        rows.append(note(6, '已验收通过示例科技的复核报告'))
         view = projected(rows, today=end)
         self.assertIn(promise['title'], view['0']['closed'])
         self.assertEqual(view['1']['workStates'][paused['title']]['state'], 'resumed')
