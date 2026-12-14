@@ -58,6 +58,15 @@ The benchmark checks the same examples in JavaScript and Python. Its fixed input
 
 Choose the last day of the 30-day observation window for both CSV commands. Keep the file outside the repository. Each day record the reminders reviewed and how many were erroneous, automatic closures reviewed and how many were wrong, then distinct extracted items reviewed and how many needed correction. Use zero for no reviews on a logged day. Leave unobserved rows blank. For comparable tasks, optionally time both workflows in seconds including review. The report gives each error count and denominator. Unobserved rates are null. Saved time sums baseline minus assisted time on paired days only and can be negative. Only aggregates are printed. This self-reported sample can be biased.
 
+### Schedule a review and check the result
+
+1. In the AI+CAD demo open **Project memory → Event history**. The review report depends on receiving the tolerances. Choose **Schedule review** and pick a future date. This adds a reminder for that date without creating a task. Choose **Cancel reminder** to remove it.
+2. Once you verify the condition, choose **Condition met**, enter “Submit the review report” and select a deadline. Confirm to save a separate, linked task. Only this explicit action creates work. The original sentence stays intact. Editing either entry invalidates the link. Check existing tasks before creating a replacement. Deleting the new entry returns the condition to waiting.
+3. Open **Project questions** and choose **What is still open?**. Filter by “review report” and follow a date back to its source. Choose **What evidence explains each change?** for the linked entries. The nine questions use current project records, with a literal keyword filter. Seven-day windows include today. Changes cover applied events and task creations from conditions. They omit manual checkbox edits. Owner overlaps stay visible and only confirmed decisions appear in the decisions answer.
+4. **Today’s focus** now flags upcoming deadlines one day ahead, unverified reports, conflicts, ambiguous or outdated links and invalid dates. **Review event** jumps to the specific entry. **Pick date** moves a reminder without moving the deadline. **Dismiss** hides only the reminder. **Ignore event** changes replay and can be undone in event history. Reminders appear inside the app on opening or day rollover. There are no background notifications.
+
+Queries run locally without a model. Creation uses the normal save path, including any automatic processing you have enabled. The public demo uses fictional notes and resets on reload.
+
 ## Reproduce the evaluation
 
 Run from a source checkout with Node 22 or later. No network or model required.
@@ -134,3 +143,12 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 运行 `python -m tests.benchmark_events` 可对比网页和 Python 的结果。开发集 48 例，测试集由 131 种中英文表述和 5 种任务历史组合而成。首次测试匹配 644/655，漏判 10 例完成，另有 1 例将矛盾事件应用到新旧同名任务。修复后回归匹配 655/655，其中 435 例应保留原状态，220 例应变更。样本在改规则前固定，标签和规则由同一方编写，仍待独立标注和真实验证。
 
 上方两条 `scripts.pilot` 命令用同一个观察结束日，生成并统计仓库外的 30 天表格。每天按列填写复核提醒数及误提醒数、复核自动关闭数及错误关闭数、复核条目数及需人工纠正的条目数。未观察的日期留空，观察过但没有复核填零。最后两列选填可比任务的原流程秒数、使用工具并完成复核的秒数。只有成对计时才统计节省时间，允许负值。输出包含分母，无样本的比率为空。请勿填写工作原文或提交表格。
+
+### 从条件到待办
+
+1. 在 AI+CAD 示例的「项目记忆 → 事件记录」找到“如果补齐公差，明天提交复核报告”。选「安排核对」并指定日期。届时会在「今日关注」看到核对提醒。可以取消提醒，此时没有新增待办。
+2. 确认公差补齐后，点「条件已满足」，输入“提交复核报告”，选择明确截止日并确认。系统会保留原句，另存一条关联待办。修改任一记录后关联失效，请先检查已有任务，避免重复创建。删除新任务记录后，条件恢复为待核对。
+3. 在「项目问答」选择“还有哪些待办？”，按“复核报告”筛选，点日期回到原文。选择“历次变更的依据是什么？”可对照条件和任务。九种预设问题按当前项目的现存记录查询，关键词按原文匹配。七天窗口包含今天。变更只统计已应用事件和条件转待办，不含手动勾选。负责人重叠会提示核对，决定只展示已确认项。
+4. 「今日关注」提前一天提示到期任务，也会列出未核实消息、冲突、关联不明或失效、无效日期。点「核对事件」直达原事件。「选日期」只推迟提醒，截止日期保持不变。「忽略」隐藏提醒，「忽略事件」则改变回放结果，可在事件记录恢复。
+
+提醒在打开工作台或跨日时更新，无后台推送。项目问答无需模型。新建待办沿用现有保存流程，若自行开启自动整理，记录可能发送到已配置的模型。公开演示只用虚构数据，刷新后重置。

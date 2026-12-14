@@ -10,12 +10,18 @@ function workMemory(rows, today, domain) {
  // Do not duplicate the text of a different (possibly later deleted) note.
  const key=r=>[r.x.id,r.version,(r.x.title+'\n'+r.x.body).indexOf(r.v),r.v.length]
  function add(type,rank,source,related=null,when=''){
-  const id=JSON.stringify([type,key(source),related&&key(related),when])
+  // A snooze must survive tomorrow → today → overdue for the same deadline.
+  const identity=kind=>JSON.stringify([kind,key(source),related&&key(related),when])
+  const due=['today','tomorrow','overdue'].includes(type)
+  const old=due&&['overdue','today'].map(identity).find(k=>source.x.reminders?.some(v=>v.id===k)||source.x.ratings?.some(v=>v.id===k))
+  const id=old||identity(due?'overdue':type)
   const event=source.x.reminders?.find(v=>v.id===id)
   const until=event?.until||''
   const useful=source.x.ratings?.find(v=>v.id===id)?.useful
   const item={id,type,rank,source,related,when,until,useful}
-  alerts.push(item)
+  const scheduledOnly=type==='conditional'||(type==='risk'&&source.x.day<relativeDay(today,-6))
+  if(!scheduledOnly||until)alerts.push(item)
+  return item
  }
  for(const x of notes){
   if(!projects.has(x.p))projects.set(x.p,{name:x.p,notes:[],events:[],decisions:[],tasks:[],risks:[],changes:[],people:new Set(),organizations:new Set(),owners:[],priorities:[]})
@@ -54,6 +60,18 @@ function workMemory(rows, today, domain) {
  for(const event of view.events)projects.get(event.source.x.p).events.push(event)
  for(const p of projects.values()){
   p.events.reverse()
+  p.review=[]
+  p.reviewAlerts=new Map()
+  for(const event of p.events){
+   const {source,target,type,status}=event
+   if(!['conflict','ambiguous','stale','invalid','waiting'].includes(status))continue
+   p.review.push(event)
+   // Conditions are opt-in. An unresolved condition is never an overdue task.
+   const kind=status==='waiting'?type:status==='stale'?'staleLink':status
+   const a=add(kind,status==='conflict'?0:status==='waiting'?3:1,source,target)
+   a.event=event
+   p.reviewAlerts.set(event,a)
+  }
   const latest=p.notes[0]
   const excerpt=x=>[x.title,x.body].filter(Boolean).join('\n').slice(0,240)
   p.latest=ref(latest,excerpt(latest))
@@ -73,10 +91,11 @@ function workMemory(rows, today, domain) {
    const prior=old.get(task.x.parent)
    if(prior){add('review',0,task,prior);continue}
    if(task.when&&task.when<=today)add(task.when===today?'today':'overdue',task.when===today?2:0,task,task.update,task.when)
+   else if(task.when&&task.when===relativeDay(today,1))add('tomorrow',3,task,task.update,task.when)
    else if(task.start&&today>=task.start)add('week',3,task,null,task.start)
    else if(p.name&&!task.when&&!task.start&&latest.day<=relativeDay(today,-7))add('quiet',4,task,null,latest.day)
   }
-  for(const risk of p.risks)if(risk.x.day>=relativeDay(today,-6))add('risk',3,risk)
+  for(const risk of p.risks)add('risk',3,risk)
  }
  alerts.sort((a,b)=>a.rank-b.rank||a.when.localeCompare(b.when)||b.source.x.day.localeCompare(a.source.x.day)||a.id.localeCompare(b.id))
  for(const a of alerts)(a.until==='dismissed'||a.until>today?hidden:active).push(a)
@@ -90,4 +109,63 @@ function workMemory(rows, today, domain) {
  const ordered=primary.concat(rest).sort((a,b)=>a.rank-b.rank)
  return {projects,active:ordered,hidden,top:ordered.slice(0,4)}
 }
-if(typeof module!=='undefined')module.exports={workMemory}
+
+// The operator supplies a definite action and deadline. Never promote the
+// original conditional sentence or reuse its relative date automatically.
+function conditionTask(event,text,when,today,label,extract){
+ if(event.type!=='conditional'||event.status!=='waiting')return
+ const {x,version,offset,length}=event.source
+ const action=text.trim()
+ if(/\d{4}[-/年]\d|明天|今天|后天|周[一二三四五六日天]|\b(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|下周|明早|今晚|\bnext week\b/i.test(action))return
+ if(!x.p||!action||action.length>180||/[\r\n]/.test(action)||x.day>today)return
+ if(!/^\d{4}-\d\d-\d\d$/.test(when)||when<today||isNaN(Date.parse(when))||
+    new Date(when+'T12:00:00Z').toISOString().slice(0,10)!==when)return
+ const title=label+when+' '+action
+ const task={title,body:'',p:x.p,day:today,parent:x.id,wiki:false,demo:!!x.demo,activation:{version,offset,length}}
+ const {items,updates}=extract(task)
+ if(updates.length||items.length!==1||items[0].v!==title||items[0].k!=='todo')return
+ return task
+}
+
+// Only answer predefined questions from the selected project's live projection.
+// Keywords narrow quotes. They never widen the scope to a different project.
+function projectAnswer(project,today,kind,filter=''){
+ if(!project)return []
+ const needle=filter.trim().normalize('NFKC').toLowerCase()
+ const matches=s=>s.v.normalize('NFKC').toLowerCase().includes(needle)
+ const result=[]
+ function add(source,state,when='',related=null,before=''){
+  if(matches(source)||(related&&matches(related)))result.push({source,state,when,related,before})
+ }
+ const day=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10)
+ if(kind==='tasks'||kind==='week'||kind==='overdue'){
+  const end=day(6)
+  for(const task of project.tasks){
+   if(kind==='overdue'&&(!task.when||task.when>=today))continue
+   if(kind==='week'&&(!task.when||task.when<today||task.when>end))continue
+   const state=!task.when?'undated':task.when<today?'overdue':task.when===today?'today':'due'
+   add(task,state,task.when,task.update)
+  }
+  result.sort((a,b)=>(a.when||'9999').localeCompare(b.when||'9999'))
+ }else if(kind==='changes'||kind==='progress'){
+  const start=day(-6)
+  for(const e of project.events){
+   if(e.status!=='applied'&&e.status!=='activated')continue
+   const activated=e.status==='activated'
+   const source=activated?e.target:e.source
+   if(kind==='progress'&&source.x.day<start)continue
+   add(source,activated?'activated':e.type,e.when,activated?e.source:e.target,e.before)
+  }
+  result.sort((a,b)=>b.source.x.day.localeCompare(a.source.x.day))
+ }else if(kind==='decisions'){
+  for(const d of project.decisions)if(d.state==='confirmed')add(d,'confirmed')
+ }else if(kind==='risks'){
+  for(const r of project.risks)add(r,'risk')
+ }else if(kind==='owners'){
+  for(const r of project.owners)add(r,'owner')
+ }else if(kind==='review'){
+  for(const e of project.review)add(e.source,e.status==='waiting'?e.type:e.status,'',e.target)
+ }
+ return result
+}
+if(typeof module!=='undefined')module.exports={workMemory,projectAnswer,conditionTask}

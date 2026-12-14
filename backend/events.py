@@ -114,6 +114,7 @@ def replay(scoped, evidence, ref):
         return x['day'], x.get('time') or '00:00', x.get('createdAt') or ''
 
     pending, contenders = [], defaultdict(list)
+    conditions, activations = [], defaultdict(list)
 
     def flush():
         for group in contenders.values():
@@ -159,6 +160,13 @@ def replay(scoped, evidence, ref):
                     entry = (x, quote, verb, manual, item, obj)
                     index[risk, obj].append(entry)
                     suffix[risk, obj[-2:]].append(entry)
+            link = x.get('activation')
+            items = facts[x['id']]
+            if (isinstance(link, dict) and x.get('parent') and x.get('p') and not x.get('versions')
+                    and len(items) == 1 and items[0][:2] == (x['title'], 'todo')
+                    and all(type(link.get(k)) is int for k in ('version', 'offset', 'length'))):
+                key = (x['parent'], x['p'], bool(x.get('demo')), link['version'], link['offset'], link['length'])
+                activations[key].append(x)
             inputs.append((x, updates))
 
         for x, updates in inputs:
@@ -172,6 +180,8 @@ def replay(scoped, evidence, ref):
                     continue
                 if kind in ('conditional', 'unverified'):
                     event['status'] = 'waiting'
+                    if kind == 'conditional':
+                        conditions.append((event, x, text))
                     continue
                 when = _due(token, x['day'])
                 if token and not when:
@@ -207,4 +217,12 @@ def replay(scoped, evidence, ref):
                 event['target'] = ref(target, quote)
                 pending.append((event, target, quote, manual, when, kind, x, item))
         flush()
+    for event, x, text in conditions:
+        key = (x['id'], x['p'], bool(x.get('demo')), len(x.get('versions') or []) + 1,
+               (x['title'] + '\n' + x['body']).find(text), len(text))
+        matches = activations[key]
+        if len(matches) == 1 and matches[0]['day'] >= x['day']:
+            event.update(status='activated', target=ref(matches[0], matches[0]['title']))
+        elif len(matches) > 1:
+            event['status'] = 'conflict'
     return facts, states, events

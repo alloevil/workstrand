@@ -95,7 +95,7 @@
         "verb-object"
       ]
     ],
-    "changeCue": "已(?:经)?(?:消除|提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前<verb>|延期至|改为|改到|调整至|推迟至|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|moved|postponed|rescheduled|reopened|cancell?ed|reviewed|tested|called|finished)\\b",
+    "changeCue": "已(?:经)?(?:消除|提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前<verb>|延期至|改为|改到|调整至|推迟至|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|(?:moved|postponed|rescheduled)(?= (?:to|until|for) )|reopened|cancell?ed|reviewed|tested|called|finished)\\b",
     "qualification": {
       "denied": "不属实|不实|误报|并非|否认|有误|错误|没有这回事|辟谣|谣言|并未|从未|尚未|还没|未曾|没有|\\b(?:not|false|denied|incorrect|never|hasn.t|didn.t|wasn.t)\\b",
       "reported": "听说|据说|传闻|据传|传言|听闻|据称|转述|有人说|\\b(?:reportedly|allegedly|rumou?rs?|i heard|supposedly)\\b",
