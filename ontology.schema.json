@@ -279,6 +279,7 @@
             "reopened",
             "cancelled",
             "resolved",
+            "unverified",
             "conditional"
           ]
         },

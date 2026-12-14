@@ -63,6 +63,8 @@
 默认 SEARCH_MODE 为 sqlite，只用本机记录和导入的文档，页面在内存中筛选。数据存入 data/desk.sqlite3，含最近十个保存前快照，删除的文字可能暂留快照。数据库和备份未加密，请放在受保护的个人目录。定期导出 JSON，迁移时也可以先关闭服务再复制 data 文件夹。单次保存会提交整个工作区，请求体须小于 32 MiB，适用于个人文字日志。大文件建议单独放入已索引目录。
 
 ## 选配 SAG-Wiki
+
+SAG 使用独立索引。仅在不限定项目、日期或记录 ID，且主动勾选 SAG 时才会查询。设置筛选后会关闭 SAG，解除筛选后需要重新勾选。
 不需要安装 SAG 也能使用前述功能。以下组件均未打包，请按内网软件引入流程单独准备。
 1. 参考 https://github.com/Zleap-AI/SAG-Wiki 安装独立 SAG CLI。使用 sag status 和 sag check 检查。只对允许使用的资料目录运行 sag add "D:/Work/notes"，再运行 sag check "D:/Work/notes" 确认索引已就绪。
 2. 将 config.json 中的 SAG_ROOT 设成该绝对路径，SEARCH_MODE 改成 sag-text（精确）或 sag-fast（快速）。若使用 npm 的 sag.cmd，需将 SAG_JS 填为该启动脚本调用的实际 JS 入口绝对路径，使用正斜杠，并确保 node 可用。使用原生 sag.exe 时无需填写。重启后在 Agent 输入原文中出现过的词，使用 sag -F -i 匹配，不需决策模型。顶栏搜索只搜工作台。可导出项目 Markdown 到已索引目录供其他工具检索，更新时替换旧文件。

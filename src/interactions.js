@@ -108,6 +108,8 @@ function summarizePeriod(){
  if(!list.length)return tip(word('没有可汇总的记录','No entries to summarize'))
  const title=({week:word('工作周报','Weekly report'),month:word('工作月报','Monthly report'),range:word('工作回顾','Work review')})[period]
  const items=[...new Set(list.map(x=>x.p))].map(p=>'【'+nameOf(p)+'】\n'+list.filter(x=>x.p===p).map(x=>x.day+'  '+(typeof visibleNote==='function'?visibleNote(x):x.title+' '+x.body)).join('\n')).join('\n\n')
- const tasks=list.flatMap(x=>pendingTasks(x).map(o=>'• '+o.v))
+ const scoped=replayEvents(list,b<today?b:today)
+ const tasks=list.flatMap(x=>scoped.extract(x).items.filter(o=>o.k==='todo'&&!o.done)
+   .map(o=>'• '+o.v+(o.state==='reopened'?word('（已重开，待定日期）',' (reopened, date pending)'):o.when?' → '+o.when:'')))
  run(title+' · '+a+' – '+b,list,(practice?word('示例数据\n','Sample data\n'):'')+items+(tasks.length?'\n\n'+word('待跟进','Open tasks')+'\n'+tasks.join('\n'):''))
 }

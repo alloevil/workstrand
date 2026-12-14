@@ -94,6 +94,8 @@
         "^(?:(?:we|i) (?:have )?)?(completed|<past>) (.{2,80})$",
         "verb-object"
       ]
-    ]
+    ],
+    "uncertain": "听说|据说|据传|传闻|传言|听闻|待核实|待确认|未经证实|未核实|未确认|尚待确认|还没确认|请(?:帮忙)?(?:确认|核实)|消息不实|并不属实|不属实|不确定|无法确认|存疑|误报|谣言|可能|疑似|或许|假设|预计|是否|没有证据|并非|\\b(?:reportedly|allegedly|unconfirmed|unverified|rumou?rs?|not confirmed|not verified|i heard|please (?:check|confirm|verify)|might|may have|possibly|supposedly|unclear)\\b",
+    "changeCue": "已(?:经)?(?:提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前提交|延期至|改为|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|postponed|rescheduled|reopened|cancell?ed|reviewed|tested|called|finished)\\b"
   }
 }

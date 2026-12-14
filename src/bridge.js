@@ -343,7 +343,7 @@ function journalState(rows){
   side,topbar,mobile:$('mobileNav'),label,keys,icons,search,toggleTheme,languageToggle,createProject,projects:names,
   logs:logs().filter(x=>practice||!x.demo),hasDemo:data.some(x=>x.demo),color,noteDraft:draft,project,linked,autoAI,day,period,periodProject,
   a,b,goPeriod,selectRange,turnPeriod,weekday,shift,bounds,shortDate,date,monthShift,archive,filtered,recap,
-  get,guess,linkDoc,add,fillExample,paperTitle,overviewText,ask,report,copyText,edit,help,captureTemplate,summarizePeriod,statusText,
+  replayEvents,get,guess,linkDoc,add,fillExample,paperTitle,overviewText,ask,report,copyText,edit,help,captureTemplate,summarizePeriod,statusText,
   result:legacyAgent?{query,answer,refs}:null,backend:local&&!practice?backend:word('浏览器检索','Browser search'),
   history:{from,until,term,filter,kind,month},historySet:x=>{({from,until,term,filter,kind,month}=x)},
   choose:p=>{if(p==='!')return createProject();project=p;remember();render()},

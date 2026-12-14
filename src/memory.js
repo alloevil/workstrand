@@ -43,8 +43,8 @@ function workMemory(rows, today, domain) {
     if(focus&&focus[1].trim())p.priorities.push({...decision,name:focus[1].trim().toLowerCase()})
    }
    if(o.k==='todo'&&!o.done){
-    const when=o.when||dueDate(o.v,x.day)
-    const nextWeek=!when&&/下周|下週|\bnext week\b/i.test(o.v)
+    const when=o.when??dueDate(o.v,x.day)
+    const nextWeek=o.when===undefined&&!when&&/下周|下週|\bnext week\b/i.test(o.v)
     const start=nextWeek?relativeDay(x.day,7-(new Date(x.day+'T12:00:00Z').getUTCDay()+6)%7):''
     p.tasks.push({...source,when,start,update:o.update})
    }

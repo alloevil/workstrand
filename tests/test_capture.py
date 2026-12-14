@@ -25,6 +25,11 @@ class CaptureTest(unittest.TestCase):
 
     def test_event_parity(self):
         cases = [
+            ['We will submit the checklist tomorrow.', 'The checklist was moved to Friday.', 'The checklist was submitted.'],
+            ['明天提交报告。','听说，报告已完成。','报告已完成。','明天提交报告。','报告已完成。'],
+            ['明天提交报告。','报告已完成。','报告重新开启。','报告已完成。'],
+            ['明天提交报告。','报告已完成。','报告重新开启。','报告延期至周五。'],
+            ['We will submit the report tomorrow.', 'Reportedly, the report was submitted.'],
             ['#Pilot 明天提交审图报告。风险：样本不足。', '审图报告改为下周三提交。',
              '样本不足的问题已解决。审图报告已提交。', '审图报告重新开启。', '审图报告已取消。'],
             ['We will submit the report tomorrow. Risk: Shortage.', 'The report was moved to Friday.',

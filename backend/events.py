@@ -15,11 +15,13 @@ def _compile(pattern):
 
 conditional = _compile(spec['conditional'])
 _guard = _compile(spec['guard'])
+_uncertainty = _compile(spec['uncertain'])
+_change_cue = _compile(spec['changeCue'])
 _rules = [(kind, _compile(expr), order.split('-')) for kind, expr, order in spec['rules']]
 _prefix, _lead, _article = (_compile(spec[name]) for name in ('prefix', 'lead', 'article'))
 _before = _compile(r'^<date>(?:之前|前)?\s*')
 _after = _compile(r'\s+(?:(?:by|on) )?<date>$')
-_action = _compile(r'^(<verb>)\s*(?:的)?(.{2,80})$')
+_action = _compile(r'^(<verb>)(?![a-z])\s*(?:的)?(.{2,80})$')
 _date = _compile('<date>')
 
 
@@ -39,8 +41,16 @@ def _subject(text, verb='', risk=False):
     return _article.sub('', obj).strip(), '' if verb in ('completed', '完成') else verb
 
 
+def uncertain(text):
+    return _uncertainty.search(text) and _change_cue.search(text)
+
+
 def parse(text):
-    if not text or len(text) > 240 or text.endswith(('?', '？')):
+    if not text or text.endswith(('?', '？')):
+        return None
+    if uncertain(text):
+        return ('unverified', '', '', '')
+    if len(text) > 240:
         return None
     if conditional.search(text):
         return ('conditional', '', '', '')
@@ -108,7 +118,7 @@ def replay(scoped, evidence, ref):
             if text in (x.get('ignoredEvents') or []):
                 event['status'] = 'ignored'
                 continue
-            if kind == 'conditional':
+            if kind in ('conditional', 'unverified'):
                 event['status'] = 'waiting'
                 continue
             when = _due(token, x['day'])
@@ -129,6 +139,9 @@ def replay(scoped, evidence, ref):
                 if not choices:
                     event['status'] = 'stale'
                     continue
+            if not link and len(choices) > 1:
+                active = [c for c in choices if not c[3] and c[4]['done'] == (kind == 'reopened')]
+                choices = active or choices
             if not choices:
                 continue
             target, quote, _, manual, item, matched = choices[0]
@@ -140,11 +153,14 @@ def replay(scoped, evidence, ref):
                 event['status'] = 'blocked'
                 continue
             event['status'] = 'applied'
+            previous = '' if item.get('state') == 'reopened' else item.get('when') or _due(quote, target['day'])
+            if kind == 'reopened':
+                item.pop('when', None)
             if when:
-                event['before'] = item.get('when') or _due(quote, target['day'])
+                event['before'] = previous
                 event['when'] = item['when'] = when
             if kind == 'completed':
-                deadline = item.get('when') or _due(quote, target['day'])
+                deadline = previous
                 if deadline:
                     event['daysEarly'] = (date.fromisoformat(deadline) - date.fromisoformat(x['day'])).days
             item.update(done=kind not in ('reopened', 'rescheduled'), state=kind, update=event['source'])

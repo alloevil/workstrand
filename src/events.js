@@ -4,9 +4,11 @@ function makeEventEngine(spec){
   .replaceAll('<past>',Object.keys(spec.past).join('|')),'i')
  const rules=spec.rules.map(([kind,pattern,order])=>[kind,compile(pattern),order.split('-')])
  const conditional=compile(spec.conditional), guard=compile(spec.guard)
+ const uncertainty=compile(spec.uncertain), changeCue=compile(spec.changeCue)
+ const uncertain=text=>uncertainty.test(text)&&changeCue.test(text)
  const prefix=compile(spec.prefix), lead=compile(spec.lead), article=compile(spec.article)
  const before=compile('^<date>(?:之前|前)?\\s*'), after=compile('\\s+(?:(?:by|on) )?<date>$')
- const action=compile('^(<verb>)\\s*(?:的)?(.{2,80})$')
+ const action=compile('^(<verb>)(?![a-z])\\s*(?:的)?(.{2,80})$')
  const clean=s=>s.trim().toLowerCase().replace(/[。.！!]+$/,'').replace(prefix,'').trim()
  function subject(text,verb='',risk=false){
   let object=clean(text)
@@ -21,7 +23,9 @@ function makeEventEngine(spec){
   return {object,verb}
  }
  function parse(text){
-  if(!text||text.length>240||/[?？]$/.test(text))return
+  if(!text||/[?？]$/.test(text))return
+  if(uncertain(text))return {type:'unverified'}
+  if(text.length>240)return
   if(conditional.test(text))return {type:'conditional'}
   if(guard.test(text))return
   const normalized=clean(text)
@@ -64,7 +68,7 @@ function makeEventEngine(spec){
     const event={type,source,status:'unmatched'}
     events.push(event)
     if(x.ignoredEvents?.includes(v)){event.status='ignored';continue}
-    if(type==='conditional'){event.status='waiting';continue}
+    if(type==='conditional'||type==='unverified'){event.status='waiting';continue}
     const when=date?dueDate(date,x.day):''
     if(date&&!when){event.status='invalid';continue}
     const risk=type==='resolved'
@@ -79,6 +83,12 @@ function makeEventEngine(spec){
      choices=choices.filter(({source:s})=>s.x.id===binding.id&&s.version===binding.version&&s.offset===binding.offset&&s.length===binding.length)
      if(!choices.length){event.status='stale';continue}
     }
+    // A completed instance must not block the next occurrence of the same task.
+    // Explicit links never fall through to another candidate.
+    if(!binding&&choices.length>1){
+     const active=choices.filter(c=>!c.manual&&c.item.done===(type==='reopened'))
+     if(active.length)choices=active
+    }
     if(!choices.length)continue
     const {source:target,item,manual}=choices[0]
     if(choices.length!==1||instant(target.x)===instant(x)||(!binding&&choices[0].object!==object)){
@@ -89,12 +99,14 @@ function makeEventEngine(spec){
     event.target=target
     if(manual||item.done!==(type==='reopened')){event.status='blocked';continue}
     event.status='applied'
+    // An empty override deliberately clears the original deadline.
+    if(type==='reopened')item.when=''
     if(when){
-     event.before=item.when||dueDate(item.v,target.x.day)
+     event.before=item.when??dueDate(item.v,target.x.day)
      item.when=event.when=when
     }
     if(type==='completed'){
-     const deadline=item.when||dueDate(item.v,target.x.day)
+     const deadline=item.when??dueDate(item.v,target.x.day)
      if(deadline)event.daysEarly=(Date.parse(deadline)-Date.parse(x.day))/86400000
     }
     item.done=!['rescheduled','reopened'].includes(type)
@@ -104,6 +116,6 @@ function makeEventEngine(spec){
   }
   return {events,extract:x=>facts.get(x)||capture(x)}
  }
- return {conditional,parse,replay}
+ return {conditional,uncertain,parse,replay}
 }
 if(typeof module!=='undefined')module.exports={makeEventEngine}

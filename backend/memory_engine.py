@@ -46,6 +46,50 @@ def record(x,pool=None):
         row['closed']=[v for v in row['closed'] if q not in v]
     return row
 
+def projected(rows, review_pool=None, today=None):
+    """Replay within the selected evidence, once per request. Never persist derived closures."""
+    from datetime import date
+    from collections import defaultdict
+    from .capture import evidence
+    from .events import replay
+
+    cutoff = today or date.today().isoformat()
+    source = {x['id']: x for x in rows if not x.get('demo')}
+    records = {k: record(x, review_pool if review_pool is not None else source)
+               for k, x in source.items()}
+    projects = defaultdict(list)
+    for k, x in source.items():
+        if x.get('wiki') or not x.get('p') or x['day'] > cutoff:
+            continue
+        # Redact withdrawn and stale text before event extraction, too.
+        safe = records[k]
+        projects[x['p']].append({**x, 'title': safe['title'], 'body': safe['body']})
+
+    def reference(x, quote):
+        return dict(note=x['id'], day=x['day'], quote=quote)
+
+    for notes in projects.values():
+        facts, state, events = replay(notes, evidence, reference)
+        for key, items in facts.items():
+            row = records[key]
+            for quote, kind, _ in items:
+                if kind not in ('todo', 'risk'):
+                    continue
+                item = state[key, quote]
+                if 'update' not in item:
+                    continue
+                value = dict(state=item['state'], day=item['update']['day'], note=item['update']['note'])
+                if item['state'] == 'rescheduled' and item.get('when'):
+                    value['when'] = item['when']
+                row.setdefault('workStates', {})[quote] = value
+                if item['state'] == 'completed' and quote not in row['closed']:
+                    row['closed'] = [*row['closed'], quote]
+        for event in events:
+            src = event['source']
+            records[src['note']].setdefault('eventStates', {})[src['quote']] = event['status']
+    return records
+
+
 def tokens(text):
     text=text.lower()
     en=re.findall('[a-z0-9_]+',text)

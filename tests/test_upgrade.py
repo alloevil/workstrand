@@ -330,6 +330,56 @@ class TestUpgrade(unittest.TestCase):
             intel.wiki_once(s)
             self.assertEqual(chat.call_count,5)
             self.assertEqual(len(intel.editions(s,'FAQ')['pages']),2)
+    def test_projected_work(self):
+        from backend import fusion
+        rows = [{**entry(i), 'day': f'2024-01-0{i+1}', 'body': text} for i, text in enumerate([
+            '明天提交报告。风险：样本不足。', '报告延期至周五。', '报告已提交。样本已补齐。',
+            '明天提交报告。', '听说，报告已提交。'])]
+        before = json.dumps(rows)
+        source = {x['id']: x for x in rows}
+        old = mem.projected(rows[:2])['n0']
+        self.assertEqual(old['workStates']['明天提交报告']['when'], '2024-01-05')
+        full = mem.projected(rows)
+        self.assertEqual(full['n0']['closed'], ['明天提交报告'])
+        self.assertEqual(full['n0']['workStates']['风险：样本不足']['state'], 'resolved')
+        self.assertEqual(full['n3']['closed'], [])
+        self.assertEqual(full['n4']['eventStates']['听说，报告已提交'], 'waiting')
+        self.assertEqual(fusion.annotated(rows[0], source), full['n0'])
+        self.assertEqual(intel.groups(rows)['FAQ'][0], full['n0'])
+        self.assertEqual(json.dumps(rows), before)
+        self.assertNotIn('workStates', mem.projected(rows[:1])['n0'])
+        for extra in [{'p':'Other'}, {'wiki':True}, {'demo':True}, {'day':'2099-01-01'}]:
+            self.assertEqual(mem.projected([rows[0], {**rows[2], **extra}])['n0']['closed'], [])
+        s.update(dict(rows=rows,rev=0))
+        result = intel.agent(s,dict(q='提交报告',project='FAQ'))
+        self.assertEqual(next(r for r in result['records'] if r['id']=='n0')['closed'], ['明天提交报告'])
+        restricted = intel.agent(s,dict(q='提交报告',project='FAQ',end='2024-01-02'))
+        first = next(r for r in restricted['records'] if r['id']=='n0')
+        self.assertEqual(first['closed'], [])
+        self.assertEqual(first['workStates'], old['workStates'])
+        with patch.object(intel, 'summarize', return_value={}) as summary:
+            intel.synthesize(s,dict(ids=['n0','n1'],mode='period',rev=1))
+            self.assertEqual(summary.call_args.args[1][0]['workStates'],old['workStates'])
+        for text,expected in [('报告已取消。','cancelled'), ('报告重新开启。','reopened')]:
+            notes = rows[:2] + ([rows[2]] if expected=='reopened' else [])
+            state = mem.projected(notes + [{**rows[3],'body':text}])['n0']
+            self.assertEqual(state['workStates']['明天提交报告']['state'],expected)
+            self.assertNotIn('when',state['workStates']['明天提交报告'])
+            self.assertFalse(state['closed'])
+
+    def test_sag_scope(self):
+        s.update(dict(rows=[entry(1)],rev=0))
+        with patch.object(s,'MODE','sag-text'), patch.object(s,'sag',return_value='fictional result') as cli:
+            query=dict(q='文章',sag=True,rev=1)
+            for limits in [dict(project='FAQ'),dict(project=''),dict(start='2024-01-01'),
+                           dict(end='2027-02-01'),dict(ids=['n1']),dict(ids=[])]:
+                data={**query,**limits}
+                self.assertEqual(s.dispatch('/agent',data)['sagText'],'')
+                self.assertNotIn('evidence',s.dispatch('/ask',data))
+                cli.assert_not_called()
+            self.assertEqual(s.dispatch('/agent',query)['sagText'],'fictional result')
+            cli.assert_called_once_with('文章')
+
     def test_search(self):
         s.update(dict(rows=[entry(1),entry(2,demo=True)],rev=0))
         self.settings.update(EMBED_URL='mock',EMBED_NAME='embed')

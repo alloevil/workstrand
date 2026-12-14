@@ -61,7 +61,7 @@ export function FocusList({w}:Props){
 export const eventLabels=(t:any):Record<string,string>=>({
  rescheduled:t('调整期限','Rescheduled'),resolved:t('风险解除','Risk resolved'),
  completed:t('任务完成','Task completed'),cancelled:t('任务取消','Task cancelled'),
- reopened:t('重新开启','Task reopened'),conditional:t('等待条件','Waiting for a condition')
+ reopened:t('重新开启','Task reopened'),unverified:t('消息待核实','Unverified report'),conditional:t('等待条件','Waiting for a condition')
 })
 function EventHistory({w,events}:{w:any,events:any[]}){
  const t=w.word, labels=eventLabels(t)
@@ -69,7 +69,7 @@ function EventHistory({w,events}:{w:any,events:any[]}){
   stale:t('原记录已变更，请重新关联','Source changed. Relink to continue.'),
   applied:t('已应用','Applied'),ambiguous:t('关联待核对','Review link'),
   unmatched:t('未找到对应记录','No matching entry'),blocked:t('保留已有状态','Existing state retained'),
-  invalid:t('日期无效','Invalid date'),ignored:t('已忽略','Ignored'),waiting:t('未计入待办','Not scheduled')
+  invalid:t('日期无效','Invalid date'),ignored:t('已忽略','Ignored'),waiting:t('未更新状态','No state change')
  }
  if(!events.length)return null
  function card(e:any){
@@ -80,9 +80,10 @@ function EventHistory({w,events}:{w:any,events:any[]}){
    {target&&<div className="memoryCompare">
     <small>{t('关联原文','Linked entry')}</small><p>{target.v}</p><Evidence w={w} source={target}/>
    </div>}
+   {e.type==='reopened'&&e.status==='applied'&&<small>{t('重开时已清除旧期限','Previous deadline cleared on reopening')}</small>}
    {e.when&&<p>{e.before&&e.before+' → '}{e.when}</p>}
-   {e.daysEarly!==undefined&&<small>{e.daysEarly>0?t('提前 '+e.daysEarly+' 天完成',e.daysEarly+' days early'):
-    e.daysEarly===0?t('按期完成','On time'):t('晚 '+(-e.daysEarly)+' 天完成',(-e.daysEarly)+' days late')}</small>}
+   {e.daysEarly!==undefined&&<small>{e.daysEarly>0?t('提前 '+e.daysEarly+' 天完成',e.daysEarly+(e.daysEarly===1?' day':' days')+' early'):
+    e.daysEarly===0?t('按期完成','On time'):t('晚 '+(-e.daysEarly)+' 天完成',(-e.daysEarly)+(e.daysEarly===-1?' day':' days')+' late')}</small>}
    {e.options?.map((s:any)=><div key={JSON.stringify([s.x.id,s.v])} className="memoryCompare">
     <p>{s.v}</p><Evidence w={w} source={s}/>
     <button className="line" onClick={()=>w.linkEvent(e,s)}>{t('确认关联','Confirm link')}</button>

@@ -193,7 +193,9 @@ def sag(q):
 def respond(d):
     q=d['q'].strip()[:1500]
     out={}
-    if d.get('sag') and not d.get('use') and MODE in ('sag-text','sag-fast','sag-deep'):
+    if d.get('sag') and not d.get('use') and not intel.sag_allowed(d):
+        out['error']='SAG skipped (limited scope)' if d.get('lang')=='en' else '当前范围已禁用 SAG'
+    elif intel.sag_allowed(d) and not d.get('use') and MODE in ('sag-text','sag-fast','sag-deep'):
         try:
             out['evidence']='SAG · '+sag(q)
         except Exception:

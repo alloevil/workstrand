@@ -45,6 +45,9 @@ for(const lang of ['en','zh']){
  assert.equal(graph([accepted]).objects.filter(v=>v.type==='DecisionReview').length,1)
  assert.throws(()=>normalize([{...accepted,decisions:[{}]}]))
  practice=true;data=normalize(seed);refreshIndex()
+ const changesForPilot=eventView.events.filter(e=>e.source.x.p==='AI+CAD'&&e.status==='applied')
+ assert.equal(changesForPilot.length,3)
+ assert.equal(changesForPilot.find(e=>e.type==='completed').daysEarly,2)
  assert.ok(knowledge.meetings.length && knowledge.stale.length && knowledge.changes.length)
  topic='project:'+demoProject
  const current=knowledge.pages.find(v=>v.key===topic)

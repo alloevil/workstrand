@@ -27,6 +27,10 @@ The offline engine replays the current entries in time order through today when 
 
 The Python ontology report includes events, risks, and the effective task status. A cancelled task is closed with state cancelled. For a reschedule, the task's when field holds the revised date. The event's before and when fields show the two dates. Positive daysEarly counts calendar days before the effective deadline. Each event reports its source and match status. Run `node tests/test_events.js` and `python -m tests.test_capture` to check replay and parity. The 900-note scenario tests ten scripted projects over 90 days. It measures state consistency on repeated patterns only.
 
+## What can change a task
+
+A statement such as “Reportedly, the report was submitted” remains unverified. When a task recurs under the same name, a completed instance does not compete with a single open instance. Reopening clears the old due date until the next explicit reschedule. Project, date and note filters apply before replay for Agent and report inputs. The optional SAG directory is not queried under any of these filters.
+
 ## Reproduce the evaluation
 
 Run from a source checkout with Node 22 or later. No network or model required.
@@ -83,6 +87,8 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 在「项目记忆 → 事件记录」查看原任务和变更原文。可忽略事件或恢复，修改、删除日志后会根据剩余记录重新计算。手动勾选的完成状态优先。取消和重新开启也有记录。
 
 引擎按日期、时间和创建顺序回放当前版本，未分类的日志不会自动关闭任务。只处理有限的中英文句式，出现简称或多个候选时需要确认关联。原记录版本变更后，该确认失效。条件句暂时保留，条件满足后需明确记录行动。没有另存一份永久事件日志。90 天、10 个项目、900 条记录的自动测试验证固定模式下的状态一致性。
+
+“听说，报告已提交”会标为待核实。同名任务重复出现时，已完成的任务不参与新的完成匹配。重开时清除旧期限，等待新日期。助手和报告先限定范围再计算状态。指定项目、日期或记录 ID 后不会调用独立 SAG 目录。
 
 **如何解读评测**　上表来自连续 30 天、每天一条的中英文虚构记录。初始给定三个已知项目名。决定命中 17/17，待办命中 15/16，漏掉了 11 月 27 日的一条隐含请求。优先级变化仅比较两条记录的日期。原文可追溯仅说明引文存在。样本参与了开发，结果只适合回归检查。
 

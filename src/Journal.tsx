@@ -76,7 +76,8 @@ export function Home({w}:Props){
  const first=daily&&!w.practice&&!w.rows.length
  const single=daily&&!w.practice&&logs.length===1&&list.length===1
  const days=[...new Set<string>(list.map((x:any)=>x.day))]
- const facts=(daily?logs:list).flatMap((x:any)=>w.extract(x).items.map((o:any,n:number)=>({...o,x,n})))
+ const getFacts=daily?w.extract:w.replayEvents(list,b<today?b:today).extract
+ const facts=(daily?logs:list).flatMap((x:any)=>getFacts(x).items.map((o:any,n:number)=>({...o,x,n})))
  const tasks=facts.filter((o:any)=>o.k==='todo'&&!o.done),decisions=facts.filter((o:any)=>o.k==='decision')
  const weekStart=w.bounds(day,'week')[0],week=Array.from({length:7},(_,j)=>w.shift(weekStart,j))
  const I=(k:string)=><Icon w={w} k={k}/>

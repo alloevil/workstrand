@@ -34,7 +34,10 @@ def evidence(row, updates=None):
             if not sentence:
                 continue
             # Preserve previously reviewed, corrected or completed sentence keys.
-            units = [sentence] if sentence in locked or events.conditional.search(sentence) or _kind(_labels, sentence) or sentence.endswith(('?', '？')) else _patterns['clause'].split(sentence)
+            units = [sentence] if (
+                sentence in locked or events.uncertain(sentence) or events.conditional.search(sentence)
+                or _kind(_labels, sentence) or sentence.endswith(('?', '？'))
+            ) else _patterns['clause'].split(sentence)
             for part in units:
                 text = part.strip()
                 if not text:

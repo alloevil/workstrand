@@ -44,9 +44,12 @@ seed.push(...[
 }
 seed.push(...[
  ['scope',-18,word('图纸评审启动','Drawing review kickoff'),word('与机械部讨论了 AI+CAD，先梳理图纸检查项。','We mapped drawing checks with the design team.')],
+ ['plan-a',-8,word('核对清单','Review checklist'),word('明天提交审图清单。风险：样本不足。','We will submit the checklist tomorrow. Risk: Sample shortage.')],
+ ['plan-b',-7,word('清单日期调整','Checklist date change'),word('审图清单延期至','The checklist was moved to ')+date(-4)+word('。','.')],
+ ['plan-c',-6,word('清单交付','Checklist delivery'),word('样本已经补齐，审图清单已提交。','Sample shortage resolved. The checklist was submitted.')],
  ['scope2',-10,word('首轮试点','First pilot'),word('决定：优先推进自动标注。','Decision: We prioritized automatic dimensioning.')],
  ['scope3',-3,word('试点范围调整','Pilot scope review'),word('暂缓自动标注，优先推进智能审图，明天联系示例科技确认样本。','We postponed automatic dimensioning, we prioritized drawing review. TODO: Confirm the samples tomorrow.')],
- ['scope4',0,word('样本核对','Sample audit'),word('已核对首批样本。风险：两份图纸缺少公差。','Reviewed the first batch. Risk: Two drawings have missing tolerances.')]
+ ['scope4',0,word('样本核对','Sample audit'),word('已核对首批样本。风险：两份图纸缺少公差。','First batch ready. Risk: Two drawings have missing tolerances.')]
 ].map(([id,n,title,body])=>({id,p:'AI+CAD',title,body,time:'10:00',day:date(n),wiki:false,demo:true})))
 const indexNotes=createIndex()
 let knowledge,priorRows,indexDate,inDemo,topic='',topicType='',topicQuery=''

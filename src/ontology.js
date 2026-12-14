@@ -132,7 +132,7 @@ function capture(x){
   if(r.relation.test(raw.trim())){consume(raw.trim());continue}
   for(const part of raw.split(r.sentence)){
    const s=part.trim()
-   if(locked(s)||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s)
+   if(locked(s)||engine.uncertain(s)||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s)
    else for(const unit of s.split(r.clause))consume(unit.trim())
   }
  }
@@ -257,7 +257,7 @@ function createIndex(){
     project.metrics.get(key).push({...o,x})
    }
    f.items.forEach((o,n)=>{
-    if(o.k==='todo'&&!o.done)tasks.push({...o,x,n,when:o.when||dueDate(o.v,x.day)})
+    if(o.k==='todo'&&!o.done)tasks.push({...o,x,n,when:o.when??dueDate(o.v,x.day)})
     for(const g of groups){
      const id=JSON.stringify([x.p,o.k,identity(o.v),o.k==='todo'?x.id:''])
      if(!g.facts.has(id))g.facts.set(id,{...o,refs:[]})

@@ -30,7 +30,7 @@ const idx=d.createIndex()
 assert.equal(idx(all,c.day).tasks.length,0)
 assert.equal(idx([a,b],c.day).tasks[0].when,'2026-12-16')
 assert.equal(idx([a],c.day).tasks[0].when,'2026-12-08')
-assert.equal(task([a,row(1,'审图报告已取消。'),row(2,'审图报告重新开启。')]).when,'2026-12-08')
+assert.equal(task([a,row(1,'审图报告已取消。'),row(2,'审图报告重新开启。')]).when,'')
 assert.equal(task([a,{...c,p:'Other'}]).when,'2026-12-08')
 assert.equal(task([a,{...c,wiki:true}]).when,'2026-12-08')
 assert.equal(task([a,{...c,demo:true}]).when,'2026-12-08')
@@ -88,3 +88,24 @@ for(let p=0;p<10;p++){
  for(const e of project.events)if(e.target)assert.equal(e.source.x.p,e.target.x.p)
 }
 console.log('90 days / 10 projects / 900 synthetic notes passed')
+
+// Attribution must survive the comma split. The entire phrase needs verification.
+for(const text of ['听说，审图报告已提交。','还未确认，审图报告已提交。','审图报告已提交，尚未核实。','请确认，审图报告已提交。','消息不实，审图报告已提交。']){
+ const notes=[a,row(1,text)]
+ const event=project(notes).events[0]
+ assert.equal(event.type,'unverified')
+ assert.equal(event.status,'waiting')
+ assert.equal(event.source.v,text.slice(0,-1))
+ assert.equal(project(notes).tasks.length,1)
+}
+const cycle=[row(0,'明天提交报告。'),row(1,'报告已完成。'),row(2,'明天提交报告。'),row(3,'报告已完成。')]
+assert.equal(project(cycle,3).tasks.length,0)
+assert.deepEqual(project(cycle,3).events.map(e=>e.target.x.id),['2','0'])
+assert.equal(project([cycle[0],cycle[2],cycle[3]],3).events[0].status,'ambiguous')
+const reopened=[...cycle.slice(0,2),row(2,'报告重新开启。')]
+assert.equal(task(reopened).when,'')
+assert.deepEqual(read(reopened).active,[])
+assert.equal(d.createIndex()(reopened,reopened[2].day).tasks[0].when,'')
+assert.equal(project([...reopened,row(3,'报告已完成。')],3).events[0].daysEarly,undefined)
+assert.equal(task([...reopened,row(3,'报告延期至周五。')],3).when,'2026-12-11')
+console.log('Attribution, repeat work and cleared due dates passed')
