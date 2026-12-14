@@ -30,9 +30,10 @@ def offline():
             backup=json.loads(c.execute('SELECT snapshot FROM backups WHERE rev=1').fetchone()[0])
         s.update(dict(rev=2,rows=backup))
         restored=s.dispatch('/journal',{})
+        major=Path(__file__).with_name("VERSION").read_text(encoding="utf8").strip().split(".")[0]
         result=dict(platform=platform.system(),architecture=platform.machine(),python=platform.python_version(),
                     sqlite=sqlite3.sqlite_version,embedded=(Path(sys.executable).parent.resolve()==(Path(__file__).parent/'runtime').resolve()),
-                    checks=dict(ui='Workstrand V15' in s.HTML.read_text(encoding='utf8'),
+                    checks=dict(ui=major.isdigit() and f'Workstrand V{major}' in s.HTML.read_text(encoding='utf8'),
                     sqlite=ok,reopen=first['rev']==saved['rev']==1 and saved['rows']==[item],
                     migration=migrated,restore=restored['ok'] and restored['rows']==[item],
                     history=archive['ok'] and archive['rows']==[item],concurrency=stale is None))
