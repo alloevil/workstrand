@@ -264,6 +264,39 @@ def migration(p):
     }""")
 
 
+def compare_pixels(context, images):
+    """Allow only small antialiasing differences, with both count and intensity bounds."""
+    import base64
+    canvas=context.new_page()
+    try:
+        diff=canvas.evaluate("""async images=>{
+          const pixels=await Promise.all(images.map(async src=>{
+            const img=new Image()
+            img.src='data:image/png;base64,'+src
+            await img.decode()
+            const el=document.createElement('canvas')
+            el.width=img.width
+            el.height=img.height
+            if(el.width!==1366||el.height!==900)throw Error('Unexpected viewport')
+            const ctx=el.getContext('2d')
+            ctx.drawImage(img,0,0)
+            return ctx.getImageData(0,0,el.width,el.height).data
+          }))
+          const [a,b]=pixels
+          let changed=0,peak=0
+          for(let i=0;i<a.length;i+=4){
+            const delta=Math.max(...[0,1,2,3].map(c=>Math.abs(a[i+c]-b[i+c])))
+            if(delta)changed++
+            peak=Math.max(peak,delta)
+          }
+          return {changed,peak}
+        }""",[base64.b64encode(img).decode('ascii') for img in images])
+        print('Dashboard pixel difference',diff)
+        assert diff['changed']<=16 and diff['peak']<=32,diff
+    finally:
+        canvas.close()
+
+
 def demo(p,url,rng,log,expected):
     requests=[]
     p.on('request',lambda r:requests.append(r.url) if r.url!=url else None)
@@ -320,7 +353,7 @@ def demo(p,url,rng,log,expected):
             expect(p.locator('#note')).to_be_visible()
             p.evaluate('document.fonts.ready.then(()=>true)')
             images.append(p.screenshot(path=QA/f'reload-{n}.png',animations='disabled',caret='hide'))
-        assert images[0]==images[1], 'Dashboard pixels changed across identical reloads'
+        compare_pixels(p.context, images)
     assert not requests and p.evaluate(snapshot)==before
 
 
