@@ -2,9 +2,13 @@
 
 [Quick start](README.en.md) · [中文指南](GUIDE.md) · [Data model](ARCHITECTURE.md)
 
+## Languages and impact
+
+Use the language button to select interface, AI answers and manual AI report languages. Save edits before switching. Open Decisions → Impact for the [project analysis example](V16.md#work-ontology-api-and-sdk). The single-file preview shows sample data for this view. Start the local service to use your own projects.
+
 ## Three-minute tour
 
-1. Open `dist/index.html` and choose Progress → Explore demo. Compare the maintenance teams for the fictional help center on two dates.
+1. Open `dist/index.html` and choose Progress → Explore demo. Follow the sample dependency from Scope through Checklist to Launch.
 2. In Decisions, follow the revised FAQ test plan back to its original scope, withdrawal reason and source.
 3. Switch between weeks, months and custom ranges in History. Exit the demo to return to your own journal.
 

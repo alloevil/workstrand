@@ -39,17 +39,17 @@ export function Progress({w}:{w:any}){
  const [diagnostics,show]=useState<any>(null),[waiting,wait]=useState(false)
  async function test(model:boolean,jev=false){
   wait(true)
-  try{const report=await w.call('acceptance',{model,jev});show({version:15,at:new Date().toISOString(),type:jev?'jev':model?'model':'offline',...report})}
+  try{const report=await w.call('acceptance',{model,jev});show({version:16,at:new Date().toISOString(),type:jev?'jev':model?'model':'offline',...report})}
   catch{show({error:true})}finally{wait(false)}
  }
  const reset=()=>{search('');pick('');set('')}
- const download=()=>w.download('Workstrand-V15.md','# Workstrand V15 · 2026-12-13\n\n'+matches.map(x=>'## '+text[x.state]+' · '+x.title+'\n\n'+x.now+'\n\n'+x.detail).join('\n\n'))
+ const download=()=>w.download('Workstrand-V16.md','# Workstrand V16 · 2026-12-14\n\n'+matches.map(x=>'## '+text[x.state]+' · '+x.title+'\n\n'+x.now+'\n\n'+x.detail).join('\n\n'))
  return <div className="progressPage">
  <div className="progressHero"><Trail/><div className="heroText">
-  <div className="releaseLine"><b>Workstrand V15</b><span>2026.12.13</span></div>
+  <div className="releaseLine"><b>Workstrand V16</b><span>2026.12.14</span></div>
   <h1>{t('产品进度','Product progress')}</h1>
-  <p>{t('逐项复核跨批次结论，按日期检查知识冲突。','Review claims across batches and check facts by date.')}</p>
-  <div className="bar"><button className="primary" onClick={()=>jump(items.find(x=>x.id==='ontology')!,true)}>{t('体验本版示例','Explore demo')}</button>
+  <p>{t('方案有变，哪些任务值得复核？从一份测试计划开始。','See how a change in test scope affects a launch plan.')}</p>
+  <div className="bar"><button className="primary" onClick={()=>jump(items.find(x=>x.id==='impact')!,true)}>{t('体验本版示例','Explore demo')}</button>
   <button className="heroExport" disabled={!matches.length} onClick={download}><Mark id="download"/>{t('导出清单','Export list')}</button></div>
  </div></div>
  {w.here&&<div className="card localChecks"><div className="bar"><b className="grow">{t('本机验收','Local checks')}</b>
@@ -71,7 +71,7 @@ export function Progress({w}:{w:any}){
   {matches.map(x=>{
    const show=expanded.includes(x.id)
    return <div className="feature" key={x.id}>
-    <button className="featureRow" aria-expanded={show} onClick={()=>toggle(x.id)}><span><b>{x.title}</b><small>{x.group}{x.newRelease?' · V15':''}</small></span><span className="stateTag" data-state={x.state}><Mark id={x.state}/>{text[x.state]}</span><span className="scopeText">{x.now}</span><Mark id={show?'minus':'plus'}/></button>
+    <button className="featureRow" aria-expanded={show} onClick={()=>toggle(x.id)}><span><b>{x.title}</b><small>{x.group}{x.newRelease?' · V16':''}</small></span><span className="stateTag" data-state={x.state}><Mark id={x.state}/>{text[x.state]}</span><span className="scopeText">{x.now}</span><Mark id={show?'minus':'plus'}/></button>
     {show&&<div className="featureDetail"><b>{x.state==='done'?t('使用说明','How to use'):x.state==='check'?t('待验证项','Validation'):t('下一步','Next step')}</b><p>{x.detail}</p>
      <div className="bar">{x.page!==undefined&&<button className="line" onClick={()=>jump(x)}>{t('打开功能','Open feature')}</button>}
      {x.page!==undefined&&!w.practice&&<button className="link" onClick={()=>jump(x,true)}>{t('用示例体验','Use demo data')}</button>}

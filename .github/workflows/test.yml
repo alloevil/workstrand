@@ -46,6 +46,8 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Expand-Archive dist/Workstrand-Win64.zip 'portable test'
           & '.\portable test\runtime\python.exe' -X utf8 -B '.\portable test\portable.py' --test
+      - run: python test_ontology.py
+      - run: node test_locale.js
       - run: python test_desk.py
       - run: python test_v14.py
       - run: python acceptance.py
@@ -56,6 +58,7 @@ jobs:
       - run: python test_upgrade.py
         env:
           TEST_PLUS: "1"
+      - run: python test_mcp_ontology.py
       - name: Stage tested Windows and standard packages
         if: runner.os == 'Windows' && hashFiles('VERSION') != ''
         uses: actions/upload-artifact@v4

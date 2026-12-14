@@ -1,5 +1,5 @@
 
-const word=(cn,en)=>english?en:cn
+const word=(cn,en)=>globalThis.WSLocale?globalThis.WSLocale.translate(cn,en):english?en:cn
 const stateKey=()=> 'workstrand.'+(practice?'sample.':local?'server.':'web.')+'draft.'+day
 const sampleDraft=new Map()
 function remember(){

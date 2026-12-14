@@ -7,6 +7,10 @@ import zipfile
 root = Path(__file__).resolve().parent
 subprocess.run([sys.executable, str(root/'build.py')], check=True)
 entries = [
+    'VERSION','RELEASE.md','V16.md','workstrand.py','ontology.schema.json','test_ontology.py','test_mcp_ontology.py',
+    'test_locale.js','src/Impact.tsx','src/Language.tsx','src/language.js','docs/images/impact-zh.png',
+    'examples/impact.json','examples/impact.zh.json','examples/quality.json',
+    'locales/zh-TW.json','locales/de.json','locales/es.json','locales/fr.json','locales/ja.json','locales/ko.json',
     'LICENSE','NOTICE','V15.md','deepfusion.py','owl_bridge.py','test_v15.py','test_service.py','test_owl.mjs','src/Advanced.tsx','src/owl.ts','release_check.py',
     'V14.md','acceptance.py','src/Journal.tsx','src/Dialogs.tsx','test_v14.py','test_readers.py','runtime_agent.py','runtime_pi.mjs',
     'V13.md','src/curation.ts','src/ProjectBook.tsx','test_curation.mjs',

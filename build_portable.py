@@ -4,7 +4,7 @@ from pathlib import Path
 BASE=Path(__file__).resolve().parent
 url='https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip'
 sha='90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
-files=['LICENSE','NOTICE','V15.md','deepfusion.py','owl_bridge.py','V14.md','check_jev.py','runtime_agent.py','runtime_pi.mjs','acceptance.py','portable.py','server.py','probe.py','memory_engine.py','intelligence.py','fusion.py','THIRD_PARTY.txt','PORTABLE.md','V13.md','V12.md','V11.md','V10.md','dist/index.html']
+files=['workstrand.py','VERSION','RELEASE.md','V16.md','ontology.schema.json','docs/images/impact-zh.png','examples/quality.json','examples/impact.json','examples/impact.zh.json','LICENSE','NOTICE','V15.md','deepfusion.py','owl_bridge.py','V14.md','check_jev.py','runtime_agent.py','runtime_pi.mjs','acceptance.py','portable.py','server.py','probe.py','memory_engine.py','intelligence.py','fusion.py','THIRD_PARTY.txt','PORTABLE.md','V13.md','V12.md','V11.md','V10.md','dist/index.html']
 def build(data,output):
     if hashlib.sha256(data).hexdigest()!=sha:
         raise ValueError('Unexpected runtime checksum')

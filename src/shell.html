@@ -51,7 +51,7 @@ function matches(q){let terms=q.toLowerCase().split(/\s+/).filter(Boolean);retur
 function search(){findOverlay()}
 let seq=0,legacyAgent=false
 async function run(q,list,txt,sag=false){let use=$('ai')?.checked,n=++seq;query=q;refs=list.map(x=>x.id);answer=txt||'没有匹配的本地记录';legacyAgent=true;page=3;render();scrollTo(0,0)
-if(local&&!practice&&(sag||use)){let base=answer;answer+='\n\n正在处理…';render();try{let r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q,ids:list.map(x=>x.id),rev,lang:english?'en':'zh',txt:txt.slice(0,16000),sag,use})});let v=await r.json();if(n!==seq)return;answer=[v.reply,base,v.evidence,v.error].filter(Boolean).join('\n\n')}catch{if(n!==seq)return;answer=base+'\n本地服务连接失败'}if(page===3)render()}}
+if(local&&!practice&&(sag||use)){let base=answer;answer+='\n\n正在处理…';render();try{let r=await fetch('/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({q,ids:list.map(x=>x.id),rev,lang:globalThis.WSLocale.output('answer'),txt:txt.slice(0,16000),sag,use})});let v=await r.json();if(n!==seq)return;answer=[v.reply,base,v.evidence,v.error].filter(Boolean).join('\n\n')}catch{if(n!==seq)return;answer=base+'\n本地服务连接失败'}if(page===3)render()}}
 function ask(){return askAgent()}
 function report(n){let end=n===1&&page===0?day:today,start=n===7?date(-((new Date(today+'T12:00:00').getDay()+6)%7)):end
 let list=logs().filter(x=>(practice||!x.demo)&&(!filter||x.p===filter)&&(!n||x.day>=start&&x.day<=end)),todo=x=>pendingTasks(x).map(y=>y.v).join('；')
@@ -61,7 +61,16 @@ run(n?(n===1?'工作日报 · '+end:'工作周报 · '+start+' 至 '+end):'未�
 async function copyText(){try{await navigator.clipboard.writeText(answer);tip('已复制')}catch{openDialog('copy','复制结果',{text:answer})}}
 async function importFiles(el){let items=[];for(let f of el.files)items.push({id:uid(),title:f.name,body:await f.text(),wiki:true,p:'',day:today,time:clock()});save([...items,...data])}
 function download(name,content){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([content],{type:'text/plain'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
-function languageToggle(){if(($('q')?.value||practice)&&!confirm('切换语言会刷新页面，未保存的内容和示例修改会清空。继续吗？'))return;localStorage.setItem('workstrand.language',english?'zh':'en');location.reload()}
+function languageToggle(code,answerLanguage,reportLanguage){
+ const locale=globalThis.WSLocale
+ if(busy||!Object.hasOwn(locale.names,code))return false
+ if(code!==locale.selected&&($('q')?.value||practice)&&!confirm('切换语言会刷新页面，未保存的内容和示例修改会清空。继续吗？'))return false
+ localStorage.setItem('workstrand.answer',answerLanguage)
+ localStorage.setItem('workstrand.report',reportLanguage)
+ localStorage.setItem('workstrand.language',code)
+ if(code!==locale.selected){remember();location.reload()}
+ return true
+}
 function manage(){
  openDialog('data',practice?'示例工作区':'数据管理',{practice,exit:switchWorkspace,status:statusText(),local,auto:autoAI,wiki:local&&runtimeState.autoWiki,retry:aiFailed&&autoAI?retryAI:null,encrypt:window.crypto?.subtle?secureDialog:null,graph:exportGraph,markdown,backup:()=>download('workstrand-backup.json',JSON.stringify(data)),restore,clear:data.some(x=>x.demo)?clearDemo:null,hosted:!local&&!standalone})
 }
