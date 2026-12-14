@@ -80,7 +80,8 @@ function languageToggle(code,answerLanguage,reportLanguage){
 }
 function manage(){
  if(globalThis.workstrandDemo)return
- openDialog('data',practice?'示例工作区':'数据管理',{practice,exit:switchWorkspace,status:statusText(),local,auto:autoAI,wiki:local&&runtimeState.autoWiki,retry:aiFailed&&autoAI?retryAI:null,encrypt:window.crypto?.subtle?secureDialog:null,graph:exportGraph,markdown,backup:()=>download('workstrand-backup.json',JSON.stringify(data)),restore,clear:data.some(x=>x.demo)?clearDemo:null,hosted:!local&&!standalone})
+ const issues=practice?[]:data.filter(x=>dateIssues(x).length)
+ openDialog('data',practice?'示例工作区':'数据管理',{practice,exit:switchWorkspace,status:statusText(),local,auto:autoAI,wiki:local&&runtimeState.autoWiki,retry:aiFailed&&autoAI?retryAI:null,encrypt:window.crypto?.subtle?secureDialog:null,graph:exportGraph,markdown,backup:exportBackup,issues,repairEntry,storageInfo:local||practice?null:browserUsage(),emptyTrash,restore,clear:data.some(x=>x.demo)?clearDemo:null,hosted:!local&&!standalone})
 }
 function clearDemo(){if(confirm('清除全部未编辑的示例？')){answer=query=linked='';refs=[];save(data.filter(x=>!x.demo))}}
 function markdown(){download('SAG-'+today+'.md',data.map(x=>'# '+x.title+'\n\n'+x.day+' '+x.p+' '+(get(x.link)?.title||'')+'\n\n'+x.body).join('\n\n'))}
@@ -88,8 +89,11 @@ async function restore(el){
  try{
   const rows=JSON.parse(await el.files[0].text())
   if(!Array.isArray(rows)||new Set(rows.map(x=>x.id)).size!==rows.length)throw Error()
-  if(!checkDays(rows))return
   normalize(rows)
+  if(!checkDays(rows)){
+   if(modal.open)repairImport(rows)
+   return
+  }
   if(confirm('用备份替换当前数据？'))await save(rows)
  }catch{alert('备份格式不正确')}
 }
@@ -113,7 +117,7 @@ async function flip(id,n){
  const check={quote:v,day:today,at:new Date().toISOString(),done:s.has(v)}
  return save(data.map(y=>x===y?{...x,closed:[...s],checks:[...(x.checks||[]),check]}:y))
 }
-function changeDate(d){period="day";remember();day=d;recall();modal.close();nav(0)}
+function changeDate(d){if(!calendarDay(d))return;period="day";remember();day=d;recall();modal.close();nav(0)}
 function archive(p='',a='',b='',k='',q=''){
  filter=p;from=a;until=b;kind=k;term=q;month=(b||a||today).slice(0,7);limit=40;page=1;side.classList.remove('open');render();scrollTo(0,0)
 }
@@ -173,25 +177,7 @@ async function call(path,obj){
  if(!r.ok)throw Error(r.status===409?'其他窗口已更新，请备份输入并刷新页面。':'本地服务不可用，请检查启动窗口。')
  return r.json()
 }
-// Keep the exact bytes read, including legacy entries before normalization.
-let browserSnapshot
-function loadBrowserRows(){
- browserSnapshot=localStorage.getItem('sagdesk1')
- return normalize(JSON.parse(browserSnapshot||'null')||[])
-}
-async function writeBrowserRows(next,removed){
- const raw=JSON.stringify(next)
- function commit(){
-  if(localStorage.getItem('sagdesk1')!==browserSnapshot)return false
-  if(removed)localTrash(removed)
-  localStorage.setItem('sagdesk1',raw)
-  browserSnapshot=raw
-  return true
- }
- // Serialize even simultaneous saves where Web Locks is available.
- return navigator.locks?.request?navigator.locks.request('workstrand.sagdesk1',commit):commit()
-}
-async function save(next,removed=null){
+async function save(next,removed=null,restored=null){
  if(busy){alert('正在保存，请稍后重试');return false}
  busy=true
  try{
@@ -199,17 +185,20 @@ async function save(next,removed=null){
  next=normalize(next)
  const existingIds=new Set(data.map(x=>x.id))
  for(const x of next)if(!existingIds.has(x.id)&&!x.createdAt)x.createdAt=new Date().toISOString()
- if(practice){if(removed)localTrash(removed);practiceData=data=next}
+ if(practice){
+  if(removed)deletedSample=addToTrash(deletedSample,removed)
+  practiceData=data=next
+ }
  else if(local)readState(await call('save',{rows:next,rev}))
  else{
-  if(!await writeBrowserRows(next,removed)){
+  if(!await writeBrowserRows(next,removed,restored)){
    alert('其他窗口已更新，请备份输入并刷新页面。')
    return false
   }
   data=next
  }
  activeThread=[];demoThread=[];answer=query='';refs=[];seq++;busy=false;modal.close();render();return true
- }catch(e){alert(local?e.message:'保存失败，请检查备份格式或可用空间。');return false}
+ }catch(e){alert(e.name==='QuotaExceededError'?storageWarning():local?e.message:'保存失败，请检查备份格式或可用空间。');return false}
  finally{busy=false}
 }
 async function refreshAI(){

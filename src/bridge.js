@@ -1,24 +1,187 @@
-// Imports have no baseline. Live writes may carry an existing bad date only
-// in the same field of the same stored record, never introduce a new one.
+// Normally keep the existing array format. Near quota the browser cannot
+// temporarily hold two copies of a large note. Move it into the same atomic
+// storage value as the remaining rows, including across reload and restore.
+let browserSnapshot,inlineTrash=[]
+const trashKey='workstrand.trash'
+function loadBrowserRows(){
+ browserSnapshot=localStorage.getItem('sagdesk1')
+ const saved=JSON.parse(browserSnapshot??'[]')
+ if(Array.isArray(saved)){inlineTrash=[];return normalize(saved)}
+ if(saved?.format!==1||!Array.isArray(saved.trash))throw Error('Unknown workspace')
+ inlineTrash=saved.trash
+ return normalize(saved.rows)
+}
+function separateTrash(){return JSON.parse(localStorage.getItem(trashKey)||'[]')}
+function browserTrash(){return [...inlineTrash,...separateTrash()].slice(0,30)}
+function addToTrash(rows,x){
+ return [{note:x,at:new Date().toISOString()},...rows.filter(r=>r.note.id!==x.id)].slice(0,30)
+}
+function browserUsage(){
+ const bytes=new Blob([browserSnapshot||'',localStorage.getItem(trashKey)||'']).size
+ return {size:(bytes/1048576).toFixed(2),count:browserTrash().length}
+}
+function persistRows(rows,trash){
+ const raw=JSON.stringify(trash.length?{format:1,rows,trash}:rows)
+ localStorage.setItem('sagdesk1',raw)
+ browserSnapshot=raw
+ inlineTrash=trash
+}
+function browserCommit(commit){
+ const run=()=>localStorage.getItem('sagdesk1')===browserSnapshot&&commit()
+ return navigator.locks?.request?navigator.locks.request('workstrand.sagdesk1',run):run()
+}
+async function emptyTrash(){
+ if(!confirm(word('永久清空浏览器回收站？备份不包含已删除的记录。','Permanently empty browser trash? Backups exclude deleted entries.')))return
+ const before=localStorage.getItem(trashKey)
+ const ok=await browserCommit(()=>{
+  if(localStorage.getItem(trashKey)!==before)return false
+  if(inlineTrash.length)persistRows(JSON.parse(browserSnapshot).rows,[])
+  localStorage.removeItem(trashKey)
+  return true
+ })
+ if(ok)manage()
+ else alert(word('其他窗口已更新，请刷新后重试。','Another tab saved changes. Reload first.'))
+}
+function writeBrowserRows(next,removed,restored){
+ return browserCommit(()=>{
+  if(!removed&&!restored){persistRows(next,inlineTrash);return true}
+  const external=separateTrash()
+  if(restored){
+   const keep=t=>t.note.id!==restored
+   persistRows(next,inlineTrash.filter(keep))
+   if(external.some(t=>!keep(t)))localStorage.setItem(trashKey,JSON.stringify(external.filter(keep)))
+   return true
+  }
+  if(!inlineTrash.length){
+   const previous=localStorage.getItem(trashKey)
+   try{
+    localStorage.setItem(trashKey,JSON.stringify(addToTrash(external,removed)))
+   }catch(e){
+    if(e.name!=='QuotaExceededError')throw e
+    // setItem failed without changing the previous trash.
+    return moveInline(next,removed,external)
+   }
+   try{persistRows(next,[])}
+   catch(e){
+    if(previous===null)localStorage.removeItem(trashKey)
+    else localStorage.setItem(trashKey,previous)
+    throw e
+   }
+  }else return moveInline(next,removed,external)
+  return true
+ })
+}
+function moveInline(next,removed,external){
+ const trash=addToTrash(inlineTrash,removed)
+ persistRows(next,trash)
+ const kept=external.filter(t=>t.note.id!==removed.id).slice(0,30-trash.length)
+ if(kept.length!==external.length)localStorage.setItem(trashKey,JSON.stringify(kept))
+ return true
+}
+function storageWarning(){return word('浏览器空间不足，操作未完成。请先备份，再到数据管理清理回收站。','Browser storage full. Back up your data and clear trash in Data settings.')}
+// Use the same field walk for health checks, repair, exports and strict imports.
+// Live writes alone may carry the same bad field of an existing record.
+function dateIssues(x,old){
+ const issues=[]
+ function scan(note,prior,version){
+  function inspect(target,key,prev,label){
+   const value=target[key]
+   if(calendarDay(value)||(typeof value==='string'&&prev?.[key]===value))return
+   issues.push({target,key,value,label,version})
+  }
+  if(!version||note.day!==undefined)inspect(note,'day',prior,word('记录日期','Entry date'))
+  for(const k of ['checks','ratings','reminders']){
+   const items=note[k]??[]
+   const key=k==='reminders'?'until':'day'
+   items.forEach((item,i)=>{
+    if(key==='until'&&item.until==='dismissed')return
+    const kind=k==='checks'?word('待办核对','Task check'):k==='ratings'?word('提醒反馈','Feedback'):word('提醒截止','Reminder until')
+    inspect(item,key,prior?.[k]?.[i],kind+' #'+(i+1))
+   })
+  }
+  ;(note.decisions??[]).forEach((d,i)=>{
+   for(const k of ['support','against'])if(d[k]){
+    inspect(d[k],'day',prior?.decisions?.[i]?.[k],(k==='support'?word('支持证据','Supporting source'):word('反对证据','Counterevidence'))+' #'+(i+1))
+   }
+  })
+ }
+ scan(x,old,0)
+ ;(x.versions??[]).forEach((v,i)=>scan(v,old?.versions?.[i],i+1))
+ return issues
+}
 function checkDays(rows,baseline=[]){
  const prior=new Map(baseline.map(x=>[x.id,x]))
- const allowed=(value,old)=>calendarDay(value)||(typeof value==='string'&&value===old)
- function valid(x,old,archived=false){
-  return ((archived&&x.day===undefined)||allowed(x.day,old?.day))&&
-   (x.checks??[]).every((c,i)=>allowed(c.day,old?.checks?.[i]?.day))&&
-   (x.ratings??[]).every((r,i)=>allowed(r.day,old?.ratings?.[i]?.day))&&
-   (x.reminders??[]).every((r,i)=>r.until==='dismissed'||allowed(r.until,old?.reminders?.[i]?.until))&&
-   (x.decisions??[]).every((d,i)=>['support','against'].every(k=>
-    !d[k]||allowed(d[k].day,old?.decisions?.[i]?.[k]?.day)))
- }
- const bad=rows.findIndex(x=>{
-  const old=prior.get(x.id)
-  return !valid(x,old)||(x.versions??[]).some((v,i)=>!valid(v,old?.versions?.[i],true))
- })
+ const bad=rows.findIndex(x=>dateIssues(x,prior.get(x.id)).length)
  if(bad<0)return true
  alert(word('第 '+(bad+1)+' 条记录的日期无效，请检查原文和历史版本。未保存任何更改。',
   'Invalid date in entry '+(bad+1)+'. Check the entry and its history. No changes saved.'))
  return false
+}
+function correctDates(x,values){
+ const copy=JSON.parse(JSON.stringify(x))
+ const issues=dateIssues(copy)
+ if(values.length!==issues.length||!values.every(calendarDay))throw Error('Invalid correction')
+ let day
+ issues.forEach(({target,key,value},i)=>{
+  if(target===copy){day=values[i];return}
+  target[key==='day'?'legacyDay':'legacyUntil']=value
+  target[key]=values[i]
+ })
+ // Archive the original date only after repairing nested fields so that the
+ // new snapshot cannot reintroduce invalid checks or reminder deadlines.
+ return day?revise(copy,{...copy,day}):copy
+}
+// Stage corrections on the parsed backup only. The workspace is replaced
+// once, after all notes pass validation and the user confirms the restore.
+function repairImport(rows,start=0){
+ for(let i=start;i<rows.length;i++){
+  if(!dateIssues(rows[i]).length)continue
+  return repairDates(rows[i],fixed=>{
+   rows[i]=fixed
+   return repairImport(rows,i+1)
+  },word('修正备份日期','Correct backup dates')+' · '+(i+1)+' / '+rows.length)
+ }
+ if(!checkDays(rows))return
+ if(confirm(word('已修正备份副本。替换当前数据？','Replace current data with the corrected backup?')))return save(rows)
+ modal.close()
+}
+function repairDates(x,commit,title=word('修正日期','Correct dates')){
+ const issues=dateIssues(x)
+ openDialog('dates',title,{x,issues,commit:values=>{
+  if(!values.every(calendarDay))return alert(word('请填写有效日期。','Enter valid dates.'))
+  return commit(correctDates(x,values))
+ }})
+}
+function repairEntry(x){
+ repairDates(x,fixed=>{
+  if(get(x.id)!==x)return alert(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
+  return save(data.map(y=>y===x?fixed:y))
+ })
+}
+function backupText(rows){
+ const text=JSON.stringify(rows)
+ const copy=JSON.parse(text)
+ if(new Set(copy.map(x=>x.id)).size!==copy.length||copy.some(x=>dateIssues(x).length))throw Error('Invalid backup')
+ normalize(copy)
+ return text
+}
+function prepareBackup(){
+ const invalid=data.find(x=>dateIssues(x).length)
+ if(invalid){repairEntry(invalid);return}
+ try{return backupText(data)}
+ catch{alert(word('备份校验失败，未导出。请检查记录格式。','Backup validation failed. Check entry formats before exporting.'))}
+}
+function exportBackup(){
+ const text=prepareBackup()
+ if(text)download('workstrand-backup.json',text)
+}
+function restoreNote(x){
+ if(get(x.id)||!confirm(word('恢复这条记录及历史版本？','Restore this note with its revisions?')))return
+ const commit=async note=>{
+  if(get(note.id))return
+  if(await save([note,...data],null,note.id)&&practice)deletedSample=deletedSample.filter(t=>t.note.id!==note.id)
+ }
+ return dateIssues(x).length?repairDates(x,commit):commit(x)
 }
 function validLinks(events){
  return Array.isArray(events)&&events.every(e=>e&&['accepted','dismissed','pending'].includes(e.action)&&
@@ -78,11 +241,10 @@ function desk(){
  const revision=rev
  center.replaceChildren()
  $('grid').className='newViews'
- const key='workstrand.trash'
- const trash=()=>practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
+ const trash=()=>practice?deletedSample:browserTrash()
  const memory=page===0||page===4?workMemory(datedRows,today,{view:eventView,dueDate,relativeDay,status:decisionStatus}):null
  mount=window.WorkstrandUI.mount(center,{
-  memory,invalidDays,
+  memory,invalidDays,calendarDay,
   reviewEvent:source=>{
    launchArgs={reviewSource:source}
    book(source.x.p,'memory')
@@ -226,14 +388,7 @@ function desk(){
     return {...v,id:x.id,identityLog:(v.identityLog||[]).filter(r=>Date.parse(r.at)<=at),versions:versions.slice(0,j<0?versions.length:j),decisions:(v.decisions||[]).filter(r=>Date.parse(r.at)<=at)}
    }),trash:trash().filter(t=>!get(t.note.id))}
   },
-  restore:async x=>{
-   if(get(x.id)||!confirm(word('恢复这条记录及历史版本？','Restore this note with its revisions?')))return
-   if(await save([x,...data])&&!here){
-    const keep=trash().filter(t=>t.note.id!==x.id)
-    if(practice)deletedSample=keep
-    else localStorage.setItem(key,JSON.stringify(keep))
-   }
-  },
+  restore:restoreNote,
   replace:async(x,o,text,reason)=>{
    if(!text.trim()||!reason.trim()||x!==get(x.id))return false
    if(!extract({title:word('决定：','Decision: ')+text.trim(),body:''}).items.some(o=>o.k==='decision'))return tip(word('请写明肯定的决定，原判断尚未撤回。','Enter a definite decision. The previous one is unchanged.'))
@@ -243,13 +398,6 @@ function desk(){
    return save([next,...data.map(y=>y===x?{...y,decisions:[...(x.decisions||[]),event]}:y)])
   }
  })
-}
-function localTrash(x){
- const key='workstrand.trash'
- const rows=practice?deletedSample:JSON.parse(localStorage.getItem(key)||'[]')
- const next=[{note:x,at:new Date().toISOString()},...rows.filter(r=>r.note.id!==x.id)].slice(0,30)
- if(practice)deletedSample=next
- else localStorage.setItem(key,JSON.stringify(next))
 }
 function visibleNote(x){
  let text=x.title+'\n'+x.body
@@ -348,7 +496,10 @@ function secureDialog(read){
     const buffer=await unlock(file,password)
     if(go.isConnected&&modal.open)await restore({files:[new Blob([buffer])]})
    }else{
-    const blob=await protect(new TextEncoder().encode(JSON.stringify(data)),password)
+    const text=prepareBackup()
+    if(!text)return
+    const blob=await protect(new TextEncoder().encode(text),password)
+    if(blob.size>40*1024*1024){error.textContent=word('超过加密恢复上限 40 MB，请改用 JSON 备份。','Exceeds the 40 MB restore limit. Use JSON backup.');return}
     const link=document.createElement('a')
     link.href=URL.createObjectURL(blob);link.download='Workstrand-'+today+'.wsbk';link.click()
     setTimeout(()=>URL.revokeObjectURL(link.href),3000)
@@ -379,6 +530,7 @@ function releaseEditor(){
 if(typeof modal!=='undefined')modal.addEventListener?.('close',()=>{if(!modal.open)releaseEditor()})
 function edit(id,w=false,body=''){
  const x=get(id)||{id:uid(),title:body?query:'',day:page===0?day:page===1&&from&&from===until?from:today,time:clock(),p:page===4?group:filter==='__none__'?'':filter||project,body,wiki:w}
+ if(id&&dateIssues(x).some(i=>i.target!==x))return repairEntry(x)
  const rows=data.filter(y=>practice||!y.demo)
  const links=connections(x)
  const heading=(id?word('编辑','Edit '):word('新建','New '))+(x.wiki?word('文档','document'):word('记录','entry'))

@@ -15,7 +15,12 @@ function openTab(storage,lang,locks){
   confirm:()=>true,alert:m=>messages.push(m)
  }
  vm.runInNewContext(code.slice(0,code.lastIndexOf('init()'))+'\nrender=()=>{};data=loadBrowserRows()',ctx)
- return {...ctx,messages,editSample:async note=>{
+ return {...ctx,messages,dialogs:()=>{
+  let form
+  ctx.modal={open:true,replaceChildren(){},close(){this.open=false}}
+  ctx.window={WorkstrandUI:{dialog:(el,w)=>{form=w;return {unmount(){}}}}}
+  return ()=>form
+ },editSample:async note=>{
   let form
   ctx.window={WorkstrandUI:{editor:(el,w)=>{form=w}}}
   ctx.modal={replaceChildren(){},showModal(){},close(){}}
@@ -103,10 +108,79 @@ async function followUps(lang){
  assert.equal(tab.graph(restored).relations.filter(r=>r.type==='follows').length,2)
  assert.deepEqual(restored[2].activation,activated.activation)
 }
+async function recovery(lang){
+ const bad='2026-02-30'
+ const broken={...row,checks:[{day:bad,quote:'test',at:'2026-02-28',done:true}],
+  ratings:[{day:bad,id:'m',useful:false}],reminders:[{id:'m',until:bad}],
+  versions:[{title:'old',day:bad,decisions:[{support:{day:bad},against:{day:bad}}]}]}
+ const storage=new Map([['sagdesk1',JSON.stringify([broken])]])
+ const tab=openTab(storage,lang)
+ assert.throws(()=>tab.backupText([broken]))
+ const issues=tab.dateIssues(broken)
+ assert.equal(issues.length,6)
+ assert.throws(()=>tab.correctDates(broken,[bad]))
+ const fixed=tab.correctDates(broken,issues.map(()=>row.day))
+ assert.equal(tab.dateIssues(fixed).length,0)
+ assert.equal(fixed.checks[0].legacyDay,bad)
+ assert.equal(fixed.reminders[0].legacyUntil,bad)
+ assert.equal(fixed.versions[0].decisions[0].against.legacyDay,bad)
+ assert.equal(broken.checks[0].day,bad)
+ const backup=tab.backupText([fixed])
+ await tab.restore({files:[{text:async()=>backup}]})
+ assert.equal(JSON.parse(storage.get('sagdesk1'))[0].checks[0].day,row.day)
+ const original={...row,day:bad}
+ const restored=tab.correctDates(original,[row.day])
+ assert.equal(restored.versions[0].legacyDay,bad)
+ assert.equal(tab.checkDays([restored]),true)
+ // A corrected backup must never replace the live workspace partway through.
+ const form=tab.dialogs()
+ const before=storage.get('sagdesk1')
+ const incoming=[original,{...original,id:'second'}]
+ await tab.restore({files:[{text:async()=>JSON.stringify(incoming)}]})
+ assert.equal(form().type,'dates')
+ await form().commit([row.day])
+ assert.equal(form().x.id,'second')
+ assert.equal(storage.get('sagdesk1'),before)
+ await form().commit([row.day])
+ assert.equal(JSON.parse(storage.get('sagdesk1')).length,2)
+ const bin=new Map([['workstrand.trash',JSON.stringify([{note:original}])]])
+ const empty=openTab(bin,lang),dialog=empty.dialogs()
+ await empty.restoreNote(original)
+ assert.equal(empty.browserTrash().length,1)
+ await dialog().commit([row.day])
+ assert.equal(empty.browserTrash().length,0)
+ assert.equal(JSON.parse(bin.get('sagdesk1'))[0].versions[0].legacyDay,bad)
+}
+async function quota(lang){
+ const big={...row,body:'a'.repeat(5000)}
+ const storage=new Map([['sagdesk1',JSON.stringify([big])]])
+ let limit=5500
+ storage.set=function(k,v){
+  const size=[...this].reduce((n,[id,s])=>n+(id===k?0:s.length),v.length)
+  if(size>limit)throw Object.assign(Error('full'),{name:'QuotaExceededError'})
+  return Map.prototype.set.call(this,k,v)
+ }
+ const a=openTab(storage,lang),old=storage.get('sagdesk1')
+ limit=old.length
+ await a.removeItem(big.id)
+ assert.equal(storage.get('sagdesk1'),old)
+ assert.equal(a.browserTrash().length,0)
+ limit=5500
+ await a.removeItem(big.id)
+ const b=openTab(storage,lang)
+ assert.deepEqual([...b.index()],[0,0])
+ const deleted=b.browserTrash()
+ assert.equal(deleted[0].note.body,big.body)
+ assert.equal(await b.save([deleted[0].note],null,big.id),true)
+ assert.equal(openTab(storage,lang).browserTrash().length,0)
+ assert.equal(JSON.parse(storage.get('sagdesk1'))[0].body,big.body)
+}
 async function run(){
  for(const lang of ['en','zh']){
   await legacyWorkspace(lang)
   await followUps(lang)
+  await recovery(lang)
+  await quota(lang)
   // Editing a schedule in the public demo must keep it in the same event scope.
   const storage=new Map()
   const edited=await openTab(storage,lang).editSample({...row,demo:true,body:'Moved to Friday.'})
