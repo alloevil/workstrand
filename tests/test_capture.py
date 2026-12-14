@@ -25,6 +25,10 @@ class CaptureTest(unittest.TestCase):
 
     def test_event_parity(self):
         cases = [
+            ['明天提交审图报告。','我把审图报告提交了。','更正，审图报告尚未提交。'],
+            ['明天提交审图报告。','审图报告昨天就交了。','审图报告被退回，需要重新提交。'],
+            ['明天提交审图报告。','同事猜测。审图报告已提交。','审图报告已经交上去了。'],
+            ['We will submit the report tomorrow.', 'The report was submitted.', 'Correction: The report was not submitted.'],
             ['明天提交报告。', '同事猜测，报告已提交。', '报告已取消。报告重新开启。'],
             ['明天提交报告。', '尚需确认，报告已提交。', '报告已提交。报告改到周五。'],
             ['We will submit the checklist tomorrow.', 'The checklist was moved to Friday.', 'The checklist was submitted.'],
@@ -45,7 +49,7 @@ class CaptureTest(unittest.TestCase):
         const rows=JSON.parse(require('fs').readFileSync(0,'utf8'))
         const view=replayEvents(rows,'2026-12-31')
         const src=r=>({note:r.x.id,quote:r.v,day:r.x.day,version:r.version})
-        console.log(JSON.stringify(view.events.map(e=>({type:e.type,status:e.status,reason:e.reason,source:src(e.source),
+        console.log(JSON.stringify(view.events.map(e=>({type:e.type,status:e.status,reason:e.reason,workId:e.workId,source:src(e.source),
             target:e.target&&src(e.target),when:e.when,before:e.before,daysEarly:e.daysEarly}))))
         """
         for notes in cases:
@@ -76,6 +80,26 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(check(dict(gate, versions=[{}]), task)['status'], 'waiting')
         finish = dict(gate, id='f', title='验收报告已提交', body='', day='2026-12-09')
         self.assertTrue(analyze([gate, finish, task], 'Pilot', finish['day'])['tasks'][0]['done'])
+
+    def test_work_history(self):
+        from backend.memory_engine import projected
+        from workstrand import agent_context
+        a = dict(id='a', p='Pilot', title='明天提交报告', body='', day='2026-12-06', time='10:00')
+        rows = [a] + [dict(a, id=str(i), day=f'2026-12-0{i}', title=text)
+                      for i, text in enumerate(['报告延期至周五', '报告已提交', '更正，报告尚未提交'], 7)]
+        report = analyze(rows, 'Pilot', '2026-12-09')
+        task = report['tasks'][0]
+        self.assertFalse(task['done'])
+        self.assertEqual(task['state'], 'corrected')
+        self.assertEqual(task['when'], '2026-12-11')
+        self.assertEqual(agent_context(report)['facts'][0]['workId'], task['workId'])
+        state = projected(rows, today='2026-12-09')['a']['workStates'][a['title']]
+        self.assertEqual(state['workId'], task['workId'])
+        self.assertEqual(state['when'], task['when'])
+        check = dict(quote=a['title'], day='2026-12-08', done=True, at='2026-12-08T12:00:00Z')
+        manual = [dict(a, checks=[check], closed=[a['title']])]
+        self.assertFalse(analyze(manual, 'Pilot', '2026-12-07')['tasks'][0]['done'])
+        self.assertEqual(analyze(manual, 'Pilot', '2026-12-08')['events'][0]['type'], 'checked')
 
     def test_event_context(self):
         from workstrand import agent_context

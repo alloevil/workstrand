@@ -35,7 +35,7 @@ function workspace(w:Host){
   sections.get(x.p)!.push(x)
  }
  const sectionNames=[...new Set([...logs,...rows].map(x=>x.p))]
- const summary=(p:string)=>plan(sections.get(p)||[],p,t('zh','en') as 'zh'|'en',w.extract,w.decisionStatus)
+ const summary=(p:string)=>plan((sections.get(p)||[]).filter(x=>x.wiki||x.day<=w.today),p,t('zh','en') as 'zh'|'en',w.extract,w.decisionStatus)
  const projects=[...new Set(logs.map(x=>x.p))],byId=new Map(rows.map(x=>[x.id,x]))
  const name=(p:string)=>p||t('未分类','Unassigned')
  const pick=(p:string)=>logs.filter(x=>p==='*'||x.p===p)

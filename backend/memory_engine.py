@@ -51,10 +51,10 @@ def projected(rows, review_pool=None, today=None):
     from datetime import date
     from collections import defaultdict
     from .capture import evidence
-    from .events import replay
+    from .events import replay, effective
 
     cutoff = today or date.today().isoformat()
-    source = {x['id']: x for x in rows if not x.get('demo')}
+    source = {x['id']: effective(x,cutoff) for x in rows if not x.get('demo')}
     records = {k: record(x, review_pool if review_pool is not None else source)
                for k, x in source.items()}
     projects = defaultdict(list)
@@ -78,8 +78,8 @@ def projected(rows, review_pool=None, today=None):
                 item = state[key, quote]
                 if 'update' not in item:
                     continue
-                value = dict(state=item['state'], day=item['update']['day'], note=item['update']['note'])
-                if item['state'] == 'rescheduled' and item.get('when'):
+                value = dict(state=item['state'], workId=item['workId'], day=item['update']['day'], note=item['update']['note'])
+                if item['state'] in ('rescheduled','corrected') and item.get('when'):
                     value['when'] = item['when']
                 row.setdefault('workStates', {})[quote] = value
                 if item['state'] == 'completed' and quote not in row['closed']:

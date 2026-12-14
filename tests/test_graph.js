@@ -39,8 +39,8 @@ for (const lang of ['zh','en']){
   {day:'2024-02-29',p:'B',title:'beta'},
   {day:'2024-03-01',p:'B',title:'exclude'}]
  const ctx={modelButton:()=>"",location:{},english:lang==='en',uiLocale:lang==='en'?'en-US':'zh-CN',day:'2024-02-29',
-  logs:()=>rows,projects:()=>['A','B'],extract:()=>({items:[]}),tag:()=>'',demo:()=>'',chips:()=>'',color:()=>'blue',esc:x=>x,i:x=>x,B:(s,f,c)=>'<button class="'+c+'">'+s+'</button>',
-  center:{},rail:{},heading:{},local:false,practice:false,replayEvents:()=>({extract:()=>({items:[]})}),pendingTasks:()=>[],nameOf:x=>x,
+  logs:()=>rows.map((x,i)=>({...x,id:String(i),body:'',time:'10:00'})),projects:()=>['A','B'],extract:()=>({items:[]}),tag:()=>'',demo:()=>'',chips:()=>'',color:()=>'blue',esc:x=>x,i:x=>x,B:(s,f,c)=>'<button class="'+c+'">'+s+'</button>',
+  center:{},rail:{},heading:{},local:false,practice:false,periodWork:require('../src/ontology').periodWork,pendingTasks:()=>[],nameOf:x=>x,
   remember(){},recall(){},modal:{close(){}},nav(){},run:(q,list,txt)=>{ctx.report=txt}}
  vm.createContext(ctx)
  vm.runInContext(dates+'\n'+app,ctx)

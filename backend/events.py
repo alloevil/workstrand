@@ -14,6 +14,8 @@ def _compile(pattern):
                       .replace('<past>', '|'.join(spec['past'])), re.I)
 
 
+_corrections = [_compile(spec[k]) for k in ('correction', 'retraction')]
+caveat = _compile(spec['caveat'])
 conditional = _compile(spec['conditional'])
 _guard = _compile(spec['guard'])
 _qualifiers = [(kind, _compile(pattern)) for kind, pattern in spec['qualification'].items()]
@@ -49,7 +51,19 @@ def qualifier(text):
     return next((kind for kind, pattern in _qualifiers if pattern.search(text)), None)
 
 
+def correction(text):
+    for rule in _corrections:
+        m = rule.match(_clean(text))
+        if m:
+            return ('corrected', *_subject(m[1], m[2]), '')
+
+
 def qualification(text, heading=None):
+    if not heading and correction(text):
+        return None
+    if (not heading and any(expr.match(_clean(text)) for kind, expr, _ in _rules if kind == 'returned') and not qualifier(text)
+            and not _guard.search(text) and not conditional.search(text)):
+        return None
     if not _change_cue.search(text) or conditional.search(text):
         return None
     reason = qualifier(text) or heading
@@ -71,6 +85,8 @@ def parse(text):
         return None
     if conditional.search(text):
         return ('conditional', '', '', '')
+    if corrected := correction(text):
+        return corrected
     if _guard.search(text):
         return None
     normalized = _clean(text)
@@ -106,6 +122,23 @@ def _due(text, day):
         return ''
 
 
+def work_id(x, kind, quote):
+    code = 14695981039346656037
+    for char in quote:
+        code = ((code ^ ord(char)) * 1099511628211) & 0xffffffffffffffff
+    return f"{x['id']}:{kind}:{code:016x}"
+
+
+def effective(x, day):
+    if not x.get('checks'):
+        return x
+    closed = set(x.get('closed') or [])
+    for check in reversed(x['checks']):
+        if check['day'] > day:
+            (closed.discard if check['done'] else closed.add)(check['quote'])
+    return dict(x, closed=sorted(closed))
+
+
 def replay(scoped, evidence, ref):
     """Use the same conservative transitions as src/events.js. Never modify the input."""
     index, suffix = defaultdict(list), defaultdict(list)
@@ -113,6 +146,7 @@ def replay(scoped, evidence, ref):
     def instant(x):
         return x['day'], x.get('time') or '00:00', x.get('createdAt') or ''
 
+    revives = ('reopened', 'corrected', 'returned')
     pending, contenders = [], defaultdict(list)
     conditions, activations = [], defaultdict(list)
 
@@ -124,12 +158,15 @@ def replay(scoped, evidence, ref):
         for event, target, quote, manual, when, kind, x, item in pending:
             if event['status'] == 'conflict':
                 continue
-            if manual or item['done'] != (kind == 'reopened'):
-                event['status'] = 'blocked'
+            if (manual or item['done'] != (kind in revives)
+                    or kind in ('corrected', 'returned') and item.get('state') != 'completed'):
+                disputed = (kind in revives and manual or item['done'] and kind in ('completed', 'cancelled')
+                            and item.get('state') and item['state'] != kind)
+                event['status'] = 'conflict' if disputed else 'blocked'
                 continue
             event['status'] = 'applied'
-            previous = '' if item.get('state') == 'reopened' else item.get('when') or _due(quote, target['day'])
-            if kind == 'reopened':
+            previous = '' if item.get('state') in ('reopened', 'returned') else item.get('when') or _due(quote, target['day'])
+            if kind in ('reopened', 'returned'):
                 item.pop('when', None)
             if when:
                 event['before'] = previous
@@ -138,7 +175,7 @@ def replay(scoped, evidence, ref):
                 deadline = previous
                 if deadline:
                     event['daysEarly'] = (date.fromisoformat(deadline) - date.fromisoformat(x['day'])).days
-            item.update(done=kind not in ('reopened', 'rescheduled'), state=kind, update=event['source'])
+            item.update(done=kind not in revives and kind != 'rescheduled', state=kind, update=event['source'])
         contenders.clear()
         pending.clear()
 
@@ -154,7 +191,7 @@ def replay(scoped, evidence, ref):
                 risk = kind == 'risk'
                 obj, verb = _subject(quote, risk=risk)
                 manual = quote in (x.get('closed') or []) and not risk
-                item = dict(done=manual)
+                item = dict(done=manual, workId=work_id(x, kind, quote))
                 states[x['id'], quote] = item
                 if len(obj) >= 2:
                     entry = (x, quote, verb, manual, item, obj)
@@ -206,7 +243,7 @@ def replay(scoped, evidence, ref):
                     if (link or c[5] == obj) and instant(c[0]) != instant(x):
                         contenders[c[0]['id'], c[1]].append((event, kind, when))
                 if not link and len(choices) > 1:
-                    active = [c for c in choices if not c[3] and c[4]['done'] == (kind == 'reopened')]
+                    active = [c for c in choices if not c[3] and c[4]['done'] == (kind in revives)]
                     choices = active or choices
                 if not choices:
                     continue
@@ -215,6 +252,7 @@ def replay(scoped, evidence, ref):
                     event['status'] = 'ambiguous'
                     continue
                 event['target'] = ref(target, quote)
+                event['workId'] = item['workId']
                 pending.append((event, target, quote, manual, when, kind, x, item))
         flush()
     for event, x, text in conditions:

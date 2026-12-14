@@ -4,13 +4,12 @@ from datetime import date, datetime, timezone
 from contextlib import closing
 from pathlib import Path
 import sqlite3
-from hashlib import sha256
 import json
 import re
 import urllib.request
 from backend import memory_engine as memory
 from backend.capture import evidence
-from backend.events import replay
+from backend.events import replay, effective, work_id
 
 SCHEMA = "workstrand/ontology-1"
 BASE = {"dependsOn": "dependency", "owner": "single", "phase": "single"}
@@ -105,7 +104,7 @@ def analyze(rows, project, day, *, changed="", extension=None):
     if not isinstance(changed, str) or len(changed) > 160:
         raise ValueError('Invalid changed object')
     modes = predicates(extension)
-    scoped = [x for x in rows if x.get("p") == project and not x.get("demo")
+    scoped = [effective(x, day) for x in rows if x.get("p") == project and not x.get("demo")
               and not x.get("wiki") and _day(x["day"]) <= day]
     pool = {x["id"]: x for x in scoped}
     if len(pool) != len(scoped):
@@ -118,6 +117,14 @@ def analyze(rows, project, day, *, changed="", extension=None):
         return key
 
     facts, states, events = replay(scoped, evidence, _evidence)
+    for row in scoped:
+        for check in row.get('checks') or []:
+            item = states.get((row['id'], check['quote']))
+            if item and check['day'] <= day:
+                events.append(dict(source=_evidence(row, check['quote']), workId=item['workId'],
+                                   day=check['day'], status='manual',
+                                   type='checked' if check['done'] else 'unchecked'))
+    events.sort(key=lambda e: e.get('day', e['source']['day']))
     risks = []
     project_id = entity(project, 'Project')
     for x in scoped:
@@ -169,7 +176,7 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 risks.append(dict(source=_evidence(x, line), **states[uid, line]))
             if kind not in ('todo', 'decision'):
                 continue
-            key = uid + ':' + str(version) + ':' + sha256(line.encode()).hexdigest()[:24]
+            key = work_id(x, kind, line)
             source_ref = _evidence(x, line)
             if kind == 'todo':
                 task = entity(key, 'Task')
@@ -255,7 +262,7 @@ def agent_context(report, limit=20):
             add('confirmed', source=item['source'])
     for task in report['tasks']:
         if not task['done']:
-            add('open', source=task['source'], origin=task.get('origin', 'rule'),
+            add('open', source=task['source'], workId=task['workId'], origin=task.get('origin', 'rule'),
                 **{k: task[k] for k in ('when', 'update') if k in task})
     selected, size = [], 0
     for fact in facts[:limit]:
