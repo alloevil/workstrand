@@ -37,6 +37,41 @@
     },
     "rules": [
       [
+        "started",
+        "^(.{2,60}?)(?:已开始推进|开始推进| is in progress)$",
+        "object"
+      ],
+      [
+        "missing",
+        "^(?:更正[，,]\\s*)?([^，,]{2,60}?)(?:仍不足|仍未到位| (?:is|are) still missing)$",
+        "object"
+      ],
+      [
+        "accepted",
+        "^已验收通过([^，,。|]{1,35}?)的([^，,。|]{2,60})$",
+        "actor-object"
+      ],
+      [
+        "accepted",
+        "^accepted (?:the )?([^,|]{2,60}?) from ([^,|]{1,35})$",
+        "object-actor"
+      ],
+      [
+        "rejected",
+        "^已退回([^，,。|]{1,35}?)的([^，,。|]{2,60})$",
+        "actor-object"
+      ],
+      [
+        "rejected",
+        "^rejected (?:the )?([^,|]{2,60}?) from ([^,|]{1,35})$",
+        "object-actor"
+      ],
+      [
+        "rescheduled",
+        "^([^，,。|]{1,35}?)的([^，,。|]{2,60}?)(?:延期至|改到|推迟到)(<date>)$",
+        "actor-object-date"
+      ],
+      [
         "received",
         "^已收到([^，,。|]{1,35}?)的([^，,。|]{2,60})$",
         "actor-object"
@@ -152,7 +187,7 @@
         "object-verb"
       ]
     ],
-    "changeCue": "已(?:经)?(?:消除|提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前<verb>|延期至|改为|改到|调整至|推迟至|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|(?:moved|postponed|rescheduled)(?= (?:to|until|for) )|reopened|cancell?ed|reviewed|tested|called|finished)\\b|提交了|交了|交上去了|被退回|已退回|退回重做|sent back|returned for revision|已收到|已催办|已恢复|承诺|\\b(?:received|followed up|resumed|promised)\\b|\\b(?:available|ready)\\b",
+    "changeCue": "已(?:经)?(?:消除|提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前<verb>|延期至|改为|改到|调整至|推迟至|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|(?:moved|postponed|rescheduled)(?= (?:to|until|for) )|reopened|cancell?ed|reviewed|tested|called|finished)\\b|提交了|交了|交上去了|被退回|已退回|退回重做|sent back|returned for revision|已收到|已催办|已恢复|承诺|\\b(?:received|followed up|resumed|promised)\\b|\\b(?:available|ready)\\b|已验收通过|已退回|\\b(?:accepted|rejected)\\b|开始推进|in progress|仍不足|仍未到位|still missing",
     "qualification": {
       "denied": "不属实|不实|误报|并非|否认|有误|错误|没有这回事|辟谣|谣言|并未|从未|尚未|还没|未曾|没有|\\b(?:not|false|denied|incorrect|never|hasn.t|didn.t|wasn.t)\\b",
       "reported": "听说|据说|传闻|据传|传言|听闻|据称|转述|有人说|\\b(?:reportedly|allegedly|rumou?rs?|i heard|supposedly)\\b",
@@ -164,7 +199,7 @@
     "cause": "^(?:#[^\\s，,。]+\\s+)?由于[^，,]{1,30}不足$",
     "correction": "^(?:更正|纠正|撤回|修正)[，,:：]\\s*([^，,。]{2,80}?)(?:其实|实际)?(?:尚未|还没|并未|未|没有)(提交|完成|交付|发送|复核|审核|复测)$",
     "retraction": "^(?:correction|retraction)[:,]\\s*(.{2,80}?) (?:was |is |has |has been )?not (?:yet )?(submitted|sent|delivered|completed|reviewed|tested)$",
-    "caveat": "以上.{0,10}(?:假设|举例|示例|演练|模拟|未经|未核实|不属实|并不|不是真的|非真实)|仅供演示|非真实进度|仅为假设|模拟场景|^just an example|hypothetical|for illustration only",
+    "caveat": "以上.{0,10}(?:假设|举例|示例|演练|模拟|未经|未核实|不属实|并不|不是真的|非真实)|仅供演示|非真实进度|仅为假设|模拟场景|^just an example|hypothetical|for illustration only|旧版|版本不对|非最终版|wrong version|old version|outdated copy",
     "flow": [
       [
         "promise",
@@ -201,6 +236,7 @@
         "^([^,|]{2,60}?) (?:is )?blocked by (?:missing )?([^,|]{2,60})$",
         "topic-dependency"
       ]
-    ]
+    ],
+    "receiptCorrection": "^(?:更正|纠正)[，,：:]\\s*(?:收到的是旧版[，,])?([^，,。]{2,60}?)(?:还没|尚未|没有)收到$|^correction[:,]\\s*(.{2,60}?) (?:was |has )?not (?:yet )?received$"
   }
 }

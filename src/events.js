@@ -33,9 +33,12 @@ function makeEventEngine(spec){
    return {mode,...value}
   }
  }
+ const receiptCorrection=compile(spec.receiptCorrection)
  const corrections=[spec.correction,spec.retraction].map(compile)
  const caveat=compile(spec.caveat)
  function correction(text){
+  const receipt=receiptCorrection.exec(clean(text))
+  if(receipt)return {type:'rejected',object:(receipt[1]||receipt[2]).trim(),verb:''}
   for(const pattern of corrections){
    const match=pattern.exec(clean(text))
    if(match)return {type:'corrected',...subject(match[1],match[2])}
@@ -48,7 +51,7 @@ function makeEventEngine(spec){
  // Keep an attribution intact. Split only a sequence of supported statements.
  function qualification(text,heading){
   if(!heading&&correction(text))return
-  if(!heading&&rules.some(([kind,re])=>kind==='returned'&&re.test(clean(text)))&&!qualifier(text)&&!guard.test(text)&&!conditional.test(text))return
+  if(!heading&&rules.some(([kind,re])=>['returned','missing'].includes(kind)&&re.test(clean(text)))&&!qualifier(text)&&!guard.test(text)&&!conditional.test(text))return
   if(!changeCue.test(text)||conditional.test(text))return
   const reason=qualifier(text)||heading
   if(reason)return reason
@@ -86,7 +89,9 @@ function makeEventEngine(spec){
    const match=re.exec(normalized)
    if(!match)continue
    const {object,date,verb,shortage,actor}=Object.fromEntries(order.map((k,i)=>[k,match[i+1]]))
-   if(actor)return {type,object:object.trim(),verb:'@'+actor.trim()}
+   if(actor)return {type,object:object.trim(),verb:'@'+actor.trim(),date}
+   if(type==='rescheduled'&&!verb)return {type,...subject(object),literal:object.trim(),date}
+   if(type==='missing')return {type,object:object.trim(),verb:''}
    if(type==='resumed')return {type,object:object.trim(),verb:'@resume'}
    return {type,...subject(shortage?shortage+'不足':object,verb,type==='resolved'||type==='supplied'),date}
   }
@@ -114,6 +119,11 @@ function makeEventEngine(spec){
    }
    for(const {event,source,target,manual,when,type,x,item} of pending){
     if(event.status==='conflict')continue
+    if(item.flow?.actor&&!manual){
+     const inspecting=item.state==='received'
+     const decision=['accepted','rejected'].includes(type)
+     if(type!=='cancelled'&&inspecting!==decision){event.status='conflict';continue}
+    }
     if(manual||item.done!==revives(type)||(['corrected','returned'].includes(type)&&item.state!=='completed')){
      event.status=revives(type)&&manual||item.done&&['completed','cancelled'].includes(type)&&item.state&&item.state!==type?'conflict':'blocked'
      continue
@@ -129,7 +139,16 @@ function makeEventEngine(spec){
      const deadline=item.when??dueDate(item.v,target.x.day)
      if(deadline)event.daysEarly=(Date.parse(deadline)-Date.parse(x.day))/86400000
     }
-    item.done=!['rescheduled','followed','resumed'].includes(type)&&!revives(type)
+    if(['received','rejected'].includes(type)){
+     item.when=''
+     delete item.followed
+    }
+    if(type==='rescheduled'){
+     delete item.followed
+     if(item.flow?.actor)item.flow={...item.flow,mode:'promise',date:when}
+    }
+    if(['received','rejected'].includes(type))delete item.flow.date
+    item.done=!['rescheduled','followed','resumed','received','rejected','started'].includes(type)&&!revives(type)
     if(item.done||type==='resumed'||revives(type)){delete item.flow;delete item.ready}
     if(type==='followed')item.followed=x.day
     item.state=type
@@ -145,9 +164,23 @@ function makeEventEngine(spec){
    for(const x of batch){
     const raw=capture(x)
     const closed=checkedAt(x,day)
-    const items=raw.items.map(o=>['todo','risk','decision'].includes(o.k)?
+    // A later explicit promise for the same open delivery can revise its date.
+    // Keep simultaneous, manually checked and ambiguous occurrences separate.
+    const updates=[...raw.updates]
+    const retained=raw.items.filter(o=>{
+     if(!x.p||o.k!=='todo'||closed.has(o.v)||x.ignoredEvents?.includes(o.v)||o.origin!=='rule')return true
+     const next=flow(o.v)
+     if(next?.mode!=='promise'||!dueDate(next.date,x.day))return true
+     const object=next.topic.toLowerCase(), verb='@'+next.actor.toLowerCase()
+     const matches=(index.get(key(x,false,object))||[]).filter(c=>c.verb===verb&&c.item.flow?.actor&&
+      !c.item.done&&c.item.state!=='received'&&(!x.parent||x.parent===c.source.x.id))
+     if(matches.length!==1||instant(matches[0].source.x)===stamp)return true
+     updates.push({v:o.v,update:{type:'rescheduled',object,verb,date:next.date}})
+     return false
+    })
+    const items=retained.map(o=>['todo','risk','decision'].includes(o.k)?
      {...o,workId:workId(x,o.k,o.v),done:o.k==='todo'&&closed.has(o.v)}:{...o})
-    facts.set(x,{...raw,items})
+    facts.set(x,{...raw,items,updates})
     for(const [n,o] of items.entries()){
      if(!['todo','risk'].includes(o.k)||!x.p)continue
      const risk=o.k==='risk', track=!risk&&flow(o.v)
@@ -174,7 +207,12 @@ function makeEventEngine(spec){
    for(const x of batch){
     const raw=facts.get(x)
     for(const {v,update} of raw.updates){
-     const {type,object,verb,date}=update, source=ref(x,v)
+     let {object,verb}=update
+     const {type,date,literal}=update, source=ref(x,v)
+     if(literal&&literal!==object&&(index.get(key(x,false,literal))||[]).some(c=>c.item.flow?.actor)){
+      object=literal
+      verb=''
+     }
      const event={type,source,status:'unmatched'}
      if(update.reason)event.reason=update.reason
      events.push(event)
@@ -184,18 +222,20 @@ function makeEventEngine(spec){
      if(date&&!when){event.status='invalid';continue}
      const risk=type==='resolved'
      const eligible=c=>(!x.parent||x.parent===c.source.x.id)&&(!verb||verb===c.verb)
+      &&(type!=='started'||!c.item.flow)
       &&(type!=='resumed'||c.item.flow?.dependency)
-      &&(!['followed','received'].includes(type)||c.item.flow?.actor)
+      &&(!['followed','received','accepted','rejected'].includes(type)||c.item.flow?.actor)
       &&(!c.item.flow?.actor||type!=='completed')
      // Availability is only a hint, even if an open risk has the same name.
-     if(risk||type==='supplied'){
+     if(risk||type==='supplied'||type==='missing'){
       const candidates=dependencies.get(key(x,true,object.replace(/不足$/,'')))||[]
       for(const c of candidates){
        if(c.item.done||!c.item.flow?.dependency||instant(c.source.x)===instant(x)||!eligible(c))continue
-       c.item.ready=source
+       if(type==='missing')delete c.item.ready
+       else c.item.ready=source
        event.status='suggested'
       }
-      if(type==='supplied')continue
+      if(type==='supplied'||type==='missing')continue
      }
      const binding=x.eventLinks?.find(b=>b.text===v)
      let choices=(index.get(key(x,risk,object))||[]).filter(eligible)

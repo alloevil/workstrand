@@ -11,7 +11,12 @@ function workMemory(rows, today, domain) {
  const key=r=>[r.x.id,r.version,(r.x.title+'\n'+r.x.body).indexOf(r.v),r.v.length]
  function add(type,rank,source,related=null,when=''){
   // A snooze must survive tomorrow → today → overdue for the same deadline.
-  const identity=kind=>JSON.stringify([kind,key(source),related&&key(related),when])
+  // Persist task choices across unrelated edits. Event links still bind to a span.
+  const identity=kind=>{
+   const previous=JSON.stringify([kind,key(source),related&&key(related),when])
+   if(!source.workId||source.x.reminders?.some(r=>r.id===previous)||source.x.ratings?.some(r=>r.id===previous))return previous
+   return JSON.stringify([kind,source.x.p,source.workId,related&&key(related),when])
+  }
   const due=['today','tomorrow','overdue'].includes(type)
   const old=due&&['overdue','today'].map(identity).find(k=>source.x.reminders?.some(v=>v.id===k)||source.x.ratings?.some(v=>v.id===k))
   const id=old||identity(due?'overdue':type==='expect'?'chase':type)
@@ -73,7 +78,7 @@ function workMemory(rows, today, domain) {
   p.reviewAlerts=new Map()
   for(const event of p.events){
    const {source,target,type,status}=event
-   if(!['conflict','ambiguous','stale','invalid','waiting'].includes(status))continue
+   if(!['conflict','ambiguous','stale','invalid','waiting'].includes(status)&&!(event.status==='unmatched'&&event.type==='rescheduled'))continue
    p.review.push(event)
    // Conditions are opt-in. An unresolved condition is never an overdue task.
    const kind=status==='waiting'?type:status==='stale'?'staleLink':status
@@ -105,6 +110,8 @@ function workMemory(rows, today, domain) {
     continue
    }
    if(task.flow?.actor){
+    if(task.phase==='received'){add('inspect',1,task,task.update);continue}
+    if(task.phase==='rejected'){add('chase',1,task,task.update);continue}
     if(task.followed&&task.followed>relativeDay(today,-3))continue
     const late=task.when?task.when<=today:touched<=relativeDay(today,task.followed?-3:-7)
     if(late||task.when===relativeDay(today,1))add(late?'chase':'expect',late?1:3,task,task.update,task.when)
@@ -127,11 +134,12 @@ function workMemory(rows, today, domain) {
   seen.add(k)
  }
  const ordered=primary.concat(rest).sort((a,b)=>a.rank-b.rank)
- const brief={waiting:0,blocked:0,ready:0,changes:[]}
+ const brief={inspection:0,waiting:0,blocked:0,ready:0,changes:[]}
  const yesterday=relativeDay(today,-1)
  for(const p of projects.values()){
   for(const task of p.tasks){
-   if(task.flow?.actor)brief.waiting++
+   if(task.phase==='received')brief.inspection++
+   else if(task.flow?.actor)brief.waiting++
    if(task.flow?.dependency)brief[task.ready?'ready':'blocked']++
   }
   for(const event of p.events){
@@ -197,7 +205,7 @@ function projectAnswer(project,today,kind,filter=''){
   result.sort((a,b)=>(b.changed||b.source.x.day).localeCompare(a.changed||a.source.x.day))
  }else if(kind==='waiting'||kind==='blocked'){
   for(const task of project.tasks){
-   if(kind==='waiting'&&task.flow?.actor)add(task,task.flow.mode,task.when,task.update)
+   if(kind==='waiting'&&task.flow?.actor)add(task,task.phase==='received'?'inspect':task.flow.mode,task.when,task.update)
    if(kind==='blocked'&&task.flow?.dependency)add(task,task.ready?'resume':'blocked','',task.ready)
   }
  }else if(kind==='decisions'){

@@ -71,7 +71,7 @@ Queries run locally without a model. Creation uses the normal save path, includi
 
 An item keeps its workId across reschedules, completion, correction and return. The ID combines the source note ID, kind and a fingerprint of the exact quote. Changing another line does not change it. Rewriting the task itself creates a new identity. The short code visible in Project memory is a display hint. Explicit links still check the full source revision and span.
 
-A local period report replays the selected projects up to the earlier of today and the end date. It includes an older task if a change in this period leaves it open. Model reports and agent requests retain their explicit source selection. They do not receive extra historical notes. Workstrand cannot reconstruct a date for older checkbox actions that have no log.
+A local period report replays the selected projects up to the earlier of today and the end date. It includes older open work changed or due during the period, even on a week with no new notes. Model reports and agent requests retain their explicit source selection. They do not receive extra historical notes. Workstrand cannot reconstruct a date for older checkbox actions that have no log.
 
 Test with separate entries in one project. Write “We will submit the report tomorrow.” on Sunday, “The report was moved to Friday.” on Monday and “The report was submitted.” on Tuesday. On Wednesday enter “Correction: The report was not submitted.” to restore the previous deadline. “The report was returned for revision.” after submission instead clears the deadline. You can ignore a mistaken update to recalculate. A contradictory update against a manual closure needs review.
 
@@ -86,10 +86,14 @@ Enter each sentence as a separate note in the same project.
 | Promise | Acme promised to send the checklist by Friday. | Check for a reply the day before and on or after the due date. |
 | Waiting without a date | Waiting for the estimate from Acme. | The first reminder appears after seven days. |
 | Follow-up | Followed up with Acme about the checklist. | The item stays open. Reminders pause for three days. |
-| Receipt | Received the checklist from Acme. | Closes the matching request. Check ambiguous matches in event history. |
+| Receipt | Received the checklist from Acme. | Stops reply reminders and starts acceptance review, including for prior receipts. Manual closures stay closed. |
+| Acceptance | Accepted checklist from Acme. | Closes an item awaiting acceptance. |
+| Revision | Rejected checklist from Acme. | Reopens the request without the old deadline. |
 | Blocker | Dimension validation is blocked by missing annotation samples. | The task stays open. |
 | Dependency supplied | Annotation samples are ready. | Review the evidence. This only suggests resuming. |
 | Work resumed | Dimension validation resumed. | Clears the blocker. Completion still needs its own record. |
+
+A later dated promise for the same actor and exact deliverable updates a single open request within the same project. Use distinct batch names for separate deliveries. Ignore the rescheduling event to separate the two promises. Simultaneous or ambiguous matches require review. For ordinary tasks, “Report is in progress” records progress without closing work.
 
 Use **Log follow-up**, **Log receipt** or **Log resumption** to preview and confirm a linked entry after it happened. No messages are sent to the other party. The normal local save and any configured automatic processing still apply. These rules match explicit wording, project, actor and subject. Aliases and paraphrases can require manual review. Unrelated project updates no longer reset the seven-day clock on an undated task.
 
@@ -183,7 +187,7 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 
 周日记录“明天提交审图报告”，周一记录“审图报告延期至周五”，周二记录“我把审图报告提交了”。周三记录“更正，审图报告尚未提交”，本地周报将恢复原工作项，保留周五期限。若周三记录的是“审图报告被退回，需要重新提交”，则清空期限，等待重新安排。手动勾选与更正冲突时保留人工结果并提示核对。
 
-工作项标识由来源记录、类型和原句指纹组成。修改其他行不会改变它，重写任务原句会产生新标识。项目记忆显示简码，人工关联仍检查原文位置和版本。旧版没有时间戳的勾选无法还原操作日期。本地周期报告回放至今天与期末中较早的日期，带入本期发生变化且仍未完成的历史任务。模型报告和 Agent 仍只使用选定范围内的记录。
+工作项标识由来源记录、类型和原句指纹组成。修改其他行不会改变它，重写任务原句会产生新标识。项目记忆显示简码，人工关联仍检查原文位置和版本。旧版没有时间戳的勾选无法还原操作日期。本地周期报告回放至今天与期末中较早的日期，带入本期有变化或本期到期且仍未完成的历史任务。模型报告和 Agent 仍只使用选定范围内的记录。
 
 ### 跟进承诺和阻塞
 
@@ -192,7 +196,9 @@ Targets for a separately labelled pilot are decision and task F1 ≥90%, project
 在同一项目分条记录，按时间顺序试一次。
 
 1. 记录“示例科技承诺周五提供复核报告”。到期前一天、到期当天及逾期后都会提示核对。没有明确日期的“等待样本组反馈抽检结果”从第七天开始提醒。项目内其他事的进展不会重置无期限任务的计时。
-2. 实际催过之后选择「记录已催办」，预览并确认。待办保留，三天内暂停催办提醒。收到后选择「记录已收到」，或写“已收到示例科技的复核报告”。同名记录有歧义时，到事件记录核对。
+2. 实际催过之后选择「记录已催办」，预览并确认。待办保留，三天内暂停催办提醒。收到后选择「记录已收到」，或写“已收到示例科技的复核报告”。收件后进入「待验收」，核实后选「验收通过」或「退回重交」。旧日志中的收件也按此规则重新计算，手动完成不变。
 3. 先记“尺寸验证因标注样本不足暂停”，再记“标注样本已补齐”。简报会提示核对能否恢复。确认工作已继续时再点「记录已恢复」。任务仍需单独记录完成。
 
 这些操作只新增关联记录，不给对方发消息。沿用当前保存和自动整理设置。规则依赖明确的项目、对方名称和事项表述，别名和复杂转述可能需要手动核对。
+
+同一项目、同一对方、同一交付物只有一个等待项时，再记明确日期的承诺会更新期限。不同批次请写明批次名。若应分开，去「事件记录」忽略该次改期。重名且同时发生的交付不会强行合并。写「审图报告已开始推进」可标记普通任务的进度。「更正，标注样本仍不足」会取消对应恢复提示。

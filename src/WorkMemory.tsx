@@ -24,7 +24,7 @@ function Schedule({w,alert,condition=false}:{w:any,alert:any,condition?:boolean}
 
 function Brief({w}:Props){
  const t=w.word,b=w.memory.brief
- if(!b.changes.length&&!b.waiting&&!b.blocked&&!b.ready)return null
+ if(!b.changes.length&&!b.inspection&&!b.waiting&&!b.blocked&&!b.ready)return null
  return <div className="dayBrief">
   <div className="bar"><b>{t('行动简报','Action brief')}</b>
    <small>{w.today}</small></div>
@@ -32,6 +32,7 @@ function Brief({w}:Props){
    {[[t('等反馈','Awaiting'),b.waiting],[t('受阻','Blocked'),b.blocked],[t('待确认恢复','Check readiness'),b.ready]].map(([label,n])=>
     <div key={label}><strong>{n}</strong><small>{label}</small></div>)}
   </div>
+  {!!b.inspection&&<p>{t('待验收','Awaiting acceptance')} · {b.inspection}</p>}
   {!!b.changes.length&&<details><summary>{t('昨天以来的变更','Changes since yesterday')} · {b.changes.length}</summary>
    {b.changes.map(({event:e,day}:any,i:number)=>{
     const s=e.status==='activated'?e.target:e.source
@@ -48,7 +49,10 @@ function ActionLog({w,item}:Props&{item:any}){
  const t=w.word
  const [choice,choose]=useState<string[]>([]),[failed,fail]=useState(false),[busy,wait]=useState(false)
  const {topic,actor}=item.flow
- const options=actor?[
+ const options=item.phase==='received'?[
+  ['accepted',t('验收通过','Accept delivery'),t('已验收通过'+actor+'的'+topic,'Accepted '+topic+' from '+actor+'.')],
+  ['rejected',t('退回重交','Request revision'),t('已退回'+actor+'的'+topic,'Rejected '+topic+' from '+actor+'.')]
+ ]:actor?[
   ['followed',t('记录已催办','Log follow-up'),t('已催办'+actor+'的'+topic,'Followed up with '+actor+' about '+topic+'.')],
   ['received',t('记录已收到','Log receipt'),t('已收到'+actor+'的'+topic,'Received '+topic+' from '+actor+'.')]
  ]:[['resumed',t('记录已恢复','Log resumption'),t(topic+'已恢复推进',topic+' resumed.')]]
@@ -81,6 +85,7 @@ export function FocusList({w}:Props){
   today:t('今天到期','Due today'),overdue:t('已过期 · 待核对','Past due'),
   owner:t('负责人有重叠','Overlapping owners'),priority:t('优先级可能有变','Priority may have changed'),
   stale:t('决策依据已变','Evidence changed'),review:t('原决定已撤回','Decision withdrawn'),
+  inspect:t('待验收','Awaiting acceptance'),unmatched:t('改期未关联','Unlinked schedule change'),
   chase:t('核对对方反馈','Check for a reply'),expect:t('明天应收到','Expected tomorrow'),
   blocked:t('检查阻塞原因','Check the blocker'),resume:t('核对是否可以恢复','Check readiness'),
   quiet:t('这项工作七天未更新','No task update for 7+ days'),risk:t('近期风险','Recent risk'),
@@ -98,7 +103,8 @@ export function FocusList({w}:Props){
     <button className="memoryProject" onClick={()=>w.book(x.p,'memory')}>{x.p||t('未分类','Unassigned')} ↗</button>
    </div>
    <p>{s.v}</p><Evidence w={w} source={s}/>
-   {s.flow&&<p className="actionReason">{s.flow.actor?
+   {s.flow&&<p className="actionReason">{s.phase==='received'?t('已收件，请核对版本和内容再验收。','Check the version and contents before accepting.'):
+    s.phase==='rejected'?t('等待对方重新交付。','Waiting for a replacement.'):s.flow.actor?
     (s.followed?t('上次催办 ','Last follow-up ')+s.followed+' · ':'')+
     (s.when&&s.when<w.today?t('已过约定日期，尚无收件记录。','Past the promised date. No receipt recorded.'):
       s.when?t('核对是否收到交付物。','Check whether it arrived.'):t('尚无收件记录，建议确认进展。','No receipt recorded. Check progress.')):
@@ -135,6 +141,8 @@ export function FocusList({w}:Props){
 }
 
 export const eventLabels=(t:any):Record<string,string>=>({
+ started:t('进行中','In progress'),missing:t('依赖仍缺失','Still missing'),
+ accepted:t('验收通过','Accepted'),rejected:t('退回重交','Returned for revision'),
  supplied:t('依赖更新','Dependency update'),followed:t('已催办','Followed up'),received:t('已收到','Received'),resumed:t('已恢复推进','Work resumed'),
  corrected:t('已更正完成状态','Completion retracted'),returned:t('已退回，期限待定','Returned for revision'),
  checked:t('手动完成','Checked'),unchecked:t('撤销勾选','Unchecked'),
@@ -161,7 +169,7 @@ function EventHistory({w,events}:{w:any,events:any[]}){
  const focus=w.args.reviewSource
  const selected=events.find(e=>e.source.x.id===focus?.x.id&&e.source.v===focus?.v)
  const [review,setReview]=useState(false)
- const visible=review?events.filter(e=>['conflict','ambiguous','stale','waiting','invalid'].includes(e.status)):events
+ const visible=review?events.filter(e=>['conflict','ambiguous','stale','waiting','invalid'].includes(e.status)||(e.status==='unmatched'&&e.type==='rescheduled')):events
  const ordered=selected&&visible.includes(selected)?[selected,...visible.filter(e=>e!==selected)]:visible
  const active=useRef<HTMLDivElement>(null)
  useEffect(()=>{if(selected)active.current?.focus()},[selected])
@@ -170,7 +178,7 @@ function EventHistory({w,events}:{w:any,events:any[]}){
   const {source,target}=e
   const alert=w.memory.projects.get(source.x.p)?.reviewAlerts.get(e)
   return <div className="memoryFact" ref={e===selected?active:undefined} tabIndex={-1} key={JSON.stringify([source.x.id,source.v,e.at])}>
-   <div className="bar"><b>{labels[e.status==='suggested'?'supplied':e.type]}</b>{e.day&&<small>{e.day}</small>}<small>{e.reason&&reasons[e.reason]+' · '}{states[e.status]}</small></div>
+   <div className="bar"><b>{labels[e.status==='suggested'&&e.type!=='missing'?'supplied':e.type]}</b>{e.day&&<small>{e.day}</small>}<small>{e.reason&&reasons[e.reason]+' · '}{e.type==='missing'&&e.status==='suggested'?t('保持受阻','Still blocked'):states[e.status]}</small></div>
    <p>{source.v}</p><Evidence w={w} source={source}/>
    {e.workId&&<small>{t('工作项','Item')} · {e.workId.split(':')[0].slice(-6)+'/'+e.workId.slice(-8)}</small>}
    {target&&<div className="memoryCompare">
@@ -187,8 +195,8 @@ function EventHistory({w,events}:{w:any,events:any[]}){
    {e.explicit&&<button className="link" onClick={()=>w.linkEvent(e,null)}>{t('解除人工关联','Clear manual link')}</button>}
    {e.type==='conditional'&&e.status==='waiting'&&source.x.p&&<Condition w={w} event={e} alert={alert}/>}
    {e.status==='waiting'&&e.type==='unverified'&&<p className="sub">{t('请查证后另记明确结果。忽略这条消息不会改变任务状态。','Verify first, then record the outcome in a new entry. Ignoring this report leaves the task unchanged.')}</p>}
-   {['waiting','stale','invalid','ambiguous'].includes(e.status)&&<button className="link" onClick={()=>w.edit(source.x.id)}>{t('编辑原文','Edit source')}</button>}
-   {['applied','ignored','conflict','waiting','ambiguous','invalid','stale','suggested'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
+   {['waiting','stale','invalid','ambiguous','unmatched'].includes(e.status)&&<button className="link" onClick={()=>w.edit(source.x.id)}>{t('编辑原文','Edit source')}</button>}
+   {['applied','ignored','conflict','waiting','ambiguous','invalid','stale','suggested','unmatched'].includes(e.status)&&<button className="link" onClick={()=>w.toggleEvent(e)}>
     {e.status==='ignored'?t('恢复事件','Restore event'):t('忽略事件','Ignore event')}
    </button>}
   </div>
@@ -250,7 +258,7 @@ function ProjectQuestions({w,p}:Props&{p:string}){
   ['owners',t('当前记录的负责人是谁？','Who is listed as owner?')]
  ]
  const names:Record<string,string>={...eventLabels(t),confirmed:t('已确认','Confirmed'),risk:t('未解除','Open risk'),
-  waiting:t('等待反馈','Awaiting reply'),promise:t('对方承诺','Promised'),blocked:t('受阻','Blocked'),resume:t('可核对恢复','Check readiness'),
+  inspect:t('待验收','Awaiting acceptance'),unmatched:t('未关联','Unmatched'),waiting:t('等待反馈','Awaiting reply'),promise:t('对方承诺','Promised'),blocked:t('受阻','Blocked'),resume:t('可核对恢复','Check readiness'),
   activated:t('已建待办','Task created'),due:t('到期','Due'),overdue:t('逾期','Overdue'),today:t('今天到期','Due today'),
   undated:t('无明确期限','No exact deadline'),owner:t('负责人','Owner'),invalid:t('日期无效','Invalid date'),
   stale:t('关联已失效','Stale link'),conflict:t('冲突','Conflict'),ambiguous:t('关联待核对','Review link')}
@@ -289,8 +297,9 @@ export function MemoryPage({w,p}:Props&{p:string}){
     {o.workId&&<small>{t('工作项','Item')} · {o.workId.split(':')[0].slice(-6)+'/'+o.workId.slice(-8)}</small>}
     {o.state&&<button className="line" onClick={()=>w.decisionForm(o.x.id,o.n)}>{w.decisionLabel(o.state)}</button>}
     {o.when&&<small>{t('到期 ','Due ')}{o.when}</small>}
+    {o.phase==='started'&&<small>{t('进行中','In progress')}</small>}
     {o.phase==='resumed'&&<small>{t('已恢复推进','Resumed')}</small>}
-    {o.flow&&<small>{o.ready?t('可核对恢复','Check readiness'):o.flow.actor?t('等待反馈','Awaiting reply'):t('受阻','Blocked')}</small>}
+    {o.flow&&<small>{o.phase==='received'?t('待验收','Awaiting acceptance'):o.ready?t('可核对恢复','Check readiness'):o.flow.actor?t('等待反馈','Awaiting reply'):t('受阻','Blocked')}</small>}
     {o.start&&<small>{t('计划周起始日 ','Week of ')}{o.start}</small>}
    </div>
   </div>

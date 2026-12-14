@@ -13,11 +13,14 @@ export function validSection(s?:Section){
   Number.isSafeInteger(a.version)&&a.version>0&&['decision','todo','risk','insight'].includes(a.kind)&&
   (a.when===undefined||typeof a.when==='string'&&/^\d{4}-\d\d-\d\d$/.test(a.when))&&
   (a.action===undefined||['waiting','promise','blocked','ready'].includes(a.action))&&
-  (a.state===undefined||['rescheduled','reopened','returned','corrected','followed','resumed'].includes(a.state))&&
+  (a.state===undefined||['rescheduled','reopened','returned','corrected','started','followed','resumed','received','rejected'].includes(a.state))&&
   (a.workId===undefined||typeof a.workId==='string')&&typeof a.quote==='string'&&!!a.quote.trim()&&!/[\r\n]/.test(a.quote)&&typeof a.verified==='boolean')
 }
 export function actionLabel(e:Pick<Entry,'state'|'action'>,lang:Language){
- return e.state==='resumed'?(lang==='zh'?'已恢复推进':'Resumed'):
+ return e.state==='started'?(lang==='zh'?'进行中':'In progress'):
+  e.state==='received'?(lang==='zh'?'待验收':'Awaiting acceptance'):
+  e.state==='rejected'?(lang==='zh'?'已退回待重交':'Awaiting replacement'):
+  e.state==='resumed'?(lang==='zh'?'已恢复推进':'Resumed'):
   e.action==='ready'?(lang==='zh'?'可核对恢复':'Check readiness'):
   e.action==='blocked'?(lang==='zh'?'受阻':'Blocked'):
   e.state==='followed'?(lang==='zh'?'已催办，等待反馈':'Followed up, awaiting reply'):

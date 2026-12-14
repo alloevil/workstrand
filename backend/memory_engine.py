@@ -89,7 +89,7 @@ def projected(rows, review_pool=None, today=None):
                 if not item['done'] and item.get('when'):
                     value['when'] = item['when']
                 row.setdefault('workStates', {})[quote] = value
-                if item.get('state') in ('completed','received') and quote not in row['closed']:
+                if item.get('state') in ('completed','accepted') and quote not in row['closed']:
                     row['closed'] = [*row['closed'], quote]
         for event in events:
             src = event['source']
