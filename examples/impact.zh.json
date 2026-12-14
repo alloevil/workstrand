@@ -1,6 +1,0 @@
-[
-  {"id":"plan","p":"试点","title":"决定：测试全部页面","body":"","day":"2026-12-01","time":"09:00","decisions":[{"state":"withdrawn","version":1,"quote":"决定：测试全部页面","at":"2026-12-08T12:00:00Z","reason":"先验证一个栏目","options":"","owner":"","reviewer":"","replacedBy":"new"}]},
-  {"id":"task","p":"试点","parent":"plan","title":"检查清单","body":"待办：为所有页面编写测试用例","day":"2026-12-02","time":"10:00"},
-  {"id":"new","p":"试点","title":"决定：先测试常见问题页","body":"","day":"2026-12-08","time":"12:00","parent":"plan","replaces":{"id":"plan","quote":"决定：测试全部页面"}},
-  {"id":"rollout","p":"试点","title":"评审方案","body":"依赖：检查清单 | 测试范围\n依赖：发布计划 | 检查清单\n负责人：编辑甲 | 2026-12-01 | 2026-12-10\n负责人：编辑乙 | 2026-12-08","day":"2026-12-01","time":"08:45"}
-]
