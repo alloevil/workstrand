@@ -1,6 +1,9 @@
 """Read-only Workstrand ontology SDK. Python 3.9+, no runtime dependencies."""
 from collections import defaultdict, deque
-from datetime import date
+from datetime import date, datetime, timezone
+from contextlib import closing
+from pathlib import Path
+import sqlite3
 from hashlib import sha256
 import json
 import re
@@ -65,6 +68,33 @@ def _relation(match, project, day):
 
 def _evidence(row, quote):
     return dict(note=row['id'], version=len(row.get('versions', []))+1, day=row['day'], quote=quote)
+
+
+def analyze_as_of(database, project, until, *, changed="", extension=None):
+    """Replay a local journal as known at an offset-qualified instant, including its local day.
+
+    Unlike analyze(), this explicitly reads past versions, including later deletions.
+    Only for the local owner. No historical text is exposed through the HTTP or MCP API.
+    """
+    stamp = datetime.fromisoformat(until.replace('Z', '+00:00'))
+    if stamp.tzinfo is None or stamp > datetime.now(timezone.utc):
+        raise ValueError('Supply a past instant with a UTC offset')
+    cutoff = stamp.astimezone(timezone.utc).isoformat(timespec='microseconds')
+    uri = Path(database).resolve(strict=True).as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
+        conn.execute('BEGIN')
+        history = memory.snapshot(conn, cutoff)
+        if not history['ok']:
+            raise ValueError('Journal integrity check failed')
+        if not history['first'] or cutoff < history['first']:
+            raise ValueError('No journal coverage at this instant')
+        previous = ''
+        for ts, in conn.execute('SELECT ts FROM journal ORDER BY seq'):
+            if ts < previous:
+                raise ValueError('Journal timestamps out of order')
+            previous = ts
+    return analyze(history['rows'], project, stamp.date().isoformat(),
+                   changed=changed, extension=extension)
 
 
 def analyze(rows, project, day, *, changed="", extension=None):

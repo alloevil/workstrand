@@ -1,0 +1,131 @@
+hold	还得问一声，@已完成
+hold	按传来的版本，@已提交
+hold	消息有待甄别，@提前提交了
+hold	单方面的说法，@已完成
+hold	请向负责人求证，@已提交
+hold	有人说，@已提交
+hold	客户在打听，@已完成
+hold	外部传来的截图，@已提交
+hold	非正式口径，@已提交
+hold	会前假想，@已提交
+hold	我只是举例，@已完成
+hold	把下面这句删掉，@已提交
+hold	未见回执，@已提交
+hold	同事不敢肯定，@已完成
+hold	照此推断，@已提交
+hold	这条存疑，@已取消
+hold	对方也拿不准，@改为周五提交
+hold	初稿中写道，@延期至周五
+hold	希望明天看到这个结果，@已提交
+hold	别当真，@已经完成
+hold	这个结论被推翻了，@已提交
+hold	我不认同，@已提交
+hold	没有这回事，@已完成
+hold	尚在核查，已提交@
+hold	拟定的周报，@已完成
+hold	急需澄清，@已提交
+hold	内部流传，@已完成
+hold	据称，@已提交
+hold	大概，@已提交
+hold	看起来像是，@已完成
+hold	@已提交，但缺少签收凭据
+hold	@提前提交，等复核
+hold	@已完成，此说法有误
+hold	@已取消，有人能作证吗？
+hold	@已提交，请再查一下
+hold	@已完成，暂不能作为依据
+hold	@已提交，这句话是错的
+hold	@已提交，来源不明
+hold	@已提交，别据此销项
+hold	@已完成，仅用于培训
+hold	@还没有提交
+hold	@并未完成
+hold	@尚未取消
+hold	@不打算延期至周五
+hold	@已提交？
+hold	@已复核
+hold	@已交付
+hold	@将于明天提交
+hold	@预计周五完成
+hold	除非审批有结果，@已完成
+hold	一旦确认，@延期至周五
+hold	假如对方同意，@已提交
+hold	若条件成立，@已完成
+hold	倘若开会，@已取消
+hold	未经证实|@已完成
+hold	传闻|@已经提交
+hold	假设|@已完成
+hold	待核实|@已取消
+hold	消息不实|@已提交
+hold	Not independently verified, the @ was submitted
+hold	A guess, the @ was completed
+hold	Speculation, the @ was cancelled
+hold	For example, we submitted the @
+hold	Provisional update, the @ was moved to Friday
+hold	The @ was submitted, pending confirmation
+hold	The @ was completed, or so they say
+hold	The @ was submitted, but nobody can verify this
+hold	The @ was canceled, according to an anonymous source
+hold	The @ was submitted, is that true?
+hold	I doubt the @ was submitted
+hold	The @ might be completed
+hold	The @ was checked
+hold	The @ was delivered
+hold	The @ was reviewed
+hold	The @ has not been completed
+hold	The @ will be submitted
+hold	Unless approved, the @ was cancelled
+hold	If this is correct, the @ was submitted
+hold	Unconfirmed|We submitted the @
+hold	Rumor|The @ was completed
+hold	Unverified|The @ was canceled
+completed	@已经提交
+completed	@已提交了
+completed	@已经完成
+completed	@提前提交了
+completed	@已提前提交
+completed	@已经提前提交了
+completed	提交@已完成
+completed	已提交@
+completed	已提交了@
+completed	已经提交@
+completed	提前提交了@
+completed	已经完成@
+completed	已完成提交@
+completed	#Pilot @已提交
+completed	今天@已完成
+completed	本次@已提交
+completed	@已提交，明天提交修订版
+completed	@已完成，下一步通知客户
+completed	The @ has been submitted
+completed	The @ was completed
+completed	The @ has been completed
+completed	@ submitted
+completed	@ completed
+completed	I submitted the @
+completed	We submitted the @
+completed	We have submitted the @
+completed	I have completed the @
+completed	Completed the @
+completed	Submitted the @
+cancelled	@已经取消
+cancelled	The @ was cancelled
+cancelled	The @ was canceled
+cancelled	The @ has been cancelled
+cancelled	@ cancelled
+rescheduled	@推迟到周五
+rescheduled	@推迟至周五
+rescheduled	@改到周五
+rescheduled	@调整至周五
+rescheduled	@改为周五提交
+rescheduled	@已延期至周五
+rescheduled	由于资料不足，@延期至周五
+rescheduled	The @ was moved to Friday
+rescheduled	The @ was postponed until Friday
+rescheduled	The @ has been rescheduled for Friday
+conflict	@已提交|@已经取消
+conflict	@已完成|@改到周五
+conflict	@改到明天|@推迟至周五
+conflict	@已取消|@重新开启
+conflict	The @ was completed|The @ was moved to Friday
+conflict	The @ was rescheduled for Friday|The @ was postponed until Monday

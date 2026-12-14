@@ -1,0 +1,6 @@
+{
+  "dev": [["审图报告","report","fresh"],["明细表","ledger","parallel"]],
+  "test": [["质检单","inspection sheet","fresh"],["预算草案","budget draft","delayed"],["维护清单","maintenance list","parallel"],["会议纪要","meeting notes","repeat"],["设计图纸","design drawings","reopened"]],
+  "minimumExact": 0.95,
+  "maximumFalseTransitions": 0
+}

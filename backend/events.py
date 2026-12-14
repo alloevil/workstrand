@@ -1,6 +1,7 @@
 """Replay exact, source-backed work updates within one scoped project."""
 from collections import defaultdict
 from datetime import date, timedelta
+from itertools import groupby
 from pathlib import Path
 import json
 import re
@@ -15,7 +16,8 @@ def _compile(pattern):
 
 conditional = _compile(spec['conditional'])
 _guard = _compile(spec['guard'])
-_uncertainty = _compile(spec['uncertain'])
+_qualifiers = [(kind, _compile(pattern)) for kind, pattern in spec['qualification'].items()]
+_followup, _cause = _compile(spec['followup']), _compile(spec['cause'])
 _change_cue = _compile(spec['changeCue'])
 _rules = [(kind, _compile(expr), order.split('-')) for kind, expr, order in spec['rules']]
 _prefix, _lead, _article = (_compile(spec[name]) for name in ('prefix', 'lead', 'article'))
@@ -34,6 +36,8 @@ def _subject(text, verb='', risk=False):
     if risk:
         return obj, ''
     obj = _after.sub('', _before.sub('', _lead.sub('', obj))).strip()
+    if verb in ('completed', '完成'):
+        verb = ''
     action = _action.match(obj)
     if action and not verb:
         verb, obj = action.groups()
@@ -41,15 +45,28 @@ def _subject(text, verb='', risk=False):
     return _article.sub('', obj).strip(), '' if verb in ('completed', '完成') else verb
 
 
-def uncertain(text):
-    return _uncertainty.search(text) and _change_cue.search(text)
+def qualifier(text):
+    return next((kind for kind, pattern in _qualifiers if pattern.search(text)), None)
+
+
+def qualification(text, heading=None):
+    if not _change_cue.search(text) or conditional.search(text):
+        return None
+    reason = qualifier(text) or heading
+    if reason:
+        return reason
+    if _guard.search(text):
+        return 'context'
+    chunks = [s.strip() for s in re.split('[，,]', text)]
+    if len(chunks) > 1 and not all((_followup if i else _cause).match(s) or parse(s)
+                                   for i, s in enumerate(chunks)):
+        return 'context'
+    return None
 
 
 def parse(text):
     if not text or text.endswith(('?', '？')):
         return None
-    if uncertain(text):
-        return ('unverified', '', '', '')
     if len(text) > 240:
         return None
     if conditional.search(text):
@@ -96,59 +113,16 @@ def replay(scoped, evidence, ref):
     def instant(x):
         return x['day'], x.get('time') or '00:00', x.get('createdAt') or ''
 
-    for x in sorted(scoped, key=lambda row: (instant(row), row['id'])):
-        updates = {}
-        facts[x['id']] = list(dict.fromkeys(evidence(x, updates)))
-        for quote, kind, _ in facts[x['id']]:
-            if kind not in ('todo', 'risk'):
-                continue
-            risk = kind == 'risk'
-            obj, verb = _subject(quote, risk=risk)
-            manual = quote in (x.get('closed') or []) and not risk
-            item = dict(done=manual)
-            states[x['id'], quote] = item
-            if len(obj) >= 2:
-                entry = (x, quote, verb, manual, item, obj)
-                index[risk, obj].append(entry)
-                suffix[risk, obj[-2:]].append(entry)
+    pending, contenders = [], defaultdict(list)
 
-        for text, (kind, obj, verb, token) in updates.items():
-            event = dict(type=kind, source=ref(x, text), status='unmatched')
-            events.append(event)
-            if text in (x.get('ignoredEvents') or []):
-                event['status'] = 'ignored'
+    def flush():
+        for group in contenders.values():
+            if len({(kind, when) for _, kind, when in group}) > 1:
+                for event, *_ in group:
+                    event['status'] = 'conflict'
+        for event, target, quote, manual, when, kind, x, item in pending:
+            if event['status'] == 'conflict':
                 continue
-            if kind in ('conditional', 'unverified'):
-                event['status'] = 'waiting'
-                continue
-            when = _due(token, x['day'])
-            if token and not when:
-                event['status'] = 'invalid'
-                continue
-            risk = kind == 'resolved'
-            def eligible(c):
-                return (not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or verb == c[2])
-            link = next((b for b in x.get('eventLinks') or [] if b['text'] == text), None)
-            choices = [c for c in index[risk, obj] if eligible(c)]
-            if not choices or link:
-                choices = [c for c in suffix[risk, obj[-2:]] if eligible(c) and c[5].endswith(obj)]
-            if link:
-                choices = [c for c in choices if c[0]['id'] == link['id'] and len(c[1]) == link['length']
-                           and (c[0]['title'] + '\n' + c[0]['body']).find(c[1]) == link['offset']
-                           and len(c[0].get('versions') or []) + 1 == link['version']]
-                if not choices:
-                    event['status'] = 'stale'
-                    continue
-            if not link and len(choices) > 1:
-                active = [c for c in choices if not c[3] and c[4]['done'] == (kind == 'reopened')]
-                choices = active or choices
-            if not choices:
-                continue
-            target, quote, _, manual, item, matched = choices[0]
-            if len(choices) != 1 or instant(target) == instant(x) or (not link and matched != obj):
-                event['status'] = 'ambiguous'
-                continue
-            event['target'] = ref(target, quote)
             if manual or item['done'] != (kind == 'reopened'):
                 event['status'] = 'blocked'
                 continue
@@ -164,4 +138,73 @@ def replay(scoped, evidence, ref):
                 if deadline:
                     event['daysEarly'] = (date.fromisoformat(deadline) - date.fromisoformat(x['day'])).days
             item.update(done=kind not in ('reopened', 'rescheduled'), state=kind, update=event['source'])
+        contenders.clear()
+        pending.clear()
+
+    ordered = sorted(scoped, key=lambda row: (instant(row), row['id']))
+    for _, batch in groupby(ordered, key=instant):
+        inputs = []
+        for x in batch:
+            updates = {}
+            facts[x['id']] = list(dict.fromkeys(evidence(x, updates)))
+            for quote, kind, _ in facts[x['id']]:
+                if kind not in ('todo', 'risk'):
+                    continue
+                risk = kind == 'risk'
+                obj, verb = _subject(quote, risk=risk)
+                manual = quote in (x.get('closed') or []) and not risk
+                item = dict(done=manual)
+                states[x['id'], quote] = item
+                if len(obj) >= 2:
+                    entry = (x, quote, verb, manual, item, obj)
+                    index[risk, obj].append(entry)
+                    suffix[risk, obj[-2:]].append(entry)
+            inputs.append((x, updates))
+
+        for x, updates in inputs:
+            for text, (kind, obj, verb, token, *reason) in updates.items():
+                event = dict(type=kind, source=ref(x, text), status='unmatched')
+                if reason:
+                    event['reason'] = reason[0]
+                events.append(event)
+                if text in (x.get('ignoredEvents') or []):
+                    event['status'] = 'ignored'
+                    continue
+                if kind in ('conditional', 'unverified'):
+                    event['status'] = 'waiting'
+                    continue
+                when = _due(token, x['day'])
+                if token and not when:
+                    event['status'] = 'invalid'
+                    continue
+                risk = kind == 'resolved'
+                def eligible(c):
+                    return (not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or verb == c[2])
+                link = next((b for b in x.get('eventLinks') or [] if b['text'] == text), None)
+                choices = [c for c in index[risk, obj] if eligible(c)]
+                if not choices or link:
+                    choices = [c for c in suffix[risk, obj[-2:]] if eligible(c) and c[5].endswith(obj)]
+                if link:
+                    choices = [c for c in choices if c[0]['id'] == link['id'] and len(c[1]) == link['length']
+                               and (c[0]['title'] + '\n' + c[0]['body']).find(c[1]) == link['offset']
+                               and len(c[0].get('versions') or []) + 1 == link['version']]
+                    if not choices:
+                        event['status'] = 'stale'
+                        continue
+                # Account for all candidate occurrences before choosing an active one.
+                for c in choices:
+                    if (link or c[5] == obj) and instant(c[0]) != instant(x):
+                        contenders[c[0]['id'], c[1]].append((event, kind, when))
+                if not link and len(choices) > 1:
+                    active = [c for c in choices if not c[3] and c[4]['done'] == (kind == 'reopened')]
+                    choices = active or choices
+                if not choices:
+                    continue
+                target, quote, _, manual, item, matched = choices[0]
+                if len(choices) != 1 or instant(target) == instant(x) or (not link and matched != obj):
+                    event['status'] = 'ambiguous'
+                    continue
+                event['target'] = ref(target, quote)
+                pending.append((event, target, quote, manual, when, kind, x, item))
+        flush()
     return facts, states, events

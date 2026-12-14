@@ -288,6 +288,7 @@
             "stale",
             "unmatched",
             "ambiguous",
+            "conflict",
             "applied",
             "blocked",
             "waiting",
@@ -309,6 +310,9 @@
               "const": ""
             }
           ]
+        },
+        "reason": {
+          "enum": ["reported", "denied", "speculative", "planned", "verification", "context"]
         },
         "daysEarly": {
           "type": "integer"

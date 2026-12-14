@@ -36,6 +36,8 @@ jobs:
       - run: node tests/test_events.js
       - run: node scripts/evaluate_memory.mjs
       - run: python -m tests.test_capture
+      - run: python -m tests.test_reliability
+      - run: python -m tests.benchmark_events
       - run: python -m scripts.package_app
       - run: python -m scripts.build_demo
       - run: git diff --exit-code -- src/ui.bundle.js dist/index.html

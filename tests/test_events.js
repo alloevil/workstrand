@@ -109,3 +109,35 @@ assert.equal(d.createIndex()(reopened,reopened[2].day).tasks[0].when,'')
 assert.equal(project([...reopened,row(3,'报告已完成。')],3).events[0].daysEarly,undefined)
 assert.equal(task([...reopened,row(3,'报告延期至周五。')],3).when,'2026-12-11')
 console.log('Attribution, repeat work and cleared due dates passed')
+
+for(const [lead,reason] of [
+ ['尚需确认','verification'],['并未证实','denied'],['同事猜测','speculative'],
+ ['不知真假','verification'],['请核对','verification'],['听说','reported'],
+ ['计划','planned'],['来自另一份材料','context']
+]){
+ const v=lead+'，审图报告已提交'
+ const ev=project([a,row(1,v)]).events[0]
+ assert.equal(ev.reason,reason)
+ assert.equal(ev.status,'waiting')
+ assert.equal(ev.source.v,v)
+ assert.equal(task([a,row(1,v)]).when,'2026-12-08')
+}
+const closed=row(1,'审图报告已提交')
+const cancelled=row(1,'审图报告已取消',{id:'2'})
+for(const pair of [[closed,cancelled],[cancelled,closed],[{...closed,id:'3'},cancelled]]){
+ const result=project([a,...pair])
+ assert.deepEqual(result.events.map(e=>e.status),['conflict','conflict'])
+ assert.equal(result.tasks.length,1)
+}
+assert.equal(project([a,closed,{...cancelled,ignoredEvents:[cancelled.body]}]).tasks.length,0)
+assert.equal(project([a,closed,{...cancelled,p:'Other'}]).tasks.length,0)
+assert.equal(project([a,{...closed,title:'未经确认'}]).tasks.length,1)
+assert.equal(project([a,row(1,'样本已补齐，尚需确认')]).risks.length,1)
+assert.equal(project([a,row(1,'审图报告改到明天。审图报告改到周五。')]).tasks[0].when,'2026-12-08')
+assert.equal(project([a,row(1,'审图报告已提交。审图报告重新开启。')]).tasks.length,1)
+assert.equal(project([a,row(1,'审图报告已提交，明天提交修订版')]).tasks[0].v,'明天提交修订版')
+console.log('Qualification, conflict review and original evidence passed')
+for(const id of ['a','z']){
+ const duplicate=row(1,'明天提交审图报告',{id})
+ assert.equal(project([a,duplicate,{...closed,id:'m'}]).tasks.length,2)
+}

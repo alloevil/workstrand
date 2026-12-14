@@ -4,8 +4,19 @@ function makeEventEngine(spec){
   .replaceAll('<past>',Object.keys(spec.past).join('|')),'i')
  const rules=spec.rules.map(([kind,pattern,order])=>[kind,compile(pattern),order.split('-')])
  const conditional=compile(spec.conditional), guard=compile(spec.guard)
- const uncertainty=compile(spec.uncertain), changeCue=compile(spec.changeCue)
- const uncertain=text=>uncertainty.test(text)&&changeCue.test(text)
+ const changeCue=compile(spec.changeCue), followup=compile(spec.followup), cause=compile(spec.cause)
+ const qualifiers=Object.entries(spec.qualification).map(([kind,re])=>[kind,compile(re)])
+ const qualifier=text=>qualifiers.find(([,re])=>re.test(text))?.[0]
+ // Keep an attribution intact. Split only a sequence of supported statements.
+ function qualification(text,heading){
+  if(!changeCue.test(text)||conditional.test(text))return
+  const reason=qualifier(text)||heading
+  if(reason)return reason
+  if(guard.test(text))return 'context'
+  const chunks=text.split(/[，,]/).map(v=>v.trim())
+  if(chunks.length>1&&!chunks.every((part,i)=>
+   (i===0?cause.test(part):followup.test(part))||parse(part)))return 'context'
+ }
  const prefix=compile(spec.prefix), lead=compile(spec.lead), article=compile(spec.article)
  const before=compile('^<date>(?:之前|前)?\\s*'), after=compile('\\s+(?:(?:by|on) )?<date>$')
  const action=compile('^(<verb>)(?![a-z])\\s*(?:的)?(.{2,80})$')
@@ -14,6 +25,7 @@ function makeEventEngine(spec){
   let object=clean(text)
   if(!risk){
    object=object.replace(lead,'').replace(before,'').replace(after,'').trim()
+   if(['completed','完成'].includes(verb))verb=''
    const m=action.exec(object)
    if(m&&!verb){verb=m[1];object=m[2]}
    object=object.replace(article,'').trim()
@@ -24,7 +36,6 @@ function makeEventEngine(spec){
  }
  function parse(text){
   if(!text||/[?？]$/.test(text))return
-  if(uncertain(text))return {type:'unverified'}
   if(text.length>240)return
   if(conditional.test(text))return {type:'conditional'}
   if(guard.test(text))return
@@ -47,56 +58,17 @@ function makeEventEngine(spec){
    const text=x.title+'\n'+x.body
    return {x,v,n,version:1+(x.versions?.length||0),offset:[...text.slice(0,text.indexOf(v))].length,length:[...v].length}
   }
-  for(const x of notes){
-   const raw=capture(x)
-   const items=raw.items.map(o=>({...o}))
-   facts.set(x,{...raw,items})
-   for(const [n,o] of items.entries()){
-    if(!['todo','risk'].includes(o.k)||!x.p)continue
-    const risk=o.k==='risk', {object,verb}=subject(o.v,'',risk)
-    if(object.length<2)continue
-    const k=key(x,risk,object)
-    if(!index.has(k))index.set(k,[])
-    const entry={source:ref(x,o.v,n),item:o,verb,manual:o.done,object}
-    index.get(k).push(entry)
-    const short=key(x,risk,object.slice(-2))
-    if(!suffix.has(short))suffix.set(short,[])
-    suffix.get(short).push(entry)
+  // Resolve a timestamp against its starting state. IDs cannot decide between
+  // two different outcomes for the same target, even when one is a reopen.
+  const pending=[], contenders=new Map()
+  function flush(){
+   for(const group of contenders.values()){
+    if(new Set(group.map(u=>[u.type,u.when].join('|'))).size>1){
+     for(const {event} of group){event.status='conflict';delete event.options}
+    }
    }
-   for(const {v,update} of raw.updates){
-    const {type,object,verb,date}=update, source=ref(x,v)
-    const event={type,source,status:'unmatched'}
-    events.push(event)
-    if(x.ignoredEvents?.includes(v)){event.status='ignored';continue}
-    if(type==='conditional'||type==='unverified'){event.status='waiting';continue}
-    const when=date?dueDate(date,x.day):''
-    if(date&&!when){event.status='invalid';continue}
-    const risk=type==='resolved'
-    const eligible=c=>(!x.parent||x.parent===c.source.x.id)&&(!verb||verb===c.verb)
-    const binding=x.eventLinks?.find(b=>b.text===v)
-    let choices=(index.get(key(x,risk,object))||[]).filter(eligible)
-    if(!choices.length||binding){
-     choices=(suffix.get(key(x,risk,object.slice(-2)))||[]).filter(c=>eligible(c)&&c.object.endsWith(object))
-    }
-    if(binding){
-     event.explicit=true
-     choices=choices.filter(({source:s})=>s.x.id===binding.id&&s.version===binding.version&&s.offset===binding.offset&&s.length===binding.length)
-     if(!choices.length){event.status='stale';continue}
-    }
-    // A completed instance must not block the next occurrence of the same task.
-    // Explicit links never fall through to another candidate.
-    if(!binding&&choices.length>1){
-     const active=choices.filter(c=>!c.manual&&c.item.done===(type==='reopened'))
-     if(active.length)choices=active
-    }
-    if(!choices.length)continue
-    const {source:target,item,manual}=choices[0]
-    if(choices.length!==1||instant(target.x)===instant(x)||(!binding&&choices[0].object!==object)){
-     event.status='ambiguous'
-     event.options=choices.filter(c=>instant(c.source.x)!==instant(x)&&!c.manual&&c.item.done===(type==='reopened')).slice(0,8).map(c=>c.source)
-     continue
-    }
-    event.target=target
+   for(const {event,source,target,manual,when,type,x,item} of pending){
+    if(event.status==='conflict')continue
     if(manual||item.done!==(type==='reopened')){event.status='blocked';continue}
     event.status='applied'
     // An empty override deliberately clears the original deadline.
@@ -113,9 +85,82 @@ function makeEventEngine(spec){
     item.state=type
     item.update=source
    }
+   pending.length=0
+   contenders.clear()
+  }
+  for(let i=0;i<notes.length;){
+   const start=i, stamp=instant(notes[i])
+   while(i<notes.length&&stamp===instant(notes[i]))i++
+   const batch=notes.slice(start,i)
+   for(const x of batch){
+    const raw=capture(x)
+    const items=raw.items.map(o=>({...o}))
+    facts.set(x,{...raw,items})
+    for(const [n,o] of items.entries()){
+     if(!['todo','risk'].includes(o.k)||!x.p)continue
+     const risk=o.k==='risk', {object,verb}=subject(o.v,'',risk)
+     if(object.length<2)continue
+     const k=key(x,risk,object)
+     if(!index.has(k))index.set(k,[])
+     const entry={source:ref(x,o.v,n),item:o,verb,manual:o.done,object}
+     index.get(k).push(entry)
+     const short=key(x,risk,object.slice(-2))
+     if(!suffix.has(short))suffix.set(short,[])
+     suffix.get(short).push(entry)
+    }
+   }
+   for(const x of batch){
+    const raw=facts.get(x)
+    for(const {v,update} of raw.updates){
+     const {type,object,verb,date}=update, source=ref(x,v)
+     const event={type,source,status:'unmatched'}
+     if(update.reason)event.reason=update.reason
+     events.push(event)
+     if(x.ignoredEvents?.includes(v)){event.status='ignored';continue}
+     if(type==='conditional'||type==='unverified'){event.status='waiting';continue}
+     const when=date?dueDate(date,x.day):''
+     if(date&&!when){event.status='invalid';continue}
+     const risk=type==='resolved'
+     const eligible=c=>(!x.parent||x.parent===c.source.x.id)&&(!verb||verb===c.verb)
+     const binding=x.eventLinks?.find(b=>b.text===v)
+     let choices=(index.get(key(x,risk,object))||[]).filter(eligible)
+     if(!choices.length||binding){
+      choices=(suffix.get(key(x,risk,object.slice(-2)))||[]).filter(c=>eligible(c)&&c.object.endsWith(object))
+     }
+     if(binding){
+      event.explicit=true
+      choices=choices.filter(({source:s})=>s.x.id===binding.id&&s.version===binding.version&&s.offset===binding.offset&&s.length===binding.length)
+      if(!choices.length){event.status='stale';continue}
+     }
+     // Reserve all possible targets before filtering on current state. Otherwise
+     // a simultaneous reopen can silently pick an older completed occurrence.
+     for(const c of choices){
+      if((binding||c.object===object)&&instant(c.source.x)!==instant(x)){
+       if(!contenders.has(c.item))contenders.set(c.item,[])
+       contenders.get(c.item).push({event,type,when})
+      }
+     }
+     // A completed instance must not block the next occurrence of the same task.
+     // Explicit links never fall through to another candidate.
+     if(!binding&&choices.length>1){
+      const active=choices.filter(c=>!c.manual&&c.item.done===(type==='reopened'))
+      if(active.length)choices=active
+     }
+     if(!choices.length)continue
+     const {source:target,item,manual}=choices[0]
+     if(choices.length!==1||instant(target.x)===instant(x)||(!binding&&choices[0].object!==object)){
+      event.status='ambiguous'
+      event.options=choices.filter(c=>instant(c.source.x)!==instant(x)&&!c.manual&&c.item.done===(type==='reopened')).slice(0,8).map(c=>c.source)
+      continue
+     }
+     event.target=target
+     pending.push({event,source,target,manual,when,type,x,item})
+    }
+   }
+   flush()
   }
   return {events,extract:x=>facts.get(x)||capture(x)}
  }
- return {conditional,uncertain,parse,replay}
+ return {conditional,qualifier,qualification,parse,replay}
 }
 if(typeof module!=='undefined')module.exports={makeEventEngine}

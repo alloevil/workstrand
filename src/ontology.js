@@ -95,11 +95,12 @@ function capture(x){
    .filter(q=>typeof q==='string'&&q.trim().length>=2).map(q=>[q.trim(),k]))
  const r=capturePatterns
  const saved=[...new Set([...corrections.keys(),...reviewed,...closed])]
- function consume(v){
+ const heading=engine.qualifier(x.title)
+ function consume(v,reason){
   if(!v||seen.has(v))return
   seen.add(v);parts.push(v)
   let k='',origin='rule'
-  const update=!locked(v)&&!r.relation.test(v)&&engine.parse(v)
+  const update=!locked(v)&&!r.relation.test(v)&&(reason?{type:'unverified',reason}:engine.parse(v))
   if(corrections.has(v)){k=corrections.get(v);origin='user'}
   else if(update){
    updates.push({v,update})
@@ -128,11 +129,12 @@ function capture(x){
   }
   if(k)items.push({k,v,origin,done:k==='todo'&&closed.has(v)})
  }
- for(const raw of t.split(/\r?\n/)){
+ for(const [line,raw] of t.split(/\r?\n/).entries()){
   if(r.relation.test(raw.trim())){consume(raw.trim());continue}
   for(const part of raw.split(r.sentence)){
    const s=part.trim()
-   if(locked(s)||engine.uncertain(s)||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s)
+   const reason=engine.qualification(s,line&&heading)
+   if(locked(s)||reason||engine.conditional.test(s)||captureKind(captureLabels,s)||/[?？]$/.test(s))consume(s,reason)
    else for(const unit of s.split(r.clause))consume(unit.trim())
   }
  }
