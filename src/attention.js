@@ -3,13 +3,10 @@ function analyzeAttention(p,today,extract,ref){
  if(!p.name||!p.tasks.length)return
  const normalize=s=>s.normalize('NFKC').trim().toLowerCase()
  const scoped=(x,s)=>Number(!!x.demo)+'|'+normalize(s)
- const topic=o=>o.flow?.topic||o.v.replace(/^(?:待办|待辦|todo)\s*[:：]\s*/i,'')
-  .replace(/^(?:\d{4}-\d\d-\d\d|今天|明天|后天|周[一二三四五日六天]|today\b|tomorrow\b)\s*/i,'')
-  .replace(/[.。]$/,'').trim()
- const valid=d=>/^\d{4}-\d\d-\d\d$/.test(d)&&!isNaN(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d
+ const {taskTopic:topic,calendarDay:valid}=typeof module!=='undefined'?require('./ontology'):{taskTopic,calendarDay}
  const graph=new Map(), open=new Map(), closed=new Set(), moves=new Map(), progress=new Map()
  for(const x of p.notes){
-  for(const o of extract(x).items)if(o.k==='todo'&&o.done)closed.add(scoped(x,topic(o)))
+  for(const o of extract(x).items)if(o.k==='todo'&&o.done)closed.add(scoped(x,topic(o,x.day)))
   for(const line of (x.title+'\n'+x.body).split(/\r?\n/)){
    const m=line.trim().match(/^(关系|關係|relation|依赖|依賴|depends on)\s*[:：](.+)$/i)
    if(!m)continue
@@ -25,7 +22,7 @@ function analyzeAttention(p,today,extract,ref){
   }
  }
  for(const task of p.tasks){
-  const k=scoped(task.x,topic(task))
+  const k=scoped(task.x,topic(task,task.x.day))
   open.set(k,open.has(k)?null:task)
  }
  for(const e of p.events){
@@ -43,7 +40,7 @@ function analyzeAttention(p,today,extract,ref){
  for(const task of p.tasks){
   const demo=!!task.x.demo, prior=oldest.get(demo)
   if(!prior||task.x.day<prior.x.day||(task.x.day===prior.x.day&&task.workId<prior.workId))oldest.set(demo,task)
-  const root=scoped(task.x,topic(task))
+  const root=scoped(task.x,topic(task,task.x.day))
   const info=task.insight={paths:[],slips:task.when?(moves.get(task.workId)||[]):[]}
   if(open.get(root)!==task)continue
   // Follow reverse edges breadth first. Keep one shortest proof per downstream name.

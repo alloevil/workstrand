@@ -153,6 +153,7 @@ entries = [
     'tests/test_memory.js',
     'tests/test_events.js',
     'tests/test_intelligence.js',
+    'tests/test_browser_writes.js',
     'tests/test_links.mjs',
     'tests/test_locale.js',
     'tests/test_mcp_ontology.py',

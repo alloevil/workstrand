@@ -202,26 +202,54 @@ function relativeDay(base,n){
  d.setUTCDate(d.getUTCDate()+n)
  return d.toISOString().slice(0,10)
 }
-function dueDate(t,base){
- const explicit=t.match(/(?:^|[^\d])(\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?/)
+function calendarDay(value){
+ return typeof value==='string'&&/^\d{4}-\d\d-\d\d$/.test(value)&&!value.startsWith('0000')&&
+  Number.isFinite(Date.parse(value))&&relativeDay(value,0)===value
+}
+// Keep the matched text alongside the resolved day so dependency names and
+// deadlines use the same grammar. No date is removed from the source note.
+function deadlineMention(t,base){
+ const explicit=t.match(/(?:^|[^\d])((\d{4})[-/](\d{1,2})[-/](\d{1,2})|(\d{4})年(\d{1,2})月(\d{1,2})日?)(?!\d)/)
  if(explicit){
-  const [y,m,d]=explicit.slice(explicit[1]?1:4,explicit[1]?4:7)
-  const s=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
-  return !isNaN(Date.parse(s))&&relativeDay(s,0)===s?s:''
+  const [y,m,d]=explicit.slice(explicit[2]?2:5,explicit[2]?5:8)
+  const when=y+'-'+m.padStart(2,'0')+'-'+d.padStart(2,'0')
+  return calendarDay(when)?{when,token:explicit[1]}:null
  }
- if(/后天|後天|明後日|모레|übermorgen|après-demain|pasado mañana|day after tomorrow/i.test(t))return relativeDay(base,2)
- if(/明天|明日(?!曜)|내일|\b(?:morgen|demain|mañana|tomorrow)\b/i.test(t))return relativeDay(base,1)
- if(/今天|今日|오늘|\b(?:heute|aujourd[’']hui|hoy|today)\b/i.test(t))return base
+ if(!calendarDay(base))return null
+ const relative=(token,n)=>({when:relativeDay(base,n),token})
+ const later=t.match(/后天|後天|明後日|모레|übermorgen|après-demain|pasado mañana|day after tomorrow/i)
+ if(later)return relative(later[0],2)
+ const tomorrow=t.match(/明天|明日(?!曜)|내일|\b(?:morgen|demain|mañana|tomorrow)\b/i)
+ if(tomorrow)return relative(tomorrow[0],1)
+ const current=t.match(/今天|今日|오늘|\b(?:heute|aujourd[’']hui|hoy|today)\b/i)
+ if(current)return {token:current[0],when:base}
  const w=t.match(/(下|本|这|這)?(?:周|週|星期)([一二三四五六日天])|\b(next |this )?(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?\b/i)
+ const dow=(new Date(base+'T12:00:00Z').getUTCDay()+6)%7
  if(!w){
   const week=['月曜日|월요일|montag|lundi|lunes','火曜日|화요일|dienstag|mardi|martes','水曜日|수요일|mittwoch|mercredi|miércoles','木曜日|목요일|donnerstag|jeudi|jueves','金曜日|금요일|freitag|vendredi|viernes','土曜日|토요일|samstag|samedi|sábado','日曜日|일요일|sonntag|dimanche|domingo']
-  const i=week.findIndex(names=>names.split('|').some(v=>t.toLowerCase().includes(v)))
-  return i<0?'':relativeDay(base,(i-(new Date(base+'T12:00:00Z').getUTCDay()+6)%7+7)%7)
+  const lower=t.toLowerCase()
+  for(const [i,names] of week.entries()){
+   const token=names.split('|').find(v=>lower.includes(v))
+   if(token)return relative(t.slice(lower.indexOf(token),lower.indexOf(token)+token.length),(i-dow+7)%7)
+  }
+  return null
  }
- const dow=(new Date(base+'T12:00:00Z').getUTCDay()+6)%7
  const target=w[2]?Math.min(6,'一二三四五六日天'.indexOf(w[2])):['mon','tue','wed','thu','fri','sat','sun'].indexOf(w[4].toLowerCase())
  const prefix=(w[1]||w[3]||'').trim().toLowerCase()
- return relativeDay(base,target-dow+((prefix==='下'||prefix==='next'||(!prefix&&target<dow))?7:0))
+ return relative(w[0],target-dow+((prefix==='下'||prefix==='next'||(!prefix&&target<dow))?7:0))
+}
+function dueDate(t,base){
+ return deadlineMention(t,base)?.when||''
+}
+function taskTopic(item,day){
+ if(item.flow?.topic)return item.flow.topic
+ const name=item.v.replace(/^(?:待办|待辦|todo|task)\s*[:：]\s*/i,'').replace(/[.。]$/,'').trim()
+ const token=deadlineMention(name,day)?.token
+ if(!token)return name
+ // Only trim dates at the boundaries. Preserve dates embedded in a title.
+ if(name.startsWith(token))return name.slice(token.length).trim()||name
+ if(name.endsWith(token))return name.slice(0,-token.length).trim()||name
+ return name
 }
 function identity(v){return v.normalize('NFKC').toLowerCase().replace(/[\s。.!！]+$/g,'').replace(/\s+/g,' ').trim()}
 function analyzeEvent(f){
@@ -313,4 +341,4 @@ function periodWork(rows,start,end,project,today){
  }
  return {...view,tasks,changes}
 }
-if(typeof module!=='undefined')module.exports={periodWork,replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}
+if(typeof module!=='undefined')module.exports={taskTopic,calendarDay,periodWork,replayEvents,relativeDay,matchProject,validIdentityLog,identityUpdate,identityHistory,resolvePerson,createIndex,extract,graph,dueDate,revise}

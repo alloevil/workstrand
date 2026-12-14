@@ -1,3 +1,19 @@
+// Validate imports before confirmation and all writes before changing storage.
+// Existing malformed entries remain readable for export and repair.
+function checkDays(rows){
+ function valid(x){
+  return calendarDay(x.day)&&
+   (x.checks??[]).every(c=>calendarDay(c.day))&&
+   (x.ratings??[]).every(r=>calendarDay(r.day))&&
+   (x.reminders??[]).every(r=>r.until==='dismissed'||calendarDay(r.until))&&
+   (x.decisions??[]).every(d=>[d.support,d.against].every(e=>!e||calendarDay(e.day)))
+ }
+ const bad=rows.findIndex(x=>!valid(x)||(x.versions??[]).some(v=>v.day!==undefined&&!valid(v)))
+ if(bad<0)return true
+ alert(word('第 '+(bad+1)+' 条记录的日期无效，请检查原文和历史版本。未保存任何更改。',
+  'Invalid date in entry '+(bad+1)+'. Check the entry and its history. No changes saved.'))
+ return false
+}
 function validLinks(events){
  return Array.isArray(events)&&events.every(e=>e&&['accepted','dismissed','pending'].includes(e.action)&&
   typeof e.reason==='string'&&e.reason.length<=360&&typeof e.model==='boolean'&&typeof e.at==='string'&&Number.isFinite(Date.parse(e.at))&&
@@ -71,7 +87,6 @@ function desk(){
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x)return false
    const candidate=extract(x).candidate
    if(!candidate&&accepted!==null)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const interpretation=accepted===null?undefined:{accepted,project:x.p,version:1+(x.versions?.length||0),day:x.day,candidate}
    const next={...x,interpretation}
    if(accepted&&!capture(next).items.some(o=>o.v===candidate.quote&&o.origin==='user'&&o.k==='todo'))return false
@@ -86,7 +101,6 @@ function desk(){
    const view=replayEvents([...rows,child],today)
    const applied=view.events.filter(e=>e.source.x===child)
    if(applied.length!==1||applied[0].type!==type||applied[0].status!=='applied'||applied[0].workId!==item.workId)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const ok=await save([child,...data])
    if(ok)tip(word('已记录后续，未发送消息','Follow-up logged. No message sent.'))
    return ok
@@ -96,7 +110,6 @@ function desk(){
    if(busy||sandbox!==practice||revision!==rev||get(x.id)!==x||!memory.projects.get(x.p)?.events.includes(event))return false
    const task=conditionTask(event,text,when,today,word('待办：','TODO: '),capture)
    if(!task)return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const ok=await save([{...task,id:uid(),time:clock()},...data])
    if(ok)tip(word('已创建待办，可在原文中编辑或删除','Task created. Edit or delete its entry to revise it.'))
    return ok
@@ -151,7 +164,6 @@ function desk(){
   publishHighlights:async ({doc,body,next,conflict,changed})=>{
    if(!changed||conflict||!window.WorkstrandUI.validSection(next)||next.project!==group||page!==4||
       sandbox!==practice||rev!==revision||rows.some(x=>get(x.id)!==x))return false
-   if(!sandbox&&!here&&JSON.stringify(normalize(JSON.parse(localStorage.getItem('sagdesk1')||'[]')))!==JSON.stringify(data))return false
    const base=doc||{id:uid(),wiki:true,p:group,title:nameOf(group)+word(' · 项目要点',' · Project highlights'),demo:sandbox}
    const target={...base,body,curated:next,day:today,time:clock()}
    const ok=await save([doc?revise(doc,target):target,...data.filter(x=>x!==doc)])

@@ -94,3 +94,26 @@ const crowded=Array.from({length:6},(_,i)=>note('supplier'+i,'供应商'+i+'承�
 const protectedDay=read([...queue,...crowded])
 assert.ok(protectedDay.active.filter(a=>a.type==='chase').length>4)
 assert.ok(protectedDay.top.some(a=>a.type==='today'))
+
+// Dependency names must use the same date tokens as the task list.
+for(const label of ['2026-12-18 评审','2026年12月18日 评审','本周五 评审','周五 评审',
+ '评审 2026-12-18','2026/12/18 评审','评审2026年12月18日','星期五评审']){
+ const task=note('review','待办：'+label)
+ const rows=[upstream,note('depends','依赖：评审 | 图纸'),task]
+ const warning=read(rows).top[0]
+ assert.equal(warning?.insight.inversion?.when,'2026-12-18',label)
+ assert.equal(warning.insight.inversion.x,task)
+ assert.equal(warning.insight.inversion.v,task.body)
+ assert.equal(read([...rows,{...task,id:'other'}]).active.length,0)
+ assert.equal(read([...rows.slice(0,2),{...task,closed:[task.body]}]).active.length,0)
+ assert.equal(read([...rows.slice(0,2),{...task,p:'Other'}]).active.length,0)
+}
+for(const label of ['Friday Release','Release this Friday','Release 2026/12/18']){
+ const rows=[note('x','Acme promised to send drawings by 2026-12-20.'),
+  note('y','Depends on: Release | Drawings'),note('z','TODO: '+label)]
+ assert.equal(read(rows).top[0]?.insight.inversion?.when,'2026-12-18',label)
+}
+assert.equal(domain.taskTopic({v:'待办：评审2026-12-18记录'},now),'评审2026-12-18记录')
+assert.equal(domain.taskTopic({v:'待办：2026-02-30 评审'},now),'2026-02-30 评审')
+assert.equal(domain.taskTopic({v:'待办：2026年12月18日 评审',flow:{topic:'评审原文'}},now),'评审原文')
+console.log('Date variants and conservative dependency matching passed')
