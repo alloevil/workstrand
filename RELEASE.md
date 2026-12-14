@@ -15,4 +15,4 @@ Open **Decisions → Impact** to inspect changed decisions, outstanding tasks on
 
 Choose **Workstrand.zip** for the Python edition (3.9+, 3.12 recommended) or **Workstrand-Win64.zip** for the unsigned portable Windows x64 edition. Extract fully and launch `start.bat` on Windows or `sh start.sh` on macOS/Linux. Stop the old server and back up `data/` before upgrading. Desktop previews use separate browser storage. Advanced screens can fall back to English or Simplified Chinese in the six new preview locales.
 
-Verify your chosen file against **SHA256SUMS**. In PowerShell, run `Get-FileHash .\\Workstrand.zip -Algorithm SHA256` or substitute the portable filename.
+Verify your chosen file against **SHA256SUMS**. In PowerShell, run `Get-FileHash .\Workstrand.zip -Algorithm SHA256` or substitute the portable filename.
