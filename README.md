@@ -57,7 +57,11 @@ TODO: Retest Friday.
 
 The preview uses browser storage. Clearing it can erase entries. The personal server listens on loopback and stores notes in `data/desk.sqlite3`. **The two workspaces do not sync.** To migrate, choose **Data → Back up JSON** in the original workspace. Back up the destination before restoring, because restore replaces its data.
 
-If another tab saves first, copy any unsaved edits, reload and retry. The single-file app checks for changes before writing. Browsers with Web Locks also serialize simultaneous saves. Use one editing tab on older browsers. Restore checks calendar dates before replacing data. If a date is invalid, correct the indicated entry in a copy of the backup and retry.
+If another tab saves first, copy any unsaved edits, reload and retry. The single-file app checks for changes before writing. Browsers with Web Locks also serialize simultaneous saves. Use one editing tab on older browsers.
+
+**Data** checks dates in entries, revisions, task checks, reminders, feedback and decision evidence. Correct flagged dates before exporting JSON or encrypted backups. When restoring older backups, corrections are staged in memory. Only the final confirmation replaces your workspace. The original file stays unchanged. Trash recovery also prompts for missing corrections.
+
+In the browser, **Data** shows the approximate size of saved entries and trash. Recover any entries you need before emptying trash permanently. Backups exclude trash. Near the storage limit, a deletion can store the remaining entries and deleted note together to avoid a temporary duplicate. Restore the note or clear trash in this version before opening that browser workspace in an older build.
 
 Keep the database, snapshots and ordinary JSON backups private. They are unencrypted. [Optional AI features](docs/GUIDE.md#optional-integrations) send selected content to your configured endpoint. Automatic extraction and Wiki drafts are off by default.
 

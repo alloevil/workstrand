@@ -48,6 +48,15 @@ function Data({w}:DialogProps){
  const t=w.t
  if(w.practice)return <><p>{t('这里的修改只在本次体验中有效，关闭网页后清除。','Demo changes last for this session.')}</p><button className="primary" onClick={w.exit}>{t('返回我的工作区','My workspace')}</button></>
  return <><p className="sub">{w.status}</p><p>{w.local?'data/desk.sqlite3 · '+(w.auto?t('新记录和修改的记录会发送到配置的模型。','New and updated notes go to your configured model.'):t('模型自动提取已关闭','Automatic extraction off')):t('数据保存在当前浏览器。更换设备前请备份。','Stored in this browser. Back up before switching devices.')}</p>
+ {w.issues.length>0?<div className="audit" role="alert">
+  <b>{t('备份前需修正日期','Correct dates before backup')} · {w.issues.length}</b>
+  <p>{t('原日期会保留。请核对记录及历史版本。','Original values are retained. Check entries and their revisions.')}</p>
+  {w.issues.map((x:any)=><button key={x.id} className="full" onClick={()=>w.repairEntry(x)}>{t('修正日期','Correct dates')} · {x.title}</button>)}
+ </div>:<p className="sub">{t('当前记录和历史版本的日期检查通过。','Entry and revision date checks passed.')}</p>}
+ {w.storageInfo&&<div className="bar">
+  <small>{t('记录和回收站约占','Entries and trash use about')} {w.storageInfo.size} MiB · {t('已删除','Deleted')} {w.storageInfo.count}</small>
+  {w.storageInfo.count>0&&<button className="line" onClick={w.emptyTrash}>{t('清空回收站','Empty trash')}</button>}
+ </div>}
  {w.wiki&&<p>{t('自动专题会向模型发送项目历史记录。','Automatic editions send project history to your model.')}</p>}
  {w.retry&&<button className="full" onClick={w.retry}>{t('重试失败的整理','Retry extraction')}</button>}
  {w.encrypt&&[false,true].map(read=><button key={String(read)} className="full" onClick={()=>w.encrypt(read)}>{read?t('恢复加密备份','Restore encrypted backup'):t('加密备份','Encrypted export')}</button>)}
@@ -113,6 +122,18 @@ function Synthesis({w}:DialogProps){
 function Extra({w}:DialogProps){
  const {type,t}=w
  switch(type){
+ case 'dates':return <form onSubmit={e=>{
+  e.preventDefault()
+  w.commit(Array.from(e.currentTarget.querySelectorAll('input'),el=>el.value))
+ }}>
+  <b>{w.x.title}</b>
+  <p>{t('请核对每个日期。保存后保留原值，取消不会修改记录。','Check each date. Saving retains the original values. Cancel to leave the entry unchanged.')}</p>
+  {w.issues.map((item:any,i:number)=><label className="full" key={i}>
+   {item.version?'v'+item.version:t('当前记录','Current entry')} · {item.label} · {String(item.value??'')}
+   <input type="date" required max="9999-12-31"/>
+  </label>)}
+  <button type="submit" className="primary">{t('保存修正','Save corrections')}</button>
+ </form>
  case 'search':return <Search w={w}/>
  case 'past':return <Past w={w}/>
  case 'synthesis':return <Synthesis w={w}/>
