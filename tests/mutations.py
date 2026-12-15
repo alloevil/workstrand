@@ -5,9 +5,25 @@ import sys
 import tempfile
 import zipfile
 
-TESTS={'schedule':['node','tests/schedules.js'],'events':['node','tests/test_events.js'],'attention':['node','tests/test_attention.js'],
+TESTS={'ai':[sys.executable,'-m','tests.ai_eval'],
+       'integrity':[sys.executable,'-m','tests.test_integrity'],
+       'schedule':['node','tests/schedules.js'],'events':['node','tests/test_events.js'],'attention':['node','tests/test_attention.js'],
        'storage':['node','tests/test_browser_writes.js'],'db':[sys.executable,'-m','tests.resilience']}
 CASES=[
+ ('ai','backend/intelligence.py','or not any(q in t for t in texts.get(k,[]))',''),
+ ('ai','backend/intelligence.py',"obj['items'][:12]","obj['items'][:3]"),
+ ('ai','backend/intelligence.py','for ref in refs:', 'for ref in refs[:1]:'),
+ ('integrity','server.py',"('checks', 'ratings', 'reminders')","('checks', 'reminders')"),
+ ('integrity','server.py',"('support', 'against')","('support',)"),
+ ('integrity','server.py',"if index == 0 or 'day' in note:",'if index == 0:'),
+ ('storage','bridge.js',"['support','against']","['support']"),
+ ('storage','bridge.js',"key==='until'&&item.until==='dismissed'","key==='until'"),
+ ('storage','bridge.js','const copy=JSON.parse(JSON.stringify(x))','const copy=x'),
+ ('storage','bridge.js','values.length!==issues.length','false'),
+ ('storage','bridge.js','const prior=new Map(baseline.map(x=>[x.id,x]))','const prior=new Map()'),
+ ('storage','bridge.js','||copy.some(x=>dateIssues(x).length)',''),
+ ('schedule','bridge.js','inlineTrash.filter(t=>t.note.id!==restored)','inlineTrash'),
+ ('schedule','bridge.js','addToTrash(inlineTrash,removed)','inlineTrash'),
  ('schedule','bridge.js','const older=saved.unified?[]:', 'const older=false?[]:'),
  ('events','events.js','[x.p,!!x.demo,risk,object]','[!!x.demo,risk,object]'),
  ('events','events.js','[x.p,!!x.demo,risk,object]','[x.p,risk,object]'),
@@ -39,8 +55,9 @@ def run():
         for cmd in TESTS.values():
             result=execute(cmd)
             assert result.returncode==0,result.stdout[-600:]
+        survivors=[]
         for test,name,old,new in CASES:
-            target=root/name if test=='db' else root/'src'/name
+            target=root/name if name.endswith('.py') else root/'src'/name
             src=target.read_text('utf8')
             assert src.count(old)==1,old
             try:
@@ -48,11 +65,17 @@ def run():
                 if test in ('storage','db','schedule'):
                     build()
                 result=execute(TESTS[test])
-                assert result.returncode and 'AssertionError' in result.stdout and (
-                    'resilience.py' if test=='db' else TESTS[test][1].split('/')[-1]) in result.stdout, (old,result.stdout[-550:])
+                file=TESTS[test][-1].split('.')[-1]+'.py' if name.endswith('.py') else TESTS[test][1].split('/')[-1]
+                if not result.returncode:
+                    survivors.append((test,name,old))
+                    continue
+                assert 'AssertionError' in result.stdout and file in result.stdout, (old,result.stdout[-550:])
                 print('Detected',test,old[:45])
             finally:
                 target.write_text(src,'utf8')
+        killed=len(CASES)-len(survivors)
+        print(f'Detected {killed}/{len(CASES)} targeted mutations ({killed/len(CASES):.1%})')
+        assert not survivors,survivors
 
 
 if __name__=='__main__':

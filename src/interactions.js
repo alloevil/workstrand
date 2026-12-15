@@ -16,6 +16,37 @@ function recall(){
  try{o=JSON.parse((practice?sampleDraft.get(stateKey()):sessionStorage.getItem(stateKey()))||'{}')}catch{}
  draft=o.draft||'';project=o.project||'';linked=get(o.linked)?.id||''
 }
+// Recheck local time on input as well as on wake. Timers can be throttled.
+// A draft stays on its original day. An empty editor follows today's date.
+function syncDay(){
+ const next=date()
+ if(next===today)return false
+ if(day===today&&!draft){
+  const selection={project,linked}
+  day=next
+  recall()
+  if(!draft)({project,linked}=selection)
+ }
+ today=next
+ return true
+}
+function writeDraft(value){
+ const changed=!draft&&syncDay()
+ const note=$('note')
+ // A draft for the destination date may already exist (future entry).
+ draft=changed&&draft?draft+'\n'+value:value
+ if(note.value!==draft)note.value=draft
+ remember()
+ if(changed){
+  // Do not unmount React while it is dispatching the input event.
+  setTimeout(()=>{
+   if(note!==$('note')||modal.open)return
+   const focused=document.activeElement===note
+   render()
+   if(focused)$('note').focus()
+  },0)
+ }
+}
 function quickNote(){
  period='day';periodProject=''
  side.classList.remove('open');modal.close()

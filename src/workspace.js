@@ -12,6 +12,7 @@ function switchWorkspace(){
  period='day';periodProject='';day=practice?today:real.day;seq++;draft=project=linked=query=answer='';refs=[];modal.close();if(!practice)recall();nav(0)
 }
 function fillExample(){
+ syncDay()
  if(!draft)draft=(project||linked?'':word('#网站改版','#Redesign')+' ')+word('首页加载慢。','The homepage loads slowly.')+'\n'+word('决定：先压缩图片。','Decision: Compress images first.')+'\n'+word('待办：周五复测。','TODO: Retest Friday.')
  $('note').value=draft;remember();$('note').dispatchEvent(new Event('input',{bubbles:true}));$('note').focus()
 }

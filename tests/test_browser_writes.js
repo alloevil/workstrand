@@ -89,7 +89,10 @@ async function recovery(lang){
  assert.throws(()=>tab.backupText([broken]))
  const issues=tab.dateIssues(broken)
  assert.equal(issues.length,6)
- assert.throws(()=>tab.correctDates(broken,[bad]))
+ assert.throws(()=>tab.correctDates(broken,issues.map(()=>bad)))
+ for(const size of [issues.length-1,issues.length+1]){
+  assert.throws(()=>tab.correctDates(broken,Array(size).fill(row.day)),/Invalid correction/)
+ }
  const fixed=tab.correctDates(broken,issues.map(()=>row.day))
  assert.equal(tab.dateIssues(fixed).length,0)
  assert.equal(fixed.checks[0].legacyDay,bad)

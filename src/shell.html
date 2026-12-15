@@ -39,7 +39,11 @@ if(page===4){
 unmountDesk();refreshIndex();document.body.dataset.page=page
 desk()
 }
-function rollover(){let next=date();if(today!==next){if(day===today&&!draft){day=next;recall()}today=next;if(!modal.open&&!$('q')?.value)render()}}
+function rollover(){
+ if(syncDay()&&!modal.open&&!$('q')?.value)render()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)rollover()})
+window.addEventListener('pageshow',rollover)
 setInterval(rollover,60000)
 function move(n){changeDate(n?shift(day,n):today)}
 function choose(el){if(el.value==='!'){el.value=project;return createProject()}project=el.value;remember()}

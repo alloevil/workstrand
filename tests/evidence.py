@@ -36,4 +36,10 @@ if __name__=='__main__':
                   dict(errors=['pageerror']),dict(workspace=[]),dict(pages=first['pages'][:-1]),
                   dict(dialogs={**first['dialogs'],'capture':['project']})):
         rejected(lambda:verify([dict(first,**patch),*others]))
+    for stub in ([],['reload','']):
+        rejected(lambda:verify([dict(first,workspace=[stub]*len(first['workspace'])),*others]))
+    from copy import deepcopy
+    wrong=deepcopy(first)
+    wrong['workspace'][0][2][0][1]='incorrect export'
+    rejected(lambda:verify([wrong,*others]))
     print('Validated',len(reports),'runs, 17 dialogs plus 10 pages at two widths per run')

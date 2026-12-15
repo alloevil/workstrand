@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "istanbul-lib-instrument": "^6.0.3"
+  }
+}

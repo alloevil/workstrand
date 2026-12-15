@@ -462,8 +462,8 @@ function captureTemplate(key){
  }[key]
  if(!text)return
  const n=$('note')
- draft=n.value=(draft?draft+'\n':'')+text
- n.focus();remember();n.dispatchEvent(new Event('input',{bubbles:true}))
+ n.value=(draft?draft+'\n':'')+text
+ n.focus();n.dispatchEvent(new Event('input',{bubbles:true}))
 }
 async function importDocument(el){
  const f=el.files[0]
@@ -499,7 +499,7 @@ document.addEventListener('keydown',e=>{
   openDialog('template',word('选择模板','Choose template'),{choose:k=>{
    modal.close()
    if(k!=='/')return captureTemplate(k)
-   $('note').value=draft='/';$('note').focus();remember();$('note').dispatchEvent(new Event('input',{bubbles:true}))
+   $('note').value='/';$('note').focus();$('note').dispatchEvent(new Event('input',{bubbles:true}))
   }})
  }
 })
@@ -606,7 +606,7 @@ function journalState(rows){
   history:{from,until,term,filter,kind,month},historySet:x=>{({from,until,term,filter,kind,month}=x)},
   choose:p=>{if(p==='!')return createProject();project=p;remember();render()},
   periodFilter:p=>{periodProject=p;render()},
-  write:v=>{draft=v;remember()},
+  write:writeDraft,
   related:(text,p)=>{
    const tokens=new Set(text.toLowerCase().match(/[a-z0-9]{3,}|[一-龥]{2}/g)||[])
    return rows.map(x=>{

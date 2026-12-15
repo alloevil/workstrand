@@ -19,8 +19,8 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
-      - run: node tests/test_temporal.mjs
-      - run: node tests/test_owl.mjs
+      - run: node --require ./tests/assert_gate.cjs tests/test_temporal.mjs
+      - run: node --require ./tests/assert_gate.cjs tests/test_owl.mjs
       - uses: actions/setup-java@v4
         if: runner.os == 'Linux'
         with:
@@ -28,15 +28,15 @@ jobs:
           java-version: '21'
       - run: python -m pip install owlready2==0.51
         if: runner.os == 'Linux'
-      - run: python -m tests.test_v15
-      - run: node tests/test_progress.mjs
-      - run: node tests/test_links.mjs
-      - run: node tests/test_curation.mjs
-      - run: node tests/test_memory.js
-      - run: node tests/test_events.js
+      - run: python -m tests.unit_gate tests.test_v15
+      - run: node --require ./tests/assert_gate.cjs tests/test_progress.mjs
+      - run: node --require ./tests/assert_gate.cjs tests/test_links.mjs
+      - run: node --require ./tests/assert_gate.cjs tests/test_curation.mjs
+      - run: node --require ./tests/assert_gate.cjs tests/test_memory.js
+      - run: node --require ./tests/assert_gate.cjs tests/test_events.js
       - run: node scripts/evaluate_memory.mjs
-      - run: python -m tests.test_capture
-      - run: python -m tests.test_reliability
+      - run: python -m tests.unit_gate tests.test_capture
+      - run: python -m tests.unit_gate tests.test_reliability
       - run: python -m tests.benchmark_events
       - run: python -m scripts.package_app
       - run: python -m scripts.build_demo
@@ -44,6 +44,8 @@ jobs:
       - run: python -m scripts.release_check dist/Workstrand.zip
       - run: python -m tests.test_service dist/Workstrand.zip
       - run: python -m tests.coverage_map
+      - run: python -m tests.unit_gate tests.test_guards tests.test_integrity
+      - run: python -m tests.ai_eval
       - run: python -m tests.model_grounding
       - run: python -m tests.resilience
       - run: node tests/schedules.js
@@ -66,16 +68,16 @@ jobs:
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Expand-Archive dist/Workstrand-Win64.zip 'portable test'
           & '.\portable test\runtime\python.exe' -X utf8 -B '.\portable test\portable.py' --test
-      - run: python -m tests.test_ontology
-      - run: node tests/test_locale.js
-      - run: python -m tests.test_desk
-      - run: python -m tests.test_v14
+      - run: python -m tests.unit_gate tests.test_ontology
+      - run: node --require ./tests/assert_gate.cjs tests/test_locale.js
+      - run: python -m tests.unit_gate tests.test_desk
+      - run: python -m tests.unit_gate tests.test_v14
       - run: python acceptance.py
-      - run: node tests/test_graph.js
-      - run: node tests/test_intelligence.js
-      - run: python -m tests.test_upgrade
+      - run: node --require ./tests/assert_gate.cjs tests/test_graph.js
+      - run: node --require ./tests/assert_gate.cjs tests/test_intelligence.js
+      - run: python -m tests.unit_gate tests.test_upgrade
       - run: python -m pip install -r requirements-plus.txt
-      - run: python -m tests.test_upgrade
+      - run: python -m tests.unit_gate tests.test_upgrade
         env:
           TEST_PLUS: "1"
       - run: python -m tests.test_mcp_ontology
@@ -110,6 +112,9 @@ jobs:
       - run: python -m scripts.build_demo
       - run: python -m pip install -r tests/requirements-browser.txt
       - run: python -m playwright install --with-deps ${{ matrix.engine }}
+      - name: Local calendar, wake and daylight saving
+        if: matrix.seed == 8613
+        run: python -m tests.calendar_browser ${{ matrix.engine }}
       - run: python -m tests.browser_qa --engine ${{ matrix.engine }} --seed ${{ matrix.seed }}
       - name: Verify multi-delete recovery
         if: matrix.engine == 'chromium' && matrix.seed == 2359
@@ -158,6 +163,88 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: workstrand-packages
+          path: dist
+      - run: python -m pip install -r tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -I tests/accept_release.py
+    needs: test
+
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m tests.visual_matrix
+        env:
+          VISUAL_SHARD: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visuals-${{ matrix.shard }}
+          path: dist/visual/
+          retention-days: 7
+          if-no-files-found: error
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm ci --prefix tests/instrument --ignore-scripts
+      - run: python -m pip install coverage==7.10.7 -r tests/requirements-browser.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python -m scripts.package_app
+      - name: Check incremental and critical branch coverage
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mkdir -p dist/quality
+          python -m coverage run --data-file=dist/quality/.coverage --branch --source=. -m tests.unit_gate tests.test_integrity tests.test_capture tests.test_reliability tests.test_desk tests.test_upgrade tests.test_ontology tests.test_v14
+          python -m coverage json --data-file=dist/quality/.coverage -o dist/quality/python.json --include='server.py,backend/*,workstrand.py,*.py' --omit='node_modules/*,tests/*,scripts/*'
+          python -m tests.diff_gate "$BASE_SHA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: dist/quality/*.json
+          retention-days: 7
+          if-no-files-found: error
+
   evidence:
     needs: browser
     runs-on: ubuntu-latest
@@ -176,7 +263,7 @@ jobs:
       - run: python -m tests.evidence reports
 
   release:
-    needs: [test, browser, evidence, upgrade]
+    needs: [test, browser, evidence, upgrade, coverage, visual, acceptance]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'alloevil/workstrand'
     runs-on: ubuntu-latest
     permissions:
