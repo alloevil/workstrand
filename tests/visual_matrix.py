@@ -129,6 +129,12 @@ if __name__=='__main__':
         assert shard in (0,1)
         languages=languages[shard::2]
     baseline=old(BASE)
+    # The offline status now explicitly says task changes are manual. Keep the
+    # pinned layout and every other string, including the full dialog, under comparison.
+    for old_label, new_label in [('本机浏览器 · 规则整理','本机浏览器 · 手动更新待办'),
+                                 ('Browser storage · Rules','Browser storage · Manual task updates')]:
+        assert baseline.count(old_label.encode()) == 1
+        baseline=baseline.replace(old_label.encode(),new_label.encode())
     candidate=Path('dist/index.html').read_bytes()
     passed=[]
     with sync_playwright() as pw:

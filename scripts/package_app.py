@@ -53,6 +53,7 @@ entries = [
     'backend/probe.py',
     'backend/runtime_agent.py',
     'backend/runtime_pi.mjs',
+    'backend/task_judgment.py',
     # dist
     'dist/index.html',
     # docs
@@ -159,6 +160,7 @@ entries = [
     'tests/__init__.py',
     'tests/test_curation.mjs',
     'tests/test_desk.py',
+    'tests/task_eval.py',
     'tests/test_graph.js',
     'tests/test_capture.py',
     'tests/test_reliability.py',

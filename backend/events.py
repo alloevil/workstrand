@@ -216,13 +216,31 @@ def effective(x, day):
     for check in reversed(x['checks']):
         if check['day'] > day:
             (closed.discard if check['done'] else closed.add)(check['quote'])
-    return dict(x, closed=sorted(closed))
+    return dict(x, closed=sorted(closed), checks=[c for c in x['checks'] if c['day'] <= day])
+
+
+def task_actions(x):
+    """A click is explicit. A model change must cite this exact source."""
+    manual = x.get('taskAction')
+    changes = [manual] if manual else (x.get('knowledge') or {}).get('taskUpdates', [])
+    valid = ('followed', 'received', 'accepted', 'rejected', 'resumed') if manual else ('completed', 'cancelled', 'reopened')
+    if not isinstance(changes, list) or len(changes) > 80:
+        return []
+    seen = set()
+    for c in changes:
+        if (not isinstance(c, dict) or c.get('action') not in valid or not isinstance(c.get('workId'), str)
+                or c['workId'] in seen or type(c.get('version')) is not int or not isinstance(c.get('quote'), str)
+                or not c['quote'].strip() or c['quote'] not in x['title']+'\n'+x['body']):
+            return []
+        seen.add(c['workId'])
+    return changes
 
 
 def replay(scoped, evidence, ref):
     """Use the same conservative transitions as src/events.js. Never modify the input."""
     index, suffix = defaultdict(list), defaultdict(list)
     states, facts, events = {}, {}, []
+    targets = {}
     def instant(x):
         return x['day'], x.get('time') or '00:00', x.get('createdAt') or ''
 
@@ -295,12 +313,12 @@ def replay(scoped, evidence, ref):
             facts[x['id']] = []
             for quote, kind, origin in dict.fromkeys(evidence(x, updates)):
                 track = (flow(quote) or confirmed_flow(x, quote)) if kind == 'todo' else None
-                if (track and track['mode'] == 'promise' and origin == 'rule' and x.get('p')
+                if (x.get('taskMode') == 'legacy' and track and track['mode'] == 'promise' and origin == 'rule' and x.get('p')
                         and quote not in (x.get('closed') or []) and quote not in (x.get('ignoredEvents') or [])
                         and _due(track['date'], x['day'])):
                     obj, verb = track['topic'].lower(), '@' + track['actor'].lower()
                     who = actor_key(verb)
-                    matches = [c for c in index[False, obj] if who and actor_key(c[2]) == who
+                    matches = [c for c in index[False, obj] if c[0].get('taskMode') == 'legacy' and who and actor_key(c[2]) == who
                                and c[4].get('flow', {}).get('actor')
                                and not c[4]['done'] and c[4].get('state') != 'received'
                                and (not x.get('parent') or x['parent'] == c[0]['id'])]
@@ -312,8 +330,9 @@ def replay(scoped, evidence, ref):
                     continue
                 risk = kind == 'risk'
                 obj, verb = _subject(quote, risk=risk)
-                manual = quote in (x.get('closed') or []) and not risk
-                item = dict(done=manual, workId=work_id(x, kind, quote))
+                done = quote in (x.get('closed') or []) and not risk
+                manual = done or (not risk and any(c['quote']==quote for c in x.get('checks') or []))
+                item = dict(done=done, workId=work_id(x, kind, quote))
                 if track:
                     obj = track['topic'].lower()
                     verb = '@' + track.get('actor', 'resume').lower()
@@ -321,6 +340,8 @@ def replay(scoped, evidence, ref):
                     if track.get('date') and (due := _due(track['date'], x['day'])):
                         item['when'] = due
                 states[x['id'], quote] = item
+                if not risk:
+                    targets[item['workId']] = (x, quote, manual, item)
                 if len(obj) >= 2:
                     entry = (x, quote, verb, manual, item, obj)
                     index[risk, obj].append(entry)
@@ -339,7 +360,25 @@ def replay(scoped, evidence, ref):
             inputs.append((x, updates))
 
         for x, updates in inputs:
+            for change in task_actions(x):
+                text, kind = change['quote'], change['action']
+                target = targets.get(change['workId'])
+                if not target or not x.get('p') or text in (x.get('ignoredEvents') or []):
+                    continue
+                prior, quote, manual, item = target
+                if (prior['p'] != x['p'] or bool(prior.get('demo')) != bool(x.get('demo'))
+                        or instant(prior) >= instant(x) or change['version'] != 1 + len(prior.get('versions') or [])
+                        or x.get('parent') and x['parent'] != prior['id']
+                        or bool(item.get('flow')) != bool(x.get('taskAction'))):
+                    continue
+                event = dict(type=kind, source=ref(x, text), target=ref(prior, quote), workId=change['workId'],
+                             status='unmatched', origin='user' if x.get('taskAction') else 'model')
+                events.append(event)
+                contenders[prior['id'], quote].append((event, kind, ''))
+                pending.append((event, prior, quote, manual, '', kind, x, item))
             for text, (kind, obj, verb, token, *reason) in updates.items():
+                if x.get('taskMode') != 'legacy' and kind not in ('conditional','unverified','resolved','supplied','missing'):
+                    continue
                 event = dict(type=kind, source=ref(x, text), status='unmatched')
                 if reason:
                     event['reason'] = reason[0]
@@ -377,7 +416,8 @@ def replay(scoped, evidence, ref):
                     event['status'] = 'conflict'
                     continue
                 def eligible(c):
-                    return ((not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or who == actor_key(c[2]))
+                    return ((risk or kind in ('supplied','missing') or c[0].get('taskMode') == 'legacy')
+                            and (not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or who == actor_key(c[2]))
                             and (kind != 'started' or not c[4].get('flow'))
                             and (kind != 'resumed' or c[4].get('flow', {}).get('dependency'))
                             and (kind not in ('followed', 'received', 'accepted', 'rejected') or c[4].get('flow', {}).get('actor'))

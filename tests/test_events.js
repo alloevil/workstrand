@@ -2,7 +2,7 @@ const assert=require('node:assert/strict')
 const d=require('../src/ontology')
 const {workMemory}=require('../src/memory')
 const day='2026-12-07'
-const row=(i,body,extra={})=>({day:d.relativeDay(day,i),time:'10:00',title:'',body,id:String(i),p:'Pilot',...extra})
+const row=(i,body,extra={})=>({day:d.relativeDay(day,i),time:'10:00',title:'',body,id:String(i),p:'Pilot',taskMode:'legacy',...extra})
 function read(rows,offset=2){
  const date=d.relativeDay(day,offset)
  return workMemory(rows,date,{...d,status:()=> 'pending'})

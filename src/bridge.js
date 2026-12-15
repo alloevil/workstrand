@@ -73,7 +73,7 @@ async function openBrowserWorkspace(){
   try{generation=(await transaction(s=>s.get('generation')))??0}
   catch{generation=null}
  }
- return loadBrowserRows()
+ return loadBrowserRows().map(x=>x.taskMode?x:{...x,taskMode:'legacy'})
 }
 // Local storage updates may reach another tab after the lock is released.
 async function reserveWrite(){
@@ -269,7 +269,7 @@ icons.chart='M3 21V3m0 18h18M8 16v-5m5 5V6m5 10V9'
 let runtimeState={},mount=null,launchArgs={},activeThread=[],demoThread=[]
 let deletedSample=[],sampleReviews={}
 function sampleWorkspace(){
- const rows=normalize(seed)
+ const rows=normalize(seed).map(x=>({...x,taskMode:'legacy'}))
  const source=rows.find(x=>x.id==='trial-a')
  const curated={schema:1,lang:word('zh','en'),project:source.p,entries:[{id:source.id,day:source.day,version:1,kind:'decision',quote:source.body,verified:true}]}
  return [{id:'trial-wiki',p:source.p,wiki:true,demo:true,title:source.p+word(' · 项目要点',' · Project highlights'),time:'09:00',day:source.day,curated,
@@ -328,6 +328,7 @@ function desk(){
    if(!memory.projects.get(item.x.p)?.tasks.includes(item))return false
    const child={id:uid(),title,body:'',day:today,time:clock(),p:item.x.p,parent:item.x.id,
     createdAt:new Date().toISOString(),wiki:false,demo:!!item.x.demo}
+   if(!child.demo)child.taskAction={workId:item.workId,action:type,quote:title,version:1+(item.x.versions?.length||0)}
    // A generated follow-up must bind to exactly the displayed task before saving.
    const view=replayEvents([...rows,child],today)
    const applied=view.events.filter(e=>e.source.x===child)

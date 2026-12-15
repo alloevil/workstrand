@@ -2,7 +2,7 @@ const assert=require('node:assert/strict')
 const domain=require('../src/ontology')
 const {workMemory,projectAnswer}=require('../src/memory')
 const now='2026-12-14'
-const note=(id,body,day=now,extra={})=>({id,body,day,title:'',time:'09:00',p:'Pilot',...extra})
+const note=(id,body,day=now,extra={})=>({id,body,day,title:'',time:'09:00',p:'Pilot',taskMode:'legacy',...extra})
 const read=(rows,date=now)=>workMemory(rows,date,{...domain,status:()=> 'pending'})
 const project=(rows,date=now)=>read(rows,date).projects.get('Pilot')
 const old=Array.from({length:4},(_,i)=>note('old'+i,'待办：明天检查归档'+i,'2026-12-07'))
@@ -120,8 +120,11 @@ console.log('Date variants and conservative dependency matching passed')
 
 // Evidence revisions must not wake a reminder unless its meaning changes.
 const last=moved[2]
-const annotated=domain.revise(last,{...last,body:'补充背景。\n'+last.body})
-const changed=domain.revise(annotated,{...annotated,body:'图纸改到2026-12-22'})
+// Pre-upgrade revisions retain their old reminder history. New edits leave legacy mode.
+const edit=domain.revise(last,{...last,body:'补充背景。\n'+last.body})
+assert.equal(edit.taskMode,'model')
+const annotated={...edit,taskMode:'legacy'}
+const changed={...domain.revise(annotated,{...annotated,body:'图纸改到2026-12-22'}),taskMode:'legacy'}
 const legacyId=JSON.stringify(['chase',promise.p,scheduled.source.workId,
  [last.id,1,1,last.body.length],scheduled.when])
 for(const id of [scheduled.id,legacyId]){

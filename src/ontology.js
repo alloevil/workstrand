@@ -153,7 +153,8 @@ function capture(x){
  people=identities.map(a=>a.label)
  const suggestion=engine.proposal(x,x.knowledge?.candidate,dueDate)
  const candidate=suggestion&&!items.some(o=>suggestion.quote.includes(o.v)&&o.origin!=='user')?suggestion:undefined
- let info={candidate,people,identities,originals,organizations,items,parts,updates,summary:ai?.summary||x.title}
+ const visible=x.demo||x.taskMode==='legacy'?updates:updates.filter(u=>['conditional','unverified','resolved','supplied','missing'].includes(u.update.type))
+ let info={candidate,people,identities,originals,organizations,items,parts,updates:visible,summary:ai?.summary||x.title}
  cache.set(x,info);return info
 }
 function revise(x,next){
@@ -166,7 +167,7 @@ function revise(x,next){
   const {day,...entry}=v
   return {...entry,legacyDay:day}
  }
- return {...next,interpretation:undefined,eventLinks:[],ignoredEvents:[],knowledge:null,versions:[...versions.map(archiveDay),{...archiveDay(snapshot),archivedAt:new Date().toISOString()}]}
+ return {...next,taskMode:'model',taskAction:undefined,interpretation:undefined,eventLinks:[],ignoredEvents:[],knowledge:null,versions:[...versions.map(archiveDay),{...archiveDay(snapshot),archivedAt:new Date().toISOString()}]}
 }
 function graph(rows){
  const objects=new Map(),relations=[]

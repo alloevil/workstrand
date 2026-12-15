@@ -385,7 +385,7 @@ class TestUpgrade(unittest.TestCase):
             self.assertEqual(len(intel.editions(s,'FAQ')['pages']),2)
     def test_projected_work(self):
         from backend import fusion
-        rows = [{**entry(i), 'day': f'2024-01-0{i+1}', 'body': text} for i, text in enumerate([
+        rows = [{**entry(i), 'taskMode': 'legacy', 'day': f'2024-01-0{i+1}', 'body': text} for i, text in enumerate([
             '明天提交报告。风险：样本不足。', '报告延期至周五。', '报告已提交。样本已补齐。',
             '明天提交报告。', '听说，报告已提交。'])]
         before = json.dumps(rows)

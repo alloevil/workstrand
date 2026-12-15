@@ -76,8 +76,6 @@ function findOverlay(){
  $('term').focus()
 }
 function taskFlip(id,n){
- const x=get(id),item=extract(x).items[n]
- if(item.done&&item.update)return book(x.p,'memory')
  flip(id,n).then(ok=>{
   if(!ok)return
   tip(word('待办已更新','Task updated'),()=>undoTask(id,n))
