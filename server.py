@@ -193,8 +193,8 @@ def extract(x, tasks=()):
         raise ValueError()
     result={'summary':k['summary'][:450]}
     changes = task_judgment.validate(k.get('taskUpdates', []), tasks, record)
+    changes = task_judgment.verify(chat, payload, changes, tasks, record)
     if changes:
-        task_judgment.verify(chat, payload, changes, tasks, record)
         result['taskUpdates'] = changes
     for field in ['people','organizations','decision','todo','risk','insight']:
         result[field]=list(dict.fromkeys(v.strip() for v in k.get(field,[]) if isinstance(v,str) and v.strip() and v.strip() in record))[:20]
