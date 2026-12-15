@@ -1,5 +1,5 @@
-.progressPage{--sky:#e9f1e6;--color1:#146952;--color2:#97550c;--color3:#4e5fa1;--color4:#5e6b6a}
-[data-theme=dark] .progressPage{--sky:#223c34;--color1:#84dcbc;--color2:#ffbe72;--color3:#b6c1ff;--color4:#c3d0c9}
+.progressPage{--sky:var(--rail);--color1:#146952;--color2:#97550c;--color3:#4e5fa1;--color4:#5e6b6a}
+[data-theme=dark] .progressPage{--sky:var(--rail);--color1:#84dcbc;--color2:#ffbe72;--color3:#b6c1ff;--color4:#c3d0c9}
 .progressHero{position:relative;isolation:isolate;overflow:hidden;border-radius:17px;border:1px solid var(--edge);background:var(--sky)}
 .progressHero .progressArt{width:64%;height:100%;position:absolute;right:0;bottom:0;z-index:-1;pointer-events:none}
 [data-theme=dark] .progressArt{opacity:.66}
@@ -20,7 +20,7 @@
 .statusGrid button:hover,.statusGrid button[aria-pressed=true]{border-color:var(--status);background:color-mix(in srgb,var(--status) 8%,var(--surface))}
 .statusGrid button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--status)}
 .statusGrid span,.stateTag{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
-.statusGrid b{font:600 30px/1.15 var(--serif)}
+.statusGrid b{font:600 30px/1.15 var(--sans)}
 .spectrum{height:6px;display:flex;gap:3px;border-radius:5px;overflow:hidden}
 .spectrum i{background:var(--status)}
 .listTools,.scopeTabs,.featureFilters,.featureSearch{display:flex;gap:9px;align-items:center}
@@ -89,7 +89,7 @@
 .revisionLine p{margin:4px 0}
 .revisionLine b{font-size:14px}
 .journal .deskCols{margin-top:18px}
-.journal .agent{background:linear-gradient(130deg,var(--surface),color-mix(in srgb,var(--focus) 8%,var(--surface)))}
+.journal .agent{background:var(--surface)}
 .journal .preview{gap:6px;display:flex;align-items:center;flex-wrap:wrap}
 .journal .entry p,.bookText{white-space:pre-wrap}
 .journal .deskRail .card{margin-bottom:16px}
