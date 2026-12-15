@@ -12,7 +12,7 @@ from workstrand import analyze_as_of
 
 
 def note(uid, body, **extra):
-    return dict(id=uid, title='', body=body, p='Pilot', day='2025-12-01',
+    return dict(taskMode='legacy', id=uid, title='', body=body, p='Pilot', day='2025-12-01',
                 time=f'0{uid}:00', **extra)
 
 

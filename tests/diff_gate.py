@@ -72,6 +72,54 @@ def exercise(browser,app,collect):
       archive('__none__')
       return filter==='__none__'&&filtered().length===0
     }""")
+    collect(p)
+    p.reload()
+    # Use the same capture, save and checkboxes as the offline workspace.
+    assert p.evaluate("""async ()=>{
+      const a={id:'task',p:'Pine',title:'明天提交审图报告',body:'',day:'2026-12-10',time:'12:00'}
+      const b={...a,id:'update',title:'审图报告已提交',day:'2026-12-11'}
+      const view=(x,y)=>replayEvents([x,y],'2026-12-14')
+      const initial=view(a,b).extract(a).items[0]
+      if(initial.done||view({...a,taskMode:'legacy'},b).events.length)return false
+      const change={workId:initial.workId,action:'completed',version:1,quote:b.title}
+      const model=updates=>({...b,knowledge:{summary:'x',todo:[],people:[],risk:[],decision:[],insight:[],taskUpdates:updates}})
+      for(const bad of [false,[{}],[change,change],[{...change,workId:'other'}],[{...change,version:2}],
+        [{...change,quote:'伪造'}],[{...change,action:'accepted'}]]){
+        if(view(a,model(bad)).extract(a).items[0].done)return false
+      }
+      const moved=model([{...change,action:'rescheduled',when:'2026-12-18'}])
+      if(view(a,moved).extract(a).items[0].when!=='2026-12-18')return false
+      const invalid=model([{...change,action:'rescheduled',when:'2026-02-30'}])
+      if(view(a,invalid).events.length)return false
+      const judged=model([change])
+      for(const extra of [{parent:'missing'},{p:'Oak'},{ignoredEvents:[b.title]},{day:a.day}]){
+        if(view(a,{...judged,...extra}).extract(a).items[0].done)return false
+      }
+      const result=view(a,judged)
+      if(!result.extract(a).items[0].done||result.events[0].origin!=='model')return false
+      const reopened={...judged,id:'again',day:'2026-12-12',title:'实际还没交',
+        knowledge:{taskUpdates:[{...change,action:'reopened',quote:'实际还没交'}]}}
+      if(replayEvents([reopened,a,judged],'2026-12-14').extract(a).items[0].done)return false
+      if(!await save([a,judged])||!extract(get(a.id)).items[0].done)return false
+      if(!await flip(a.id,0)||extract(get(a.id)).items[0].done)return false
+      taskFlip(a.id,0)
+      return true
+    }""")
+    p.wait_for_function("!busy && extract(get('task')).items[0].done")
+    collect(p)
+    p.reload()
+    expect(p.locator('#note')).to_be_visible()
+    assert p.evaluate("""()=>get('task').checks.map(c=>c.done)""")==[False,True]
+    assert p.evaluate("""async ()=>{
+      const a=get('task')
+      if(revise({...a,taskMode:'legacy'},{...a,title:'编辑'}).taskMode!=='model')return false
+      const flow={...a,id:'receipt',checks:[],closed:[],title:'示例科技承诺周五提供复核报告'}
+      return await save([flow])
+    }""")
+    p.get_by_role('button',name='记录已催办',exact=True).first.click(timeout=4000)
+    p.get_by_role('button',name='确认记录',exact=True).click(timeout=4000)
+    p.wait_for_function("!busy && data.some(x=>x.taskAction?.action==='followed')")
+    assert p.evaluate("()=>eventView.events.some(e=>e.origin==='user'&&e.status==='applied')")
     p.evaluate("switchWorkspace()")
     for n in (6,1,8,7,5,2,3,4,9,0):
         p.evaluate('n=>nav(n)',n)
@@ -142,4 +190,4 @@ if __name__=='__main__':
     if not base or not base.strip('0'):
         base='origin/main'
     delta=changes(base)
-    measure(delta,js_coverage(delta),json.loads((OUT/'python.json').read_text())['files'])
+    measure(delta,js_coverage(delta),{Path(k).as_posix():v for k,v in json.loads((OUT/'python.json').read_text())['files'].items()})

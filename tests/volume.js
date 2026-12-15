@@ -7,7 +7,7 @@ for(let i=0;i<100;i++){
  for(let n=0;n<100;n++){
   const doc='验收报告'+Math.floor(n/3)
   const body=['明天提交'+doc,doc+'延期至后天',doc+'已提交'][n%3]
-  notes.push({p,id:p+'-'+n,day:d.relativeDay('2025-01-01',Math.floor(n*364/99)),title:'',body,time:'12:00'})
+  notes.push({taskMode:'legacy',p,id:p+'-'+n,day:d.relativeDay('2025-01-01',Math.floor(n*364/99)),title:'',body,time:'12:00'})
  }
 }
 const before=JSON.stringify(notes)

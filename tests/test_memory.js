@@ -2,7 +2,7 @@ const assert=require('node:assert/strict')
 const domain=require('../src/ontology')
 const {workMemory}=require('../src/memory')
 const day='2026-12-07'
-const row=(id,body,extra={})=>({id,p:'Pilot',day,time:'10:00',title:'',body,...extra})
+const row=(id,body,extra={})=>({id,p:'Pilot',day,time:'10:00',title:'',body,taskMode:'legacy',...extra})
 const run=(rows,date=day)=>workMemory(rows,date,{...domain,status:(x,q)=>x.states?.[q]||'pending'})
 const types=rows=>run(rows).active.map(x=>x.type)
 const {matchProject,extract,dueDate}=domain
@@ -86,7 +86,7 @@ for(const action of ['','明天提交报告','如果通过，提交报告','提�
  assert.equal(create(action,tomorrow),undefined,action)
 }
 for(const deadline of ['','2026-12-01','2027-02-29','not a date'])assert.equal(create('提交验收报告',deadline),undefined)
-const child={...create('提交验收报告',tomorrow),id:'child',time:'11:00'}
+const child={taskMode:'legacy',...create('提交验收报告',tomorrow),id:'child',time:'11:00'}
 assert.equal(child.parent,gate.id)
 assert.equal(child.title,'待办：2026-12-08 提交验收报告')
 assert.equal(desk([child,scheduled]).events[0].status,'activated')

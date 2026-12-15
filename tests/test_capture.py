@@ -90,7 +90,7 @@ class CaptureTest(unittest.TestCase):
         ]
 
         def note(uid, day, text, project='Pine'):
-            return dict(id=uid, day=f'2026-12-{day:02}', time='11:00',
+            return dict(taskMode='legacy', id=uid, day=f'2026-12-{day:02}', time='11:00',
                         title='', body=text, p=project)
 
         first = note('first', 11, '明天提交审图报告')
@@ -195,7 +195,7 @@ class CaptureTest(unittest.TestCase):
             target:e.target&&src(e.target),when:e.when,before:e.before,daysEarly:e.daysEarly}))))
         """
         for notes in cases:
-            rows = [dict(id=str(i), day=f'2026-12-{7+i:02}', time='10:00',
+            rows = [dict(taskMode='legacy', id=str(i), day=f'2026-12-{7+i:02}', time='10:00',
                          title='', body=text, p='Pilot') for i, text in enumerate(notes)]
             report = analyze(rows[::-1], 'Pilot', '2026-12-31')
             web = subprocess.check_output(['node', '-e', code], input=json.dumps(rows).encode(),
@@ -210,7 +210,7 @@ class CaptureTest(unittest.TestCase):
         from workstrand import agent_context
 
         def note(i, text):
-            return dict(id=str(i), p='Pilot', title=text, body='', time='10:00', day=f'2026-12-{7+i:02}')
+            return dict(taskMode='legacy', id=str(i), p='Pilot', title=text, body='', time='10:00', day=f'2026-12-{7+i:02}')
 
         promise = note(0, '示例科技承诺周五提供复核报告')
         paused = note(1, '尺寸验证因标注样本不足暂停')
@@ -245,9 +245,9 @@ class CaptureTest(unittest.TestCase):
         self.assertNotIn('flow', facts[0])
 
     def test_condition_activation(self):
-        gate = dict(id='g', title='📐 评审', body='如果公差补齐，明天提交验收报告', day='2026-12-07',
+        gate = dict(taskMode='legacy', id='g', title='📐 评审', body='如果公差补齐，明天提交验收报告', day='2026-12-07',
                     p='Pilot', time='10:00')
-        task = dict(id='t', title='待办：2026-12-09 提交验收报告', body='', day='2026-12-08',
+        task = dict(taskMode='legacy', id='t', title='待办：2026-12-09 提交验收报告', body='', day='2026-12-08',
                     p='Pilot', time='10:00', parent='g', activation=dict(version=1, offset=5, length=len(gate['body'])))
         def check(*rows, day='2026-12-08'):
             return analyze(rows, 'Pilot', day)['events'][0]
@@ -265,7 +265,7 @@ class CaptureTest(unittest.TestCase):
     def test_work_history(self):
         from backend.memory_engine import projected
         from workstrand import agent_context
-        a = dict(id='a', p='Pilot', title='明天提交报告', body='', day='2026-12-06', time='10:00')
+        a = dict(taskMode='legacy', id='a', p='Pilot', title='明天提交报告', body='', day='2026-12-06', time='10:00')
         rows = [a] + [dict(a, id=str(i), day=f'2026-12-0{i}', title=text)
                       for i, text in enumerate(['报告延期至周五', '报告已提交', '更正，报告尚未提交'], 7)]
         report = analyze(rows, 'Pilot', '2026-12-09')
@@ -284,7 +284,7 @@ class CaptureTest(unittest.TestCase):
 
     def test_event_context(self):
         from workstrand import agent_context
-        rows = [dict(id=str(i), day=f'2026-12-0{7+i}', time='10:00', title='', body=text, p='Pilot')
+        rows = [dict(taskMode='legacy', id=str(i), day=f'2026-12-0{7+i}', time='10:00', title='', body=text, p='Pilot')
                 for i, text in enumerate(['明天提交审图方案。风险：样本不足。', '审图方案延期至周五。',
                                           '样本已补齐，方案提前提交了。'])]
         report = analyze(rows, 'Pilot', '2026-12-08')
@@ -326,7 +326,7 @@ class CaptureTest(unittest.TestCase):
                 ]
                 gold[prefix+'1'] = [accept, 'accepted' if accept else 'received']
                 for step, body in enumerate(notes):
-                    rows.append(dict(id=prefix+str(step), p=f'Project{project}', title='', body=body,
+                    rows.append(dict(taskMode='legacy', id=prefix+str(step), p=f'Project{project}', title='', body=body,
                                      day=f'2026-12-{batch*3+1+step//4:02}', time=f'{8+step:02}:00'))
         web = """
         const {replayEvents}=require('./src/ontology')

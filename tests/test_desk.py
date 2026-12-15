@@ -111,5 +111,155 @@ class Test(unittest.TestCase):
             self.assertNotIn(other['body'],chat.call_args.args[1])
             self.assertIsNone(s.synthesis(dict(d,rev=0)))
             self.assertEqual(chat.call_count,1)
+class TaskJudgment(unittest.TestCase):
+    def setUp(self):
+        from backend.events import work_id
+        self.a = dict(id='a', day='2026-12-05', time='10:00', title='明天提交审图报告', body='', p='Pine')
+        self.b = dict(self.a, id='b', day='2026-12-06', title='审图报告已提交')
+        self.uid = work_id(self.a, 'todo', self.a['title'])
+        self.change = dict(workId=self.uid, action='completed', quote=self.b['title'])
+
+    def task(self, rows, until='2026-12-15'):
+        from workstrand import analyze
+        return analyze(rows, 'Pine', until)['tasks'][0]
+
+    def test_model_only_and_manual(self):
+        from backend.task_judgment import candidates, validate
+        a, b = self.a, self.b
+        self.assertFalse(self.task([a, b])['done'])
+        self.assertFalse(self.task([dict(a, taskMode='legacy'), b])['done'])
+        self.assertFalse(self.task([a, dict(b, taskMode='legacy')])['done'])
+        for wrong in [dict(b,p='Other'), dict(b,parent='missing'), dict(b,p=''), dict(b,taskAction=True)]:
+            self.assertEqual(candidates(wrong, [a]), [])
+        other = dict(a, id='o', p='Oak', title='明天提交私有报告')
+        tasks = candidates(b, [a, b, other, dict(a, id='d', demo=True), dict(a, id='w', wiki=True)])
+        self.assertEqual([t['workId'] for t in tasks], [self.uid])
+        self.assertEqual(candidates(b, [dict(a, id=str(i)) for i in range(81)]), [])
+        for invalid in [None, [None], [dict(self.change, action='delete')], [dict(self.change, workId=[])],
+                        [dict(self.change, quote='无法定位')], [dict(self.change, action='reopened')],
+                        [dict(self.change, version=1)], [self.change, self.change]]:
+            with self.assertRaises(ValueError):
+                validate(invalid, tasks, b['title'])
+        self.assertEqual(validate([], tasks, b['title']), [])
+        for text in ['我刚把审图报告提交了。','审图报告已成功提交。','审图报告我已经提交了。']:
+            msg = dict(b, title=text)
+            change = dict(self.change, quote=text)
+            with patch.object(s,'chat', return_value=json.dumps(dict(summary='完成',taskUpdates=[change]))) as model:
+                msg['knowledge'] = s.extract(msg, tasks)
+                self.assertEqual(json.loads(model.call_args.args[1])['tasks'], tasks)
+            self.assertTrue(self.task([msg,a])['done'])
+            self.assertEqual(self.task([msg,a])['state'], 'completed')
+            self.assertFalse(self.task([msg,a], a['day'])['done'])
+            self.assertFalse(self.task([msg,dict(a, versions=[{}])])['done'])
+            self.assertFalse(self.task([dict(msg, parent='missing'),a])['done'])
+            self.assertFalse(self.task([dict(msg, ignoredEvents=[text]),a])['done'])
+            self.assertFalse(self.task([dict(msg, title='另一条记录'),a])['done'])
+            c = dict(b,id='c',title='更正，实际未提交',day='2026-12-07')
+            self.assertTrue(self.task([a,msg,c])['done'])
+            self.assertTrue(candidates(c,[a,msg])[0]['done'])
+            c['knowledge'] = dict(taskUpdates=[dict(change,action='reopened',quote=c['title'],version=1)])
+            self.assertFalse(self.task([a,msg,c])['done'])
+            checked = dict(a,closed=[a['title']])
+            self.assertEqual(candidates(c,[checked]), [])
+            check = dict(quote=a['title'],day=c['day'],done=False,at='2026-12-07T11:00:00Z')
+            opened = dict(a,checks=[check])
+            self.assertEqual(candidates(c,[opened]), [])
+            self.assertTrue(self.task([opened,msg],msg['day'])['done'])
+            self.assertFalse(self.task([opened,msg])['done'])
+        self.assertEqual(candidates(b,[dict(a,title='示例科技承诺周五提供复核报告')]), [])
+        with patch.object(s,'chat',return_value='{"summary":"x"}') as model:
+            s.extract(dict(b,body='x'*14001), tasks)
+            self.assertFalse(json.loads(model.call_args.args[1])['tasks'])
+
+    def test_ambiguous_targets_and_independent_review(self):
+        from backend.task_judgment import candidates, response
+        a, b = self.a, self.b
+        duplicate = dict(a, id='another')
+        self.assertFalse(candidates(b, [a, duplicate]))
+        tasks = candidates(dict(b, parent=a['id']), [a, duplicate])
+        self.assertEqual([t['workId'] for t in tasks], [self.uid])
+        for malformed in ['{"taskUpdates":[],"taskUpdates":[]}', '[]', '{"a":{"b":1,"b":2}}']:
+            with self.assertRaises(ValueError):
+                response(malformed)
+        first = json.dumps(dict(summary='private-first-answer',taskUpdates=[self.change]))
+        msg = dict(b, title='审图报告已提交。等等，看错了，还没交。')
+        for other in ['{"taskUpdates":[]}', '{}', TimeoutError(), 'invalid',
+                      json.dumps(dict(taskUpdates=[dict(self.change, action='cancelled')]))]:
+            with patch.object(s,'chat',side_effect=[first, other]) as model, self.assertRaises((TimeoutError,ValueError)):
+                s.extract(msg, tasks)
+            self.assertEqual(model.call_count,2)
+            self.assertNotEqual(model.call_args_list[0].args[0], model.call_args_list[1].args[0])
+            self.assertNotIn('private-first-answer',str(model.call_args_list[1]))
+        when='2026-12-12'
+        move = dict(b,title='报告改到周六再交')
+        change = dict(self.change,quote=move['title'],action='rescheduled',when=when)
+        def result(c):
+            return json.dumps(dict(summary='test',taskUpdates=[c]))
+        with patch.object(s,'chat',return_value=result(change)):
+            move['knowledge']=s.extract(move,tasks)
+        self.assertEqual(self.task([a,move])['when'],when)
+        self.assertFalse(self.task([a,move])['done'])
+        for value in ['2026-02-30',None,'2026-12-13']:
+            with patch.object(s,'chat',side_effect=[result(change),result(dict(change,when=value))]), self.assertRaises(ValueError):
+                s.extract(move,tasks)
+        move['knowledge']['taskUpdates'][0]['when']='not a date'
+        self.assertNotEqual(self.task([a,move]).get('when'),when)
+
+    def test_offline_contract(self):
+        from tests.task_eval import evaluate
+        self.assertEqual(evaluate(), dict(mode='offline-contract',checked=48,wrong=[],errors=[]))
+        self.assertFalse(self.task([self.a,dict(self.b,knowledge=dict(taskUpdates='bad'))])['done'])
+
+    def test_worker_stale_result_and_restart(self):
+        a,b = self.a,self.b
+        late = threading.Event()
+        release = threading.Event()
+        def chat(_, wire):
+            request = json.loads(wire)
+            if request['tasks']:
+                late.set()
+                release.wait(5)
+                return json.dumps(dict(summary='done',taskUpdates=[self.change]))
+            return '{"summary":"ok"}'
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), patch.object(s,'AUTO',True), \
+                patch.object(s,'chat',side_effect=chat), extraction_worker():
+            s.update(dict(rows=[b,a],rev=0))
+            try:
+                self.assertTrue(late.wait(4))
+                check = dict(day=b['day'],done=False,quote=a['title'],at='2026-12-06T12:00:00Z')
+                s.update(dict(rows=[b,dict(a,checks=[check])],rev=1))
+            finally:
+                release.set()
+            result = wait_result()
+            self.assertFalse(self.task(result['rows'])['done'])
+            self.assertNotIn('taskUpdates',result['rows'][0]['knowledge'])
+            s.update(dict(rows=[a,dict(b,title='新内容')],rev=2))
+            self.assertEqual(wait_result()['failed'],1)
+            s.update(dict(rows=[a,b],rev=3))
+            self.assertTrue(self.task(wait_result()['rows'])['done'])
+            with patch.object(s,'chat',side_effect=TimeoutError):
+                s.update(dict(rows=[a,b,dict(b,id='c',day='2026-12-08',title='审图报告重新开启')],rev=4))
+                result = wait_result()
+                self.assertEqual(result['failed'],1)
+                self.assertTrue(self.task(result['rows'])['done'])
+            s.setup()
+            self.assertTrue(self.task(wait_result()['rows'])['done'])
+
+    def test_upgrade_preserves_existing_only(self):
+        a,b=self.a,self.b
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), patch.object(s,'AUTO',False):
+            s.setup()
+            s.update(dict(rows=[a,b],rev=0))
+            with s.db() as c:
+                c.execute('PRAGMA user_version=0')
+            s.setup()
+            with s.db() as c:
+                rows=s.state(c)['rows']
+            self.assertTrue(self.task(rows)['done'])
+            rows[1]['title']='我已提交审图报告'
+            result=s.update(dict(rows=rows,rev=1))
+            self.assertFalse(self.task(result['rows'])['done'])
+            self.assertNotIn('taskMode',result['rows'][1])
+
 if __name__=='__main__':
     unittest.main()

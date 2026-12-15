@@ -28,6 +28,7 @@ files = [
     'backend/probe.py',
     'backend/runtime_agent.py',
     'backend/runtime_pi.mjs',
+    'backend/task_judgment.py',
     # dist
     'dist/index.html',
     # docs

@@ -18,7 +18,7 @@ def run():
         rows = []
         for i, op in enumerate([-1, *path]):
             body = OPS[op] if i else '明天提交报告'
-            rows.append(dict(day='2026-12-14',time=f'09:{i:02}',id=str(i),p='Pilot',title='',body=body))
+            rows.append(dict(taskMode='legacy',day='2026-12-14',time=f'09:{i:02}',id=str(i),p='Pilot',title='',body=body))
             if i==0 or op==5 or done != (op==2):
                 continue
             applied.append(str(i))

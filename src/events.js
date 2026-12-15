@@ -15,7 +15,20 @@ function checkedAt(x,day){
  }
  return closed
 }
-// Compile the shared grammar once. Events are derived from exact quotes, never from summaries.
+// Keep model results bound to source evidence. A button click is a distinct human action.
+function taskActions(x){
+ const changes=x.taskAction?[x.taskAction]:(x.knowledge?.taskUpdates??[])
+ const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened','rescheduled']
+ if(!Array.isArray(changes)||changes.length>80)return []
+ const seen=new Set()
+ for(const c of changes){
+  if(!c||!kinds.includes(c.action)||typeof c.workId!=='string'||seen.has(c.workId)||!Number.isSafeInteger(c.version)
+   ||typeof c.quote!=='string'||!c.quote.trim()||!(x.title+'\n'+x.body).includes(c.quote))return []
+  seen.add(c.workId)
+ }
+ return changes
+}
+// The historical grammar is retained for pre-upgrade records and the fictional demo.
 function makeEventEngine(spec){
  const compile=s=>new RegExp(s.replaceAll('<date>',spec.date).replaceAll('<verb>',spec.verb)
   .replaceAll('<past>',Object.keys(spec.past).join('|')),'i')
@@ -137,6 +150,7 @@ function makeEventEngine(spec){
  function replay(rows,day,capture,dueDate){
   const revives=type=>['reopened','corrected','returned'].includes(type)
   const index=new Map(), suffix=new Map(), events=[], facts=new WeakMap()
+  const targets=new Map()
   const key=(x,risk,object)=>JSON.stringify([x.p,!!x.demo,risk,object])
   const names=new Map(), deliveries=new Map()
   const actorKey=(x,verb)=>{
@@ -212,13 +226,13 @@ function makeEventEngine(spec){
     // Keep simultaneous, manually checked and ambiguous occurrences separate.
     const updates=[...raw.updates]
     const retained=raw.items.filter(o=>{
-     if(!x.p||o.k!=='todo'||closed.has(o.v)||x.ignoredEvents?.includes(o.v)||o.origin!=='rule')return true
+     if(!(x.demo||x.taskMode==='legacy')||!x.p||o.k!=='todo'||closed.has(o.v)||x.ignoredEvents?.includes(o.v)||o.origin!=='rule')return true
      const next=flow(o.v)
      if(next?.mode!=='promise'||!dueDate(next.date,x.day))return true
      const object=next.topic.toLowerCase(), verb='@'+next.actor.toLowerCase()
      const who=actorKey(x,verb)
      if(!who)return true
-     const matches=(index.get(key(x,false,object))||[]).filter(c=>actorKey(x,c.verb)===who&&c.item.flow?.actor&&
+     const matches=(index.get(key(x,false,object))||[]).filter(c=>(c.source.x.demo||c.source.x.taskMode==='legacy')&&actorKey(x,c.verb)===who&&c.item.flow?.actor&&
       !c.item.done&&c.item.state!=='received'&&(!x.parent||x.parent===c.source.x.id))
      if(matches.length!==1||instant(matches[0].source.x)===stamp)return true
      updates.push({v:o.v,update:{type:'rescheduled',object,verb,date:next.date}})
@@ -235,10 +249,12 @@ function makeEventEngine(spec){
       o.flow=track
       if(track.date)o.when=dueDate(track.date,x.day)
      }
+     const manual=o.done||(!risk&&x.checks?.some(c=>c.quote===o.v&&c.day<=day))
+     const entry={source:ref(x,o.v,n),item:o,verb,manual,object}
+     if(!risk)targets.set(o.workId,entry)
      if(object.length<2)continue
      const k=key(x,risk,object)
      if(!index.has(k))index.set(k,[])
-     const entry={source:ref(x,o.v,n),item:o,verb,manual:o.done,object}
      index.get(k).push(entry)
      if(track?.actor){
       const group=key(x,false,'')
@@ -257,6 +273,20 @@ function makeEventEngine(spec){
    }
    for(const x of batch){
     const raw=facts.get(x)
+    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x)){
+     const when=type==='rescheduled'?date:''
+     if(type==='rescheduled'&&(typeof when!=='string'||!when||dueDate(when,x.day)!==when))continue
+     const match=targets.get(workId)
+     if(!match||!x.p||x.ignoredEvents?.includes(v))continue
+     const {source:target,item,manual}=match, prior=target.x
+     if(prior.p!==x.p||!!prior.demo!==!!x.demo||instant(prior)>=instant(x)||version!==target.version
+       ||(x.parent&&x.parent!==prior.id)||!!item.flow!==!!x.taskAction)continue
+     const source=ref(x,v),event={type,source,target,workId,status:'unmatched',origin:x.taskAction?'user':'model'}
+     events.push(event)
+     if(!contenders.has(item))contenders.set(item,[])
+     contenders.get(item).push({event,type,when})
+     pending.push({event,source,target,manual,when,type,x,item})
+    }
     for(const {v,update} of raw.updates){
      let {object,verb}=update
      const {type,date,literal}=update, source=ref(x,v)
@@ -275,7 +305,8 @@ function makeEventEngine(spec){
      const implicit=type==='rescheduled'&&!object
      const who=actorKey(x,verb)
      if(who===null){event.status='conflict';continue}
-     const eligible=c=>(!x.parent||x.parent===c.source.x.id)&&(!verb||who===actorKey(x,c.verb))
+     const eligible=c=>(risk||['supplied','missing'].includes(type)||c.source.x.demo||c.source.x.taskMode==='legacy')
+      &&(!x.parent||x.parent===c.source.x.id)&&(!verb||who===actorKey(x,c.verb))
       &&(type!=='started'||!c.item.flow)
       &&(type!=='resumed'||c.item.flow?.dependency)
       &&(!['followed','received','accepted','rejected'].includes(type)||c.item.flow?.actor)

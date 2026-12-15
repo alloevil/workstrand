@@ -29,7 +29,7 @@ def cases(split, scenarios):
             rows = []
 
             def add(uid, body, day, title=''):
-                rows.append(dict(id=uid, body=body, title=title, p='Pilot', time='09:00',
+                rows.append(dict(taskMode='legacy', id=uid, body=body, title=title, p='Pilot', time='09:00',
                                  day=f'2026-12-{day:02}'))
 
             if history == 'repeat':
