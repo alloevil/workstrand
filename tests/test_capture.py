@@ -7,6 +7,29 @@ from workstrand import analyze
 
 
 class CaptureTest(unittest.TestCase):
+    def test_future_submissions_remain_tasks(self):
+        """A recipient alone does not make a plan a past-tense event."""
+        plans = [
+            '计划明天把审图报告提交给项目组',
+            '请明天把审图报告提交给项目组',
+            '希望明天把审图报告提交给项目组',
+            '明天把审图报告提交给项目组，后天跟进反馈',
+        ]
+        rows = [dict(id=str(i), day='2026-12-14', time='10:00', p='Pine', title='', body=text)
+                for i, text in enumerate(plans)]
+        code = """
+        const {extract}=require('./src/ontology')
+        const rows=JSON.parse(require('fs').readFileSync(0,'utf8'))
+        console.log(JSON.stringify(rows.map(x=>extract(x).items.filter(i=>i.k==='todo'&&!i.done).map(i=>i.v))))
+        """
+        web = subprocess.check_output(['node', '-e', code], cwd=Path(__file__).resolve().parents[1],
+                                      input=json.dumps(rows).encode())
+        expected = [[text] for text in plans[:3]] + [['明天把审图报告提交给项目组', '后天跟进反馈']]
+        self.assertEqual(json.loads(web), expected)
+        for row, quotes in zip(rows, expected):
+            tasks = analyze([row], row['p'], row['day'])['tasks']
+            self.assertCountEqual([t['source']['quote'] for t in tasks if not t['done']], quotes)
+
     def test_submission_context(self):
         """A later note may update only the uniquely identified, same-project task."""
         pending = [

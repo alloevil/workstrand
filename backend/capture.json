@@ -222,7 +222,7 @@
         "object-verb"
       ]
     ],
-    "changeCue": "已(?:经)?(?:消除|提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前<verb>|延期至|改为|改到|调整至|推迟至|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|(?:moved|postponed|rescheduled)(?= (?:to|until|for) )|reopened|cancell?ed|reviewed|tested|called|finished)\\b|提交了|交了|交上去了|被退回|已退回|退回重做|sent back|returned for revision|已收到|已催办|已恢复|承诺|\\b(?:received|followed up|resumed|promised)\\b|\\b(?:available|ready)\\b|已验收通过|已退回|\\b(?:accepted|rejected)\\b|开始推进|in progress|仍不足|仍未到位|still missing|收到了|说.{0,16}(?:发我|给我)|延到|\\b(?:got .+ from|moved it to)\\b|已(?:经)?于(?:今[天日]|昨[天日])(?:早上|上午|中午|下午|晚上)?提交|提交给",
+    "changeCue": "已(?:经)?(?:消除|提交|完成|解决|发送|交付|取消|解除|补齐|联系|整理|审核|复测|复核|检查|通知|确认)|提前<verb>|延期至|改为|改到|调整至|推迟至|推迟到|重新开启|重新打开|\\b(?:completed|submitted|resolved|sent|checked|delivered|(?:moved|postponed|rescheduled)(?= (?:to|until|for) )|reopened|cancell?ed|reviewed|tested|called|finished)\\b|提交了|交了|交上去了|被退回|已退回|退回重做|sent back|returned for revision|已收到|已催办|已恢复|承诺|\\b(?:received|followed up|resumed|promised)\\b|\\b(?:available|ready)\\b|已验收通过|已退回|\\b(?:accepted|rejected)\\b|开始推进|in progress|仍不足|仍未到位|still missing|收到了|说.{0,16}(?:发我|给我)|延到|\\b(?:got .+ from|moved it to)\\b|已(?:经)?于(?:今[天日]|昨[天日])(?:早上|上午|中午|下午|晚上)?提交|我们?(?:已经|已)把[^，,：:]{2,80}提交给",
     "qualification": {
       "denied": "不属实|不实|误报|并非|否认|有误|错误|没有这回事|辟谣|谣言|并未|从未|尚未|还没|未曾|没有|\\b(?:not|false|denied|incorrect|never|hasn.t|didn.t|wasn.t)\\b",
       "reported": "听说|据说|传闻|据传|传言|听闻|据称|转述|有人说|\\b(?:reportedly|allegedly|rumou?rs?|i heard|supposedly)\\b",
