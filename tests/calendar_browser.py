@@ -88,7 +88,36 @@ def travel(browser,app):
         ctx.close()
 
 
+def planned_tasks(browser,app,collect):
+    ctx=browser.new_context(locale='zh-CN',timezone_id='Asia/Shanghai')
+    try:
+        p=ctx.new_page()
+        p.clock.set_fixed_time('2026-12-31T02:00:00Z')
+        p.goto(app.resolve().as_uri())
+        forward=p.get_by_role('button',name='下一时段',exact=True)
+        back=p.get_by_role('button',name='上一时段',exact=True)
+        tasks=p.locator('.deskRail .quickTask')
+        box=p.locator('#note')
+        forward.click()
+        box.fill('#Tango 活动准备。\n待办：订咖啡')
+        box.press('Control+Enter')
+        expect(box).to_have_value('')
+        expect(p.locator('.entry')).to_have_count(1)
+        expect(tasks).to_have_count(1)
+        expect(tasks).to_contain_text('订咖啡')
+        back.click()
+        expect(tasks).to_have_count(0)
+        forward.click()
+        tasks.get_by_role('checkbox').click()
+        expect(tasks).to_have_count(0)
+        if collect:
+            collect(p)
+    finally:
+        ctx.close()
+
+
 def run(browser,app=Path('dist/index.html'),collect=None):
+    planned_tasks(browser,app,collect)
     if browser.browser_type.name=='chromium':
         travel(browser,app)
     from functools import partial
