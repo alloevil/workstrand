@@ -211,6 +211,114 @@ class TaskJudgment(unittest.TestCase):
         self.assertEqual(evaluate(), dict(mode='offline-contract',checked=48,wrong=[],errors=[]))
         self.assertFalse(self.task([self.a,dict(self.b,knowledge=dict(taskUpdates='bad'))])['done'])
 
+    def test_recover_only_independently_confirmed_omissions(self):
+        from backend import task_judgment as judge
+        from tests import work_eval as ws
+        # An ongoing task is present too. Neither answer nor label may reach another pass.
+        for case in ws.reopen_cases()[:6:2]:
+            rows, pool, uid = ws.scenario(case)
+            first = '{"summary":"private first summary","taskUpdates":[]}'
+            proposal = ws.scripted(case, uid)
+            empty = '{"taskUpdates":[]}'
+            with patch.object(s, 'chat', side_effect=[first, proposal, proposal, empty]) as chat:
+                rows[-1]['knowledge'] = s.extract(rows[-1], pool)
+            prompts, inputs = zip(*(call.args for call in chat.call_args_list))
+            self.assertEqual(len(set(prompts)), 4)
+            self.assertEqual(len(set(inputs)), 1)
+            self.assertIn(judge.REOPEN, prompts[1])
+            self.assertIn(judge.REOPEN, prompts[2])
+            self.assertIn(judge.ACTIVE, prompts[3])
+            self.assertNotIn('private first summary', str(chat.call_args_list[1:]))
+            self.assertEqual(set(json.loads(inputs[0])), {'record','date','project','tasks'})
+            self.assertEqual(ws.states(rows), [[False,'reopened',''], [False,'',''], [False,'','']])
+            ws.parity([(case.key,rows,ws.states(rows))])
+            for answer in [empty, '{}', 'invalid', TimeoutError(), '{"taskUpdates":null}']:
+                with patch.object(s, 'chat', side_effect=[first, proposal, answer]), \
+                        self.assertRaises((ValueError, TimeoutError)):
+                    s.extract(rows[-1], pool)
+
+    def test_mixed_changes_and_conflicting_evidence(self):
+        from tests import work_eval as ws
+        case = ws.reopen_cases()[0]
+        rows, pool, uid = ws.scenario(case)
+        other = next(t['workId'] for t in pool if not t['done'])
+        source = rows[-1]
+        source['body'] += ' Address verified.'
+        reopen = dict(action='reopened', workId=uid, quote=case.message)
+        finish = dict(action='completed', workId=other, quote='Address verified.')
+
+        def reply(*changes):
+            return json.dumps(dict(summary='ok', taskUpdates=changes))
+
+        for first, reviews in [
+            (reply(), [reply(reopen),reply(reopen),reply(finish),reply(finish)]),
+            (reply(finish), [reply(reopen),reply(reopen),reply(finish)]),
+            (reply(reopen), [reply(reopen),reply(finish),reply(finish)]),
+            (reply(finish,reopen), [reply(reopen),reply(finish)]),
+        ]:
+            with patch.object(s, 'chat', side_effect=[first,*reviews]) as chat:
+                data = s.extract(source, pool)
+            self.assertEqual(chat.call_count, 1+len(reviews))
+            self.assertCountEqual(data['taskUpdates'], [dict(reopen,version=1),dict(finish,version=1)])
+
+        for answers in [
+            [reply(reopen), reply()],
+            [reply(finish), reply(finish)],  # out of scope in closed review
+            [reply(), reply(reopen), reply(reopen), reply(reopen)],
+            [reply(), reply(reopen), reply(reopen), TimeoutError()],
+            [reply(), reply(reopen), reply(dict(reopen,quote='invented'))],
+            [reply(), reply(reopen), reply(reopen), reply(finish), reply(dict(finish, action='cancelled'))],
+        ]:
+            with patch.object(s, 'chat', side_effect=answers), self.assertRaises((ValueError, TimeoutError)):
+                s.extract(source, pool)
+
+    def test_unreadable_reopen_review_has_one_blind_replacement(self):
+        from tests import work_eval as ws
+        case = next(c for c in ws.reopen_cases() if c.key == '089-4')
+        rows, pool, uid = ws.scenario(case)
+        first = ws.scripted(case, uid)
+        empty = '{"summary":"nothing","taskUpdates":[]}'
+        unreadable = '{"taskUpdates":[{"workId":"private-fragment'
+        with patch.object(s, 'chat', side_effect=[first, unreadable, first, empty]) as model:
+            result = s.extract(rows[-1], pool)
+        self.assertEqual(result['taskUpdates'][0]['action'], 'reopened')
+        self.assertEqual(model.call_count, 4)
+        self.assertEqual(model.call_args_list[1].args[1], model.call_args_list[2].args[1])
+        self.assertNotEqual(model.call_args_list[1].args[0], model.call_args_list[2].args[0])
+        self.assertNotIn('private-fragment', str(model.call_args_list[2:]))
+
+        for answers in [
+            [first, unreadable, unreadable], [first, unreadable, empty],
+            [first, unreadable, TimeoutError()], [empty, unreadable],
+            [first, TimeoutError()], [first, '{}'], [first, empty],
+            [first, '{"taskUpdates":[],"taskUpdates":[]}'],
+            [first, json.JSONDecodeError('transport', '', 0)],
+        ]:
+            with patch.object(s, 'chat', side_effect=answers) as model, \
+                    self.assertRaises((ValueError, TimeoutError)):
+                s.extract(rows[-1], pool)
+            self.assertEqual(model.call_count, len(answers))
+
+    def test_empty_review_and_partial_miss_within_one_scope(self):
+        from backend.task_judgment import candidates
+        tasks = candidates(self.b, [self.a, dict(self.a, id='x', title='明天校对附件')])
+        other = next(t['workId'] for t in tasks if t['workId'] != self.uid)
+        source = dict(self.b, body='附件改到明天校对')
+        move = dict(action='rescheduled', workId=other, quote=source['body'], when='2026-12-07')
+        first = json.dumps(dict(summary='ok', taskUpdates=[self.change]))
+        full = json.dumps(dict(taskUpdates=[self.change, move]))
+        with patch.object(s, 'chat', side_effect=[first, full, full]):
+            self.assertEqual(len(s.extract(source, tasks)['taskUpdates']), 2)
+        for final in [first, json.dumps(dict(taskUpdates=[self.change,dict(move,when='2026-12-08')]))]:
+            with patch.object(s, 'chat', side_effect=[first, full, final]), self.assertRaises(ValueError):
+                s.extract(source,tasks)
+        empty = '{"summary":"ok","taskUpdates":[]}'
+        with patch.object(s, 'chat', return_value=empty) as model:
+            self.assertNotIn('taskUpdates', s.extract(self.b, tasks))
+            self.assertEqual(model.call_count, 2)
+            self.assertNotIn('taskUpdates', s.extract(self.b, []))
+            self.assertEqual(model.call_count, 3)
+
     def test_worker_stale_result_and_restart(self):
         a,b = self.a,self.b
         late = threading.Event()
@@ -264,6 +372,63 @@ class TaskJudgment(unittest.TestCase):
 
 
 class EvaluationControls(unittest.TestCase):
+    def test_reopen_controls_measure_false_positives_and_misses(self):
+        from backend.task_judgment import ACTIVE
+        from tests import work_eval as ws
+        from dataclasses import replace
+        cases = ws.reopen_cases()
+        self.assertEqual(len(cases), 50)
+        self.assertEqual({c.key for c in cases[:6:2]}, {'096-4', '083-4', '089-4'})
+        for target, control in zip(cases[::2], cases[1::2]):
+            self.assertEqual(ws.scenario(target)[1:], ws.scenario(control)[1:])
+            self.assertTrue(control.closed_control)
+
+        target, control = cases[:2]
+        false_positive = ws.scripted(replace(control, action='reopened'), ws.scenario(control)[2])
+        empty = '{"summary":"ok","taskUpdates":[]}'
+
+        def wrong(instruction, raw):
+            if ACTIVE in instruction or json.loads(raw)['record'].strip() == target.message:
+                return empty
+            return false_positive
+
+        failed = ws.evaluate([target, control], wrong)
+        self.assertEqual(failed['exact_matches'], 0)
+        self.assertEqual(failed['missed_reopens'], 1)
+        self.assertEqual(failed['reopen_recall'], 0)
+        self.assertEqual(failed['false_reopens'], 1)
+        self.assertEqual(failed['false_reopen_rate'], 1)
+        self.assertIsNone(failed['false_closure_rate'])
+        self.assertIsNone(failed['completion_precision'])
+        invalid = ws.evaluate([control], lambda *_: 'bad response')
+        self.assertEqual(invalid['errors'], 1)
+        self.assertEqual(invalid['exact_matches'], 0)
+
+    def test_reopen_cli_blind_review_and_request_limit(self):
+        import io
+        from contextlib import redirect_stdout
+        from tests import evaluate, work_eval
+        case, control = work_eval.reopen_cases()[:2]
+        proposal = work_eval.scripted(case, work_eval.scenario(case)[2])
+        empty = '{"summary":"ok","taskUpdates":[]}'
+        with patch.object(evaluate, 'Remote') as factory, redirect_stdout(io.StringIO()) as out:
+            remote = factory.return_value
+            remote.calls = 7
+            remote.side_effect = [empty, proposal, proposal, empty, empty, empty, empty]
+            evaluate.main(['--live', '--suite', 'reopen', '--limit', '2'])
+            report = json.loads(out.getvalue())
+        self.assertEqual(factory.call_args.args[2], 10)
+        self.assertEqual(report['next_offset'], 2)
+        self.assertEqual(report['total'], 50)
+        self.assertIsNone(report['split'])
+        self.assertEqual(report['result']['exact_matches'], 2)
+        self.assertEqual(remote.call_count, 7)
+        for call in remote.call_args_list:
+            wire = json.loads(call.args[1])
+            self.assertEqual(set(wire), {'record','project','date','tasks'})
+            self.assertIn(wire['record'].strip(), (case.message, control.message))
+            self.assertEqual(wire['tasks'], work_eval.scenario(case)[1])
+
     def test_deliberately_bad_predictions(self):
         from tests import work_eval as ws, claim_eval
         cases = ws.corpus('dev')

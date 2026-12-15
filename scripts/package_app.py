@@ -152,6 +152,7 @@ entries = [
     'tests/review_fixture.py',
     'tests/work_eval.py',
     'tests/benchmark/work.tsv',
+    'tests/benchmark/reopen.tsv',
     'tests/claim_eval.py',
     'tests/evaluate.py',
     'tests/longitudinal.py',

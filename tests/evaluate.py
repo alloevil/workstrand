@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import server
 # Keep a direct reference to the HTTP transport. The evaluator replaces
-# server.chat while exercising both calls made by server.extract.
+# server.chat while exercising extraction and independent reviews.
 from server import chat as request_chat
 from tests import claim_eval, work_eval
 
@@ -61,18 +61,21 @@ def offline():
     assert not {c.domain for c in dev}.intersection(c.domain for c in holdout)
     assert set(dev+holdout) == set(work_eval.corpus())
     tasks = work_eval.evaluate(dev+holdout)
+    reopen = work_eval.evaluate(work_eval.reopen_cases())
     claims = claim_eval.evaluate(claim_eval.examples())
     assert tasks['exact_matches'] == 525, tasks['failures'][:5]
+    assert reopen['exact_matches'] == 50 and reopen['closed_controls'] == 25
+    assert reopen['reopen_recall'] == 1 and reopen['false_reopen_rate'] == 0
     assert claims['passed'], claims
     print(json.dumps(dict(mode='scripted-contract', live_model_measured=False,
-                          tasks=tasks, unchanged_without_inference=525, claims=claims)))
+                          tasks=tasks, unchanged_without_inference=525, reopen=reopen, claims=claims)))
     return tasks, claims
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live', action='store_true')
-    parser.add_argument('--suite', choices=('tasks', 'claims'), default='tasks')
+    parser.add_argument('--suite', choices=('tasks', 'reopen', 'claims'), default='tasks')
     parser.add_argument('--split', choices=('dev', 'holdout', 'all'), default='dev')
     parser.add_argument('--start', type=int, default=0, help='Zero-based case or claim batch offset')
     parser.add_argument('--limit', type=int, default=5, help='Cases or claim batches')
@@ -81,20 +84,24 @@ def main(argv=None):
     if not args.live:
         offline()
         return
-    tasks = args.suite == 'tasks'
-    data = work_eval.corpus(args.split) if tasks else claim_eval.examples()
+    tasks = args.suite != 'claims'
+    if args.suite == 'reopen':
+        data = work_eval.reopen_cases()
+    else:
+        data = work_eval.corpus(args.split) if tasks else claim_eval.examples()
     if not (0 <= args.start < len(data) and 1 <= args.limit <= len(data) and 1 <= args.rpm <= 60):
         parser.error('Invalid start, limit or request rate for the selected suite')
     subset = data[args.start:args.start+args.limit]
     try:
-        remote = Remote(os.environ, args.rpm, len(subset)*(2 if tasks else 1))
+        budget = sum(5 if c.starts_done else 3 for c in subset) if tasks else len(subset)
+        remote = Remote(os.environ, args.rpm, budget)
     except ValueError as exc:
         parser.error(str(exc))
     try:
         result = work_eval.evaluate(subset, remote) if tasks else claim_eval.evaluate(subset, remote)
     except RuntimeError as exc:
         raise SystemExit(f'Aborted after {remote.calls} request(s) ({exc}). No score.') from None
-    print(json.dumps(dict(mode='live', suite=args.suite, split=args.split if tasks else None,
+    print(json.dumps(dict(mode='live', suite=args.suite, split=args.split if args.suite == 'tasks' else None,
                           start=args.start, next_offset=args.start+len(subset), total=len(data),
                           calls=remote.calls, result=result)))
     if result.get('failures') or result.get('passed') is False:
