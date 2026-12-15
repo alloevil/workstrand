@@ -16,6 +16,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m tests.unit_gate tests.test_integrity
+        env:
+          WS_SEED: ${{ github.run_number }}
       - run: node tests/endurance.js
         env:
           WS_SEED: ${{ github.run_number }}

@@ -69,7 +69,7 @@ for (const lang of ['zh','en']) {
  const fill=script.slice(script.indexOf('function fillExample()'),script.indexOf('function follow(id)'))
  const guess=script.slice(script.indexOf('function guess(t)'),script.indexOf('function pendingTasks'))
  const ctx={makeEventEngine,workstrandCapture:require('../backend/capture.json'),draft:'',project:'',linked:'',projects:()=>[],word:(zh,en)=>lang==='zh'?zh:en,
-  $:()=>({focus(){},dispatchEvent(){}}),remember(){},Event:class {}}
+  $:()=>({focus(){},dispatchEvent(){}}),remember(){},syncDay(){},Event:class {}}
  vm.runInNewContext(fs.readFileSync('src/ontology.js','utf8')+'\n'+guess+fill,ctx)
  ctx.fillExample()
  assert.equal(ctx.guess(ctx.draft),lang==='zh'?'网站改版':'Redesign')

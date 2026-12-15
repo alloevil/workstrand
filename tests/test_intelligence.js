@@ -66,7 +66,7 @@ for(const lang of ['en','zh']){
  practice=false;refreshIndex()
  assert.equal(knowledge.pages.length,0)
  assert.equal(knowledge.tasks.length,0)
- `,{assert,english:lang==='en',uiLocale:lang,location:{},innerWidth:1200,document:{addEventListener(){},getElementById:id=>els[id]??={},querySelector:()=>({})},setInterval(){},heading:{},center:{},rail:{style:{}}})
+ `,{assert,english:lang==='en',uiLocale:lang,location:{},innerWidth:1200,window:new EventTarget(),document:{addEventListener(){},getElementById:id=>els[id]??={},querySelector:()=>({})},setInterval(){},heading:{},center:{},rail:{style:{}}})
  console.log(lang,'Wiki + briefing OK')
 }
 const {webcrypto}=require('node:crypto')

@@ -115,3 +115,36 @@ python -m tests.browser_qa --engine chromium --seed 1214 --steps 60
 - 在同一 Chromium 环境比较 #16 和候选演示的工作台、每日简报、项目总览及产品进度。沿用上文的像素阈值，截图与负载数据在 dist/upgrade。预期界面变化需复核前后截图，在后续提交中将 BASELINE 更新为已审核、能从 Git 历史取到的提交。不要因失败直接放宽阈值。
 - `node tests/schedules.js` 用打包代码检查两窗口各自打开、申请锁和提交的 20 种交错顺序，组合编辑、删除、恢复共 180 例。每次持久化写入后从副本重新加载，检查旧回收站与新格式的一致性。这是有界检查，未穷尽浏览器调度方式。
 - 离线草稿检查使用临时 SQLite 和模拟模型，核对范围外资料、错误引文、混合来源及推理中途编辑后的结果。它只能说明数据范围及引用校验行为，不能证明结论语义正确。真实模型、真机触控和长时间连续使用仍需单独验收。
+
+## 持续质量检查
+
+### 每个 PR
+
+- 浏览器在每步操作完成后才记录动作、对象和下载的记录。汇总程序按随机种子单独重算动作、正文、删除与恢复顺序，并核对每条记录的 ID。空操作、重复刷新冒充完整流程、错误正文、丢失或重复 ID 均应失败。演示检查还会核对导航顺序。负例在 tests/test_guards.py 和 tests/evidence.py。
+- 参与功能地图的 Node 断言套件通过 tests/assert_gate.cjs 统计实际执行的严格断言。静态检查拒绝单独用常量、同一表达式自比等常见占位写法。Python 单元测试从 tests.unit_gate 启动。仅标准依赖环境中的 Plus 测试、非 Linux 平台的两个 HermiT 用例允许跳过。Linux 运行 HermiT，安装增强依赖后重跑 Plus。简单计数与静态检查不能判断每个断言的业务含义。
+- Chromium、WebKit 和 Firefox 模拟跨年、闰日、夏令时切换、唤醒、跨日输入、预存草稿、模板、弹窗打断及历史日期。Chromium 还会在同一标签页从上海时区切换到洛杉矶。午夜前已经开始的草稿保留记录日期。空白编辑器跟随当天，若当天已有草稿，首次输入会追加到已有内容。
+- 日期属性测试每轮生成 1,200 个有效和异常样本，比较打包的 JavaScript 与 Python 的结果，包含历史版本、提醒、核对和证据。每日任务用运行编号换种子。SQLite 检查以页数限制触发 SQLITE_FULL，用子进程在迁移期间退出，核对重启后的记录、日志、版本与备份。这些实验不能模拟设备的所有断电和磁盘故障。
+- 独立验收使用 Windows 作业上传的标准 ZIP，在 Linux 的 Chromium 中只通过界面和下载文件验证。两个隔离的浏览器配置之间迁移记录及后续关联。截断和篡改密文不得覆盖目标工作区。此用例不导入产品代码和其他测试的操作助手。
+- 跨版本视觉检查以 #17 为基准，在 Chromium 的 1366 × 900 视口对全部 10 个页面和 17 个弹窗各取一个固定状态，遍历 8 种语言和两类主题，合计 432 对。通过程序打开的弹窗只计视觉检查，交互检查仍由真实按钮流程负责。窄屏另有页面检查。比较清单和差异截图见 dist/visual。
+- 变异检查只修改临时副本，按拦截数除以注入数计算得分。当前 27 个定向变异必须全部触发预期测试中的断言，包括日期、跨项目归属、存储迁移、并发和 AI 引用。编译失败或环境错误不计作检出。
+- tests/ai_eval.py 包含 8 组中英文标准结论、逐字证据和反例，分别计算遗漏、来源错配、标准集不支持的结论、引文准确率、精确率和召回率。使用合成响应验证引用过滤与评测器。真实引文可能被配上错误结论，因此不能用引用通过率推断真实模型正确率。没有接入外部模型。
+
+### 增量覆盖率
+
+PR 按目标分支 SHA 对比，推送按前一提交对比，新分支按 origin/main 对比。对 src 下 JS、TS、TSX、shell.html 内联脚本和根目录及 backend 的 Python 业务代码逐文件要求变更可执行行覆盖率至少 90%。打包生成的 ui.bundle.js 不重复计算。JS 以 Istanbul 语句起始行计，同一行任一语句未执行即算漏测。Python 使用 coverage.py。当前六个核心函数 validate_days、update、syncDay、writeDraft、unchanged、writeBrowserRows 各自要求分支覆盖率至少 95%。这些数值只反映指定的覆盖率作业，不能作为全库总覆盖率。注入计数器的页面只写入 dist/quality，不参与打包。
+
+在 Linux 完整检出仓库，执行前文构建和浏览器安装步骤后，以下命令可复查。BASE_SHA 设为待比较的基准提交。HermiT 用例另需 Java 和 owlready2。流水线的精确参数见 Workstrand tests。
+
+```sh
+npm ci --prefix tests/instrument --ignore-scripts
+python -m pip install coverage==7.10.7
+python -m tests.unit_gate tests.test_guards tests.test_integrity
+python -m tests.ai_eval
+python -m tests.calendar_browser chromium
+python -I tests/accept_release.py
+python -m tests.visual_matrix
+mkdir -p dist/quality
+python -m coverage run --data-file=dist/quality/.coverage --branch --source=. -m tests.unit_gate tests.test_integrity tests.test_capture tests.test_reliability tests.test_desk tests.test_upgrade tests.test_ontology tests.test_v14
+python -m coverage json --data-file=dist/quality/.coverage -o dist/quality/python.json --omit='node_modules/*,tests/*,scripts/*'
+python -m tests.diff_gate "$BASE_SHA"
+```

@@ -37,6 +37,7 @@ def check(p,live,ids):
     assert {x['title']:x['body'] for x in rows}==live
     for x in rows:
         assert ids.setdefault(x['title'],x['id'])==x['id']
+    return [[x['title'],x['body'],x['id']] for x in rows]
 
 
 def exercise(p,rng,n,log):
@@ -52,7 +53,6 @@ def exercise(p,rng,n,log):
             title=f'#QA item-{i:03d}'
         elif op=='restore':
             title=trash[-1][0]
-        log.append([op,title])
         box=p.locator('#note')
         if op=='add':
             live[title]='合成内容 '+str(i)
@@ -101,7 +101,7 @@ def exercise(p,rng,n,log):
             if op=='draft':
                 expect(box).to_have_value('未提交 '+str(i))
                 box.fill('')
-        check(p,live,ids)
+        log.append([op,title,check(p,live,ids)])
     p.reload()
     expect(p.locator('#note')).to_be_visible()
     check(p,live,ids)

@@ -1,5 +1,6 @@
 """Fail on product entry drift. A test association alone is not execution proof."""
 import ast
+import random
 import re
 import sys
 from pathlib import Path
@@ -72,13 +73,76 @@ def targets():
 def has_assertion(target,source):
     file,_,symbol=target.partition('#')
     if not symbol:
-        return bool(re.search(r'^\s*assert(?:\.\w+)?\(',source,re.M))
+        # A static sanity check backed by real strict-assert counters in CI.
+        for expr in re.findall(r'^\s*assert(?:\.\w+)?\((.+)\)\s*;?\s*$',source,re.M):
+            first,_,rest=expr.partition(',')
+            if first.strip()==rest.strip():
+                continue
+            bare=re.sub(r"""(['"`]).*?\1|\b(?:true|false|null|undefined|NaN)\b""",'',first)
+            if re.search(r'[a-zA-Z_$]',bare):
+                return True
+        return False
     funcs=[f for f in ast.walk(ast.parse(source)) if isinstance(f,(ast.FunctionDef,ast.AsyncFunctionDef))
            and f.name==symbol]
     if len(funcs)!=1:
         return False
-    return any(isinstance(n,ast.Assert) or isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute)
-               and n.func.attr.startswith(('assert','to_','not_to_')) for n in ast.walk(funcs[0]))
+    for n in ast.walk(funcs[0]):
+        if isinstance(n,ast.Assert):
+            expr=n.test
+            if isinstance(expr,ast.Compare) and len(expr.ops)==1 and ast.dump(expr.left)==ast.dump(expr.comparators[0]):
+                continue
+        elif isinstance(n,ast.Call) and isinstance(n.func,ast.Attribute):
+            if n.func.attr.startswith(('to_','not_to_')) and isinstance(n.func.value,ast.Call):
+                return True
+            if not n.func.attr.startswith('assert') or not n.args:
+                continue
+            if len(n.args)>1 and ast.dump(n.args[0])==ast.dump(n.args[1]):
+                continue
+            expr=n.args[0]
+        else:
+            continue
+        if any(isinstance(item,(ast.Name,ast.Call)) for item in ast.walk(expr)):
+            return True
+    return False
+
+
+def replay(actions,seed,steps):
+    """Independently reconstruct each seed and compare downloaded notes per step."""
+    assert type(actions) is list and len(actions)==steps and steps>=9
+    rng=random.Random(seed)
+    live,deleted,ids={},{},{}
+    prefix='add add edit cancel delete restore draft reload search'.split()
+    for i,item in enumerate(actions):
+        choices=['add','draft','reload']
+        if deleted:
+            choices.append('restore')
+        if live:
+            choices.extend(['edit','delete','cancel','search'])
+        op=prefix[i] if i<len(prefix) else rng.choice(choices)
+        key=rng.choice(sorted(live)) if live else ''
+        if op=='add':
+            key=f'#QA item-{i:03d}'
+            live[key]='合成内容 '+str(i)
+        elif op=='delete':
+            deleted[key]=live.pop(key)
+            if len(deleted)>30:
+                del deleted[next(iter(deleted))]
+        elif op=='restore':
+            key,live_body=deleted.popitem()
+            live[key]=live_body
+        elif op=='edit':
+            live[key]=f'变更 {i} 中文 🧪'
+        assert isinstance(item,list) and len(item)==3 and item[:2]==[op,key],(i,op,key)
+        rows=item[2]
+        assert isinstance(rows,list) and len(rows)==len(live)
+        seen=set()
+        for row in rows:
+            assert isinstance(row,list) and len(row)==3 and all(isinstance(v,str) for v in row)
+            title,body,uid=row
+            assert title in live and title not in seen and body==live[title] and uid
+            seen.add(title)
+            assert ids.setdefault(title,uid)==uid
+        assert len(set(ids.values()))==len(ids)
 
 
 def mapping(doc):
@@ -106,9 +170,16 @@ def validate_browser(report,engine,seed,steps,published=False):
     expected=[(width,k,names['page.'+k][0]) for width in (1366,390) for k in pages]
     assert [tuple(x) for x in report['pages']]==expected,report['pages']
     assert len(report['demo'])==30
-    assert sorted(label for op,label in report['demo'] if op=='navigate')==sorted(x[2] for x in expected[:len(pages)])
+    order=[x[2] for x in expected[:len(pages)]]
+    random.Random(seed).shuffle(order)
+    for i,item in enumerate(report['demo']):
+        assert isinstance(item,list)
+        if i%3==0:
+            assert item==['navigate',order[i//3]]
+        else:
+            assert item==['escape'] or (len(item)==2 and item[0]=='click' and isinstance(item[1],str))
     if not published:
-        assert len(report['workspace'])==steps and steps>=9
+        replay(report['workspace'],seed,steps)
         assert report['dialogs']=={k:v.split() for k,v in SCENARIOS.items()},report['dialogs']
         assert set(entries()['dialog'])=={x for kinds in report['dialogs'].values() for x in kinds}
 

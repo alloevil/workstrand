@@ -1,0 +1,140 @@
+"""Compare page and modal layouts to the reviewed #17 build in the same engine."""
+import json
+import os
+from pathlib import Path
+import re
+import sys
+from playwright.sync_api import expect, sync_playwright
+from tests.coverage_map import entries, read
+from tests.upgrade_browser import old
+from tests.browser_qa import compare_pixels
+
+BASE='47b0181d85d7abdf84878ac308f0f63b4cb53bea'
+OUT=Path('dist/visual')
+# Render states are separate from the real click-and-export journeys.
+DIALOGS={
+    'brief':'prepare(x.id)',
+    'copy':"openDialog('copy',word('复制结果','Copy'),{text:x.title})",
+    'data':'manage()',
+    'dates':"repairDates({...x,day:'2025-02-29'},()=>{})",
+    'follow':'follow(x.id)',
+    'help':'help()',
+    'link':'linkDoc()',
+    'past':"openDialog('past',word('回看专题','Review topic'),{today,hint:x.p,read:async()=>[x]})",
+    'project':'createProject()',
+    'reports':"openDialog('reports',word('自动报告','Automatic reports'),{reports:[]})",
+    'review':"decisionForm(x.id,extract(x).items.findIndex(o=>o.k==='decision'))",
+    'search':'findOverlay()',
+    'setup':'modelDraft(true)',
+    'source':'trace(x.id)',
+    'synthesis':"openDialog('synthesis',word('AI 专题梳理','AI topic synthesis'),{rows:[x],scope:x.p})",
+    'template':"$('note').dispatchEvent(new KeyboardEvent('keydown',{key:'/',bubbles:true}))",
+    'vault':'secureDialog(false)',
+}
+
+
+def load(browser,lang,theme,content,errors):
+    p=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai',color_scheme=theme,
+                       viewport=dict(width=1366,height=900))
+    p.set_default_timeout(8000)
+    p.on('pageerror',lambda e:errors.append(str(e)))
+    p.clock.set_fixed_time('2026-12-14T02:00:00Z')
+    p.add_init_script(f"localStorage.setItem('workstrand.language',{json.dumps(lang)})")
+    p.route('**/*',lambda r:r.fulfill(content_type='text/html; charset=utf-8',body=content)
+            if r.request.url=='http://127.0.0.1:8895/' else r.abort())
+    p.goto('http://127.0.0.1:8895/')
+    expect(p.locator('#note')).to_be_visible()
+    assert p.evaluate('[WSLocale.selected,document.documentElement.dataset.theme]')==[lang,theme]
+    p.evaluate("""()=>{
+        data=sampleWorkspace().map(x=>({...x,demo:false}))
+        nav(0)
+        const original=openDialog
+        openDialog=function(type,...args){
+          window.shown=type
+          return original(type,...args)
+        }
+    }""")
+    return p
+
+
+def snapshot(p,kind,key):
+    if kind=='page':
+        p.evaluate('n=>nav(n)',int(key))
+        expect(p.locator('body')).to_have_attribute('data-page',key)
+        expect(p.locator('main')).not_to_be_empty()
+    else:
+        if key=='past':
+            # Past loads rows asynchronously. Avoid taking a first layout at
+            # the shorter empty state, then recentering when rows arrive.
+            p.evaluate("modal.style.display='none'")
+        p.evaluate("()=>{window.shown=null;const x=get('trial-a');"+DIALOGS[key]+"}")
+        expect(p.locator('#modal[open] h2')).not_to_be_empty()
+        assert p.evaluate('window.shown')==key
+        if key=='past':
+            expect(p.locator('#modal .audit')).to_have_count(1)
+            p.evaluate("""()=>{
+                modal.style.removeProperty('display')
+                modal.querySelector('button').focus()
+            }""")
+            expect(p.locator('#modal .audit')).to_be_visible()
+    p.evaluate("document.fonts.ready.then(()=>true)")
+    p.mouse.move(1,1)
+    shot=p.screenshot(animations='disabled',caret='hide')
+    if kind=='dialog':
+        p.evaluate("modal.close()")
+        expect(p.locator('#modal')).to_be_hidden()
+    return shot
+
+
+def compare(browser,lang,theme,baseline,candidate):
+    errors=[]
+    pages=[load(browser,lang,theme,content,errors) for content in (baseline,candidate)]
+    cases=[]
+    try:
+        for kind in ('page','dialog'):
+            if kind=='dialog':
+                for p in pages:
+                    p.evaluate('nav(0)')
+            for key in entries()[kind]:
+                label=f'{lang}-{theme}-{kind}-{key}'
+                shots=[snapshot(p,kind,key) for p in pages]
+                assert not errors,(label,errors)
+                if shots[0]!=shots[1]:
+                    for side,shot in zip(('base','candidate'),shots):
+                        (OUT/f'{label}-{side}.png').write_bytes(shot)
+                    ctx=browser.new_context()
+                    try:
+                        compare_pixels(ctx,shots)
+                    finally:
+                        ctx.close()
+                cases.append(label)
+    except Exception:
+        pages[1].screenshot(path=OUT/'failure.png')
+        print('Failed',label,errors)
+        raise
+    finally:
+        for p in pages:
+            p.context.close()
+    print(lang,theme,len(cases),'pixel comparisons passed',flush=True)
+    return cases
+
+
+if __name__=='__main__':
+    OUT.mkdir(parents=True,exist_ok=True)
+    assert set(entries()['dialog'])==DIALOGS.keys()
+    languages=re.findall(r"[{,]'?([a-zA-Z-]+)'?:",read('src/language.js').splitlines()[1])
+    assert len(set(languages))==len(languages)>=8
+    if 'VISUAL_SHARD' in os.environ:
+        shard=int(os.environ['VISUAL_SHARD'])
+        assert shard in (0,1)
+        languages=languages[shard::2]
+    baseline=old(BASE)
+    candidate=Path('dist/index.html').read_bytes()
+    passed=[]
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        for lang in sys.argv[1:] or languages:
+            for theme in ('light','dark'):
+                passed.extend(compare(browser,lang,theme,baseline,candidate))
+                (OUT/'comparisons.json').write_text(json.dumps(passed,indent=2))
+        browser.close()
