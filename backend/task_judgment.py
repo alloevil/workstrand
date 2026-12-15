@@ -93,12 +93,23 @@ def verify(chat, payload, changes, tasks, record):
         if not eligible:
             continue
 
-        def judge(instruction):
-            review = response(chat(instruction + scope + OUTPUT, payload))
+        def judge(raw):
+            review = response(raw)
             return validate(review.get('taskUpdates'), eligible, record)
 
         first = outcomes([c for c in changes if (c['action'] == 'reopened') == done])
-        reviewed = judge(REVIEW)
+        raw = chat(REVIEW + scope + OUTPUT, payload)
+        try:
+            reviewed = judge(raw)
+        except json.JSONDecodeError:
+            # Replace an unreadable reopening review only when extraction already
+            # provided a valid proposal. Never repair text or retry a disagreement.
+            if not done or not first:
+                raise
+            replacement = judge(chat(CONFIRM + scope + OUTPUT, payload))
+            if outcomes(replacement) != first:
+                raise ValueError('Unconfirmed reopening') from None
+            continue
         second = outcomes(reviewed)
         # Never override a conflicting or unconfirmed proposal from extraction.
         if not first.items() <= second.items():
@@ -106,7 +117,7 @@ def verify(chat, payload, changes, tasks, record):
         if second != first:
             # An omitted change has only one vote. Require independent corroboration
             # of the entire scope, including targets, actions and new deadlines.
-            if outcomes(judge(CONFIRM)) != second:
+            if outcomes(judge(chat(CONFIRM + scope + OUTPUT, payload))) != second:
                 raise ValueError('Unconfirmed task updates')
             accepted.extend(c for c in reviewed if c['workId'] not in first)
     return accepted

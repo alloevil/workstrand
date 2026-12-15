@@ -272,6 +272,33 @@ class TaskJudgment(unittest.TestCase):
             with patch.object(s, 'chat', side_effect=answers), self.assertRaises((ValueError, TimeoutError)):
                 s.extract(source, pool)
 
+    def test_unreadable_reopen_review_has_one_blind_replacement(self):
+        from tests import work_eval as ws
+        case = next(c for c in ws.reopen_cases() if c.key == '089-4')
+        rows, pool, uid = ws.scenario(case)
+        first = ws.scripted(case, uid)
+        empty = '{"summary":"nothing","taskUpdates":[]}'
+        unreadable = '{"taskUpdates":[{"workId":"private-fragment'
+        with patch.object(s, 'chat', side_effect=[first, unreadable, first, empty]) as model:
+            result = s.extract(rows[-1], pool)
+        self.assertEqual(result['taskUpdates'][0]['action'], 'reopened')
+        self.assertEqual(model.call_count, 4)
+        self.assertEqual(model.call_args_list[1].args[1], model.call_args_list[2].args[1])
+        self.assertNotEqual(model.call_args_list[1].args[0], model.call_args_list[2].args[0])
+        self.assertNotIn('private-fragment', str(model.call_args_list[2:]))
+
+        for answers in [
+            [first, unreadable, unreadable], [first, unreadable, empty],
+            [first, unreadable, TimeoutError()], [empty, unreadable],
+            [first, TimeoutError()], [first, '{}'], [first, empty],
+            [first, '{"taskUpdates":[],"taskUpdates":[]}'],
+            [first, json.JSONDecodeError('transport', '', 0)],
+        ]:
+            with patch.object(s, 'chat', side_effect=answers) as model, \
+                    self.assertRaises((ValueError, TimeoutError)):
+                s.extract(rows[-1], pool)
+            self.assertEqual(model.call_count, len(answers))
+
     def test_empty_review_and_partial_miss_within_one_scope(self):
         from backend.task_judgment import candidates
         tasks = candidates(self.b, [self.a, dict(self.a, id='x', title='明天校对附件')])
