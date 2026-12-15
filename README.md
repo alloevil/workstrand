@@ -65,6 +65,8 @@ In the browser, **Data** shows the approximate size of saved entries and trash. 
 
 Keep the database, snapshots and ordinary JSON backups private. They are unencrypted. [Optional AI features](docs/GUIDE.md#optional-integrations) send selected content to your configured endpoint. Automatic extraction and Wiki drafts are off by default.
 
+Generated summaries, agent answers and Wiki proposals with valid citations undergo a separate model review before display. This can add a request per nonempty batch. Review can still miss errors. Check the cited sources before acting. See [Evaluation](docs/EVALUATION.md) for the offline tests, 90-day history replay and optional synthetic API benchmarks.
+
 ## Explore further
 
 [Windows model setup](docs/GUIDE.md#windows-model-setup) · [Languages](docs/GUIDE.md#languages-and-impact) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) · [Report an issue](https://github.com/alloevil/workstrand/issues)

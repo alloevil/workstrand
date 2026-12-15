@@ -49,7 +49,9 @@ def drafts():
 
 def run():
     from tests.evaluate import offline
+    from tests import longitudinal
     offline()
+    longitudinal.run()
     drafts()
     for project,quote,fake in CASES:
         for proposals in [[quote,fake],[fake],[],[quote,quote]]:

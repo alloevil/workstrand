@@ -139,6 +139,7 @@ entries = [
     'src/workspace.css',
     'src/workspace.js',
     'docs/COVERAGE.md',
+    'docs/EVALUATION.md',
     # tests
     'tests/accept_release.py',
     'tests/test_guards.py',
@@ -153,6 +154,7 @@ entries = [
     'tests/benchmark/work.tsv',
     'tests/claim_eval.py',
     'tests/evaluate.py',
+    'tests/longitudinal.py',
     'tests/diff_gate.py',
     'tests/visual_matrix.py',
     'tests/instrument/build.cjs',

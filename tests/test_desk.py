@@ -262,5 +262,75 @@ class TaskJudgment(unittest.TestCase):
             self.assertFalse(self.task(result['rows'])['done'])
             self.assertNotIn('taskMode',result['rows'][1])
 
+
+class EvaluationControls(unittest.TestCase):
+    def test_deliberately_bad_predictions(self):
+        from tests import work_eval as ws, claim_eval
+        cases = ws.corpus('dev')
+        chosen = [next(c for c in cases if c.action == k)
+                  for k in ('unchanged', 'completed', 'rescheduled', 'cancelled', 'reopened')]
+        predictions = {}
+        for i, case in enumerate(chosen):
+            _, pool, uid = ws.scenario(case)
+            change = dict(workId=uid, quote=case.message, action='completed')
+            updates = [[change], [], [dict(change, action='rescheduled', when='2028-01-01')],
+                       [dict(change, workId=next(t['workId'] for t in pool if t['workId'] != uid))], []][i]
+            predictions[case.message] = json.dumps(dict(summary='test', taskUpdates=updates))
+
+        def chat(_, raw):
+            data = json.loads(raw)
+            self.assertEqual(set(data), {'record', 'date', 'project', 'tasks'})
+            return predictions[data['record'].strip()]
+
+        result = ws.evaluate(chosen, chat)
+        self.assertEqual(result['accuracy'], 0)
+        self.assertEqual(result['false_closure_rate'], .5)
+        self.assertEqual(result['wrong_task'], 1)
+        self.assertEqual(result['missed_completions'], 1)
+        self.assertEqual(result['errors'], 0)
+        malformed = ws.evaluate(chosen[:1], lambda *_: 'invalid')
+        self.assertEqual(malformed['errors'], 1)
+        self.assertEqual(malformed['exact_matches'], 0)
+        from tests.review_fixture import supported
+        batches = claim_eval.examples()
+        blind = claim_eval.evaluate(batches, lambda _, payload: supported(payload))
+        self.assertFalse(blind['passed'])
+        self.assertEqual(blind['precision'], 1/3)
+        self.assertEqual(blind['accepted']['misattributed'], 24)
+        silent = claim_eval.evaluate(batches, lambda *_: '{}')
+        self.assertEqual(silent['error_batches'], 6)
+        self.assertEqual(silent['missing'], 24)
+        self.assertFalse(silent['passed'])
+
+    def test_api_budget_and_isolation(self):
+        from tests.evaluate import Remote, NVIDIA
+        from unittest.mock import MagicMock
+        env = dict(NVIDIA_API_KEY='dummy', WS_EVAL_MODEL='fixture')
+        for extra in [dict(NVIDIA_API_KEY=''), dict(WS_EVAL_URL='http://example.invalid/chat/completions'),
+                      dict(WS_EVAL_URL='https://example.invalid/v1/chat/completions')]:
+            with self.assertRaises(ValueError):
+                Remote(dict(env, **extra), 2, 1)
+        remote = Remote(env, 2, 1)
+        remote.opener = MagicMock()
+        remote.opener.open.return_value.__enter__.return_value.read.return_value = (
+            b'{"choices":[{"message":{"content":"ok"}}]}')
+        with patch.object(s, 'opt', side_effect=AssertionError('app config used')):
+            self.assertEqual(remote('check', '{}'), 'ok')
+            with self.assertRaisesRegex(RuntimeError, 'budget'):
+                remote('check', '{}')
+        request = remote.opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, NVIDIA)
+        self.assertEqual(request.get_header('Authorization'), 'Bearer dummy')
+        self.assertNotIn(b'dummy', request.data)
+        self.assertEqual(remote.opener.open.call_count, 1)
+        remote = Remote(env, 2, 1)
+        remote.opener = MagicMock()
+        remote.opener.open.side_effect = TimeoutError('private details')
+        with self.assertRaisesRegex(RuntimeError, '^TimeoutError
+    unittest.main()
+):
+            remote('check', '{}')
+
+
 if __name__=='__main__':
     unittest.main()
