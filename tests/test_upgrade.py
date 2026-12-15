@@ -1,4 +1,5 @@
 import json,unittest,threading,tempfile,os,sys
+from tests.review_fixture import scripted, supported
 from pathlib import Path
 from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler,HTTPServer
@@ -51,10 +52,10 @@ class TestUpgrade(unittest.TestCase):
         self.assertNotIn('常见问题页',mem.record(x,{})['body'])
         s.update(dict(rows=[x,support],rev=0))
         result={'items':[dict(text='current',refs=[dict(id='n1',quote='常见问题页')])]}
-        with patch.object(s,'chat',return_value=mem.wire(result)) as call:
+        with patch.object(s,'chat',side_effect=scripted(lambda *_:mem.wire(result))) as call:
             intel.run_digest(s)
             intel.run_digest(s)
-            self.assertEqual(call.call_count,1)
+            self.assertEqual(call.call_count,2)
             self.assertTrue(s.dispatch('/reports',{})['reports'][0]['current'])
             s.update(dict(rows=[x],rev=1))
             self.assertFalse(s.dispatch('/reports',{})['reports'][0]['current'])
@@ -117,6 +118,58 @@ class TestUpgrade(unittest.TestCase):
             for call in chat.call_args_list:
                 self.assertNotIn('决定先试常见问题页',call.args[1])
                 self.assertNotIn('n2',call.args[1])
+    def test_check_references_then_review(self):
+        source = dict(id='e1', title='Test', body='A: 3 items, not 5.', _bindings={'secret': 'private'})
+        refs = [dict(id='e1', quote='3 items')]
+        one = dict(text='A has three items', refs=refs)
+        two = dict(text='A has five items', refs=refs)
+        three = dict(text='B is done', refs=refs)
+        raw = mem.wire(dict(items=[one, two, three, dict(text='extra', refs=[dict(id='e1', quote='fake')])]))
+        votes = [dict(index=2, verdict='insufficient'), dict(index=0, verdict='supported'),
+                 dict(index=1, verdict='contradicted')]
+        self.assertEqual(len(intel.verify(raw, [source])['items']), 3)
+        with patch.object(s, 'chat', return_value=mem.wire(dict(verdicts=votes))) as chat:
+            self.assertEqual(intel.review(s, raw, [source]), dict(items=[one], omitted=3))
+            instruction, payload = chat.call_args.args
+            self.assertEqual(instruction, intel.REVIEW)
+            self.assertNotIn('private', payload)
+            self.assertNotIn('fake', payload)
+            self.assertEqual([v['index'] for v in json.loads(payload)['claims']], [0, 1, 2])
+            for bad in [None, [], votes[:-1], votes+[votes[0]], votes[:2]+[votes[0]],
+                        votes[:2]+[{}], votes[:2]+[dict(votes[-1], text='rewrite')]] + [
+                            votes[:2]+[dict(votes[-1], **change)] for change in (
+                                dict(index=True), dict(index=-1), dict(index=3), dict(verdict='maybe'))]:
+                chat.return_value = mem.wire(dict(verdicts=bad))
+                with self.assertRaises(ValueError):
+                    intel.review(s, raw, [source])
+            for chat.return_value in ['{}', '[]', '{"verdicts":[],"verdicts":[]}', 'not JSON']:
+                with self.assertRaises(ValueError):
+                    intel.review(s, raw, [source])
+            chat.reset_mock()
+            with self.assertRaises(ValueError):
+                intel.review(s, raw, [dict(source, title='x'*49000)])
+            with self.assertRaises(ValueError):
+                intel.review(s, '{"items":[],"items":[]}', [source])
+            intel.review(s, '{"items":[]}', [source])
+            chat.assert_not_called()
+        with patch.object(s, 'chat', side_effect=TimeoutError()), self.assertRaises(TimeoutError):
+            intel.review(s, raw, [source])
+
+    def test_agent_preview_withholds_tail_metadata(self):
+        text = '决定只做内部评审'
+        row = dict(entry(1), body='x'*1600+'。'+text, closed=[text],
+                   decisions=[dict(version=1, state='confirmed', quote=text)])
+        s.update(dict(rows=[row], rev=0))
+        self.settings.update(MODEL_URL='mock', MODEL_NAME='test')
+        answer = mem.wire(dict(items=[dict(text='评审',refs=[dict(id='n1',quote='评审')])]))
+        with patch.object(s, 'chat', side_effect=[answer, TimeoutError()]) as chat:
+            result = intel.agent(s,dict(q='文章', project='FAQ', use=True))
+            self.assertEqual(result['items'], [])
+            self.assertEqual(chat.call_count, 2)
+            for request in chat.call_args_list:
+                self.assertNotIn(text, request.args[1])
+            self.assertNotIn(text, mem.wire(result))
+
     def test_fusion(self):
         rows=[mem.record(entry(i)) for i in range(41)]
         def response(instruction,payload):
@@ -126,10 +179,10 @@ class TestUpgrade(unittest.TestCase):
             k=data['records'][0]['id']
             texts=['常见问题页试点','状态甲'] if k=='n0' else ['试验常见问题页','状态乙']
             return mem.wire(dict(items=[dict(text=t,refs=[dict(id=k,quote='常见问题页')]) for t in texts]))
-        with patch.object(s,'chat',side_effect=response) as chat:
+        with patch.object(s,'chat',side_effect=scripted(response)) as chat:
             result=intel.summarize(s,rows,'knowledge','FAQ','zh',True)
             self.assertEqual(result,intel.summarize(s,rows,'knowledge','FAQ','zh',True))
-            self.assertEqual(chat.call_count,3)
+            self.assertEqual(chat.call_count,5)
             self.assertEqual(result['fusion'],dict(status='done',merged=1,conflicts=1))
             a,b,c=result['items']
             self.assertEqual([r['id'] for r in a['refs']],['n0','n40'])
@@ -137,7 +190,7 @@ class TestUpgrade(unittest.TestCase):
             self.assertEqual(b['conflict'],c['conflict'])
             self.settings.update(SEMANTIC_FUSION=False)
             self.assertEqual(len(intel.summarize(s,rows,'knowledge','FAQ','zh',True)['items']),4)
-            self.assertEqual(chat.call_count,3)
+            self.assertEqual(chat.call_count,5)
     def test_failed_reconciliation(self):
         from backend.fusion import reconcile
         records=[mem.record(entry(i)) for i in range(3)]
@@ -251,7 +304,7 @@ class TestUpgrade(unittest.TestCase):
                     return '{"groups":[{"kind":"equivalent","ids":[1,0]}]}'
                 row=data['records'][0]
                 return mem.wire(dict(items=[dict(text='组'+row['id'],refs=[dict(id=row['id'],quote='常见问题页')])]))
-            with patch.object(s,'chat',side_effect=answer):
+            with patch.object(s,'chat',side_effect=scripted(answer)):
                 self.assertTrue(intel.wiki_once(s))
             return intel.editions(s,'FAQ')['pages'][0]
         base=refresh(0)
@@ -288,7 +341,7 @@ class TestUpgrade(unittest.TestCase):
                 return '{"groups":[{"kind":"equivalent","ids":[1,0]}]}'
             row=data['records'][0]
             return mem.wire(dict(items=[dict(text='候选'+row['id'],refs=[dict(id=row['id'],quote='常见问题页')])]))
-        with patch.object(s,'chat',side_effect=answer):
+        with patch.object(s,'chat',side_effect=scripted(answer)):
             self.assertTrue(intel.wiki_once(s))
         page=intel.editions(s,'FAQ')['pages'][0]
         self.assertTrue(page['editable'])
@@ -352,7 +405,7 @@ class TestUpgrade(unittest.TestCase):
                 return '{"groups":[{"kind":"equivalent","ids":[1,0]}]}'
             row=data['records'][0]
             return mem.wire(dict(items=[dict(text='编辑乙对接',refs=[dict(id=row['id'],quote='编辑乙')])]))
-        with patch.object(s,'chat',side_effect=answer):
+        with patch.object(s,'chat',side_effect=scripted(answer)):
             d=intel.summarize(s,records,'knowledge','FAQ','zh',True)
             self.assertEqual(d['fusion']['blocked'],1)
             self.assertEqual([x['refs'][0]['id'] for x in d['items']],['n0','n40'])
@@ -370,7 +423,7 @@ class TestUpgrade(unittest.TestCase):
         def answer(instruction,raw):
             batch=json.loads(raw)['records']
             return mem.wire({'items':[dict(text='常见问题页',refs=[dict(id=batch[0]['id'],quote='常见问题页')])]})
-        with patch.object(s,'chat',side_effect=answer) as chat:
+        with patch.object(s,'chat',side_effect=scripted(answer)) as chat:
             s.update(dict(rows=rows,rev=0))
             intel.wiki_once(s)
             result=intel.editions(s,'FAQ')
@@ -381,7 +434,7 @@ class TestUpgrade(unittest.TestCase):
             s.update(dict(rows=rows,rev=1))
             self.assertFalse(intel.editions(s,'FAQ')['pages'][0]['current'])
             intel.wiki_once(s)
-            self.assertEqual(chat.call_count,5)
+            self.assertEqual(chat.call_count,10)
             self.assertEqual(len(intel.editions(s,'FAQ')['pages']),2)
     def test_projected_work(self):
         from backend import fusion
@@ -476,6 +529,8 @@ class TestUpgrade(unittest.TestCase):
                 calls.append(req)
                 if len(calls)==1:
                     msg=dict(role='assistant',content=None,tool_calls=[dict(type='function',id='call_1',function=dict(name='look_up',arguments='{"query":"FAQ"}'))])
+                elif len(calls)==3:
+                    msg=dict(role='assistant',content=supported(req['messages'][-1]['content']))
                 else:
                     msg=dict(role='assistant',content=mem.wire(dict(items=[dict(text='有评审',refs=[dict(id='n1',quote='评审')])])))
                 body=mem.wire(dict(id='chatcmpl-test',model='test',created=123,object='chat.completion',choices=[dict(index=0,finish_reason='tool_calls' if len(calls)==1 else 'stop',message=msg)])).encode()
@@ -490,8 +545,8 @@ class TestUpgrade(unittest.TestCase):
             result=intel.agent(s,dict(q='文章',use=True))
             endpoint.shutdown()
         self.assertEqual(result['runtime'],'Microsoft Agent Framework',str(result))
-        self.assertEqual(len(calls),2)
-        self.assertTrue(any(m['role']=='tool' for m in calls[-1]['messages']))
+        self.assertEqual(len(calls),3)
+        self.assertTrue(any(m['role']=='tool' for m in calls[-2]['messages']))
         self.assertEqual(result['items'][0]['text'],'有评审')
 if __name__=='__main__':
     unittest.main()

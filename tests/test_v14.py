@@ -1,5 +1,6 @@
 """Integration tests for evidence retrieval across disjoint windows and isolated diagnostics."""
 import json, unittest
+from tests.review_fixture import scripted
 from unittest.mock import Mock,patch
 import acceptance
 from backend import fusion
@@ -88,6 +89,7 @@ class Bridge(unittest.TestCase):
             def run(**args):
                 return s.dispatch('/wiki-revision',{**payload,**args})['proposal']
             chat.return_value='{"items":[{"text":"建议先抽检","refs":[{"id":"0","quote":"抽检"}]}]}'
+            chat.side_effect=scripted(lambda *_:chat.return_value)
             self.assertEqual(run()['refs'],[dict(id='source',version=1,quote='抽检')])
             self.assertNotIn(note['title'],chat.call_args.args[1])
             chat.return_value=chat.return_value.replace('"抽检"','"虚构"')
@@ -98,7 +100,7 @@ class Bridge(unittest.TestCase):
             s.update(dict(rev=1,rows=[dict(note,p='outside'),doc]))
             with self.assertRaises(ValueError):
                 run(rev=2)
-            self.assertEqual(chat.call_count,2)
+            self.assertEqual(chat.call_count,3)
             with s.db() as c:
                 self.assertEqual(s.state(c)['rows'][1]['body'],doc['body'])
 

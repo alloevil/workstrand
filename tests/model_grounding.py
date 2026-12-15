@@ -1,5 +1,6 @@
 """Offline acceptance fixtures for attributed suggestions. No real model calls."""
 import json
+from tests.review_fixture import scripted
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -30,23 +31,27 @@ def drafts():
             good=dict(text='Source',refs=[dict(id='a',quote=quote)])
             wrong=dict(text='Unmatched',refs=[dict(id='a',quote=fake)])
             extra=dict(text='Mixed',refs=good['refs']+[dict(id='b',quote=fake)])
-            with patch.object(server,'chat',return_value=json.dumps(dict(items=[good,wrong,extra]))) as chat:
+            with patch.object(server,'chat',side_effect=scripted(lambda *_:json.dumps(dict(items=[good,wrong,extra])))) as chat:
                 result=server.synthesis(request)
                 assert result==dict(items=[good],omitted=2,batches=1),result
                 assert 'Outside scope' not in chat.call_args.args[1]
                 assert server.synthesis(dict(request,rev=rev-1)) is None
-                assert chat.call_count==1
+                assert chat.call_count==2
             def revise(*args):
                 nonlocal rev
                 rev=server.update(dict(rows=[dict(note,body='Changed')],rev=rev))['rev']
                 return json.dumps(dict(items=[good]))
-            with patch.object(server,'chat',side_effect=revise) as chat:
+            with patch.object(server,'chat',side_effect=scripted(revise)) as chat:
                 assert server.synthesis(request) is None
-                assert chat.call_count==1
+                assert chat.call_count==2
         print(len(CASES),'draft scenarios passed, including edits during inference')
 
 
 def run():
+    from tests.evaluate import offline
+    from tests import longitudinal
+    offline()
+    longitudinal.run()
     drafts()
     for project,quote,fake in CASES:
         for proposals in [[quote,fake],[fake],[],[quote,quote]]:
