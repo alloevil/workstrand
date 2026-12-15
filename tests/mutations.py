@@ -5,11 +5,14 @@ import sys
 import tempfile
 import zipfile
 
-TESTS={'ai':[sys.executable,'-m','tests.ai_eval'],
+TESTS={'journal':[sys.executable,'-m','unittest','tests.test_upgrade.TestUpgrade.test_journal_concurrent_commit'],
+       'ai':[sys.executable,'-m','tests.ai_eval'],
        'integrity':[sys.executable,'-m','tests.test_integrity'],
        'schedule':['node','tests/schedules.js'],'events':['node','tests/test_events.js'],'attention':['node','tests/test_attention.js'],
        'storage':['node','tests/test_browser_writes.js'],'db':[sys.executable,'-m','tests.resilience']}
 CASES=[
+ ('journal','backend/memory_engine.py',"c.execute('SAVEPOINT journal_view')","return _snapshot(c,until)"),
+ ('db','backend/memory_engine.py','trash.pop(key,None)','pass'),
  ('ai','backend/intelligence.py','or not any(q in t for t in texts.get(k,[]))',''),
  ('ai','backend/intelligence.py',"obj['items'][:12]","obj['items'][:3]"),
  ('ai','backend/intelligence.py','for ref in refs:', 'for ref in refs[:1]:'),
@@ -65,11 +68,16 @@ def run():
                 if test in ('storage','db','schedule'):
                     build()
                 result=execute(TESTS[test])
-                file=TESTS[test][-1].split('.')[-1]+'.py' if name.endswith('.py') else TESTS[test][1].split('/')[-1]
+                file = 'test_upgrade.py' if test == 'journal' else (
+                    TESTS[test][-1].split('.')[-1]+'.py' if name.endswith('.py') else TESTS[test][1].split('/')[-1])
                 if not result.returncode:
                     survivors.append((test,name,old))
                     continue
                 assert 'AssertionError' in result.stdout and file in result.stdout, (old,result.stdout[-550:])
+                if test == 'journal':
+                    assert 'self.assertTrue(view' in result.stdout, result.stdout[-550:]
+                if old == 'trash.pop(key,None)':
+                    assert 'AssertionError: journal contents diverged' in result.stdout, result.stdout[-550:]
                 print('Detected',test,old[:45])
             finally:
                 target.write_text(src,'utf8')

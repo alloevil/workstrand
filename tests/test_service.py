@@ -18,13 +18,13 @@ runpy.run_path('portable.py',run_name='__main__')
 """
 
 @contextmanager
-def launch(root):
+def launch(root, prelude=''):
     env = {key: val for key,val in os.environ.items() if key.upper() in
            {'SYSTEMROOT','PATH','TEMP','TMP','WINDIR','LANG','LC_ALL','COMSPEC'}}
     interpreter = root/'runtime/python.exe'
     if os.name!='nt' or not interpreter.exists():
         interpreter=sys.executable
-    proc=subprocess.Popen([interpreter,'-X','utf8','-B','-c',bootstrap],cwd=root,env=env,
+    proc=subprocess.Popen([interpreter,'-X','utf8','-B','-c',prelude + bootstrap],cwd=root,env=env,
                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,stdin=subprocess.DEVNULL)
     try:
         line=proc.stdout.readline().decode().strip()

@@ -58,6 +58,39 @@ class TestUpgrade(unittest.TestCase):
             self.assertTrue(s.dispatch('/reports',{})['reports'][0]['current'])
             s.update(dict(rows=[x],rev=1))
             self.assertFalse(s.dispatch('/reports',{})['reports'][0]['current'])
+    def test_journal_concurrent_commit(self):
+        first, second = entry(1), entry(2)
+        s.update(dict(rows=[first], rev=0))
+        with s.db() as reader:
+            # WAL permits a real writer to commit between the two reads.
+            self.assertEqual(reader.execute('PRAGMA journal_mode=WAL').fetchone()[0], 'wal')
+            commits = []
+            def interleave(sql):
+                if 'SELECT id,raw FROM notes' in sql:
+                    commits.append(s.update(dict(rows=[second], rev=1)))
+            reader.set_trace_callback(interleave)
+            view = mem.snapshot(reader)
+            reader.set_trace_callback(None)
+            self.assertEqual([x['rev'] for x in commits], [2])
+            self.assertTrue(view['ok'])
+            self.assertEqual(view['rows'], [mem.canonical(first)])
+            self.assertFalse(reader.in_transaction)
+            latest = mem.snapshot(reader)
+            self.assertTrue(latest['ok'])
+            self.assertEqual(latest['rows'], [mem.canonical(second)])
+
+    def test_journal_borrowed_transaction(self):
+        s.update(dict(rows=[entry(1)], rev=0))
+        with s.db() as c:
+            c.execute("UPDATE journal SET hash='broken'")
+            with self.assertRaises(ValueError):
+                mem.snapshot(c, 'invalid')
+            self.assertTrue(c.in_transaction)
+            self.assertFalse(mem.snapshot(c)['ok'])
+            c.rollback()
+            self.assertTrue(mem.snapshot(c)['ok'])
+            self.assertFalse(c.in_transaction)
+
     def test_journal(self):
         s.update(dict(rows=[entry(1)],rev=0))
         with s.db() as c:

@@ -61,5 +61,57 @@ def run():
     print('Negative controls: authentic quotes alone did not reject',len(incorrect),'false conclusions')
 
 
+def challenge():
+    import random
+    rng = random.Random(1827)
+    cases = []
+    for uid, quote, supported, false in GOLD:
+        choices = [supported, false]
+        rng.shuffle(choices)
+        cases.append(dict(id=uid, source=quote, choices=choices))
+    return json.dumps(cases, ensure_ascii=False)
+
+
+def evaluate(response):
+    records = [dict(id=uid, title='', body=quote) for uid, quote, *_ in GOLD]
+    result = verify(response, records)
+    metrics = score(result['items'])
+    metrics['filtered'] = result['omitted']
+    metrics['accepted'] = len(result['items'])
+    return metrics
+
+
+def main():
+    import argparse
+    from pathlib import Path
+    parser = argparse.ArgumentParser()
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--response', type=Path)
+    group.add_argument('--live', action='store_true')
+    group.add_argument('--prompt', action='store_true')
+    args = parser.parse_args()
+    instruction = ('For each source select the supported choice verbatim. Cite the full source. '
+                   'Return only JSON {"items":[{"text":"choice","refs":[{"id":"id","quote":"source"}]}]}.')
+    if args.prompt:
+        print(instruction, challenge(), sep='\n')
+        return
+    if args.live:
+        import server
+        response = server.chat(instruction, challenge())
+        mode = 'live'
+    elif args.response:
+        response = args.response.read_text(encoding='utf-8-sig')
+        mode = 'response'
+    else:
+        run()
+        assert len(json.loads(challenge())) == len(GOLD)
+        assert evaluate('{"items":[]}')['missing'] == len(GOLD)
+        return
+    metrics = evaluate(response)
+    print(json.dumps(dict(mode=mode, cases=len(GOLD), **metrics)))
+    if metrics['filtered'] or metrics['precision'] != 1 or metrics['recall'] != 1:
+        raise SystemExit('Incomplete or unsupported output')
+
+
 if __name__=='__main__':
-    run()
+    main()
