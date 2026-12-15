@@ -597,6 +597,7 @@ function journalState(rows){
  const [a,b]=bounds(day,period)
  const names=[...new Set(rows.map(x=>x.p).filter(Boolean))]
  if(!names.includes(periodProject))periodProject=''
+ if(page===1&&filter&&filter!=='__none__'&&!names.includes(filter))filter=''
  return {
   side,topbar,mobile:$('mobileNav'),label,keys,icons,search,toggleTheme,languageToggle,createProject,projects:names,
   logs:logs().filter(x=>practice||!x.demo),hasDemo:data.some(x=>x.demo),color,noteDraft:draft,project,linked,autoAI,day,period,periodProject,
