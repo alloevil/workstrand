@@ -74,6 +74,7 @@ async function restoreCollision(){
  assert.ok(await app.writeBrowserRows([],b))
  const deleted=store.get('sagdesk1')
  assert.ok(await app.writeBrowserRows([a]))
+ assert.equal(app.browserTrash().length,1,'import must retain the deleted draft')
  const copy=app.browserTrash()[0].note
  assert.notEqual(copy.id,a.id)
  assert.equal(copy.body,b.body)
@@ -90,6 +91,17 @@ async function restoreCollision(){
  const legacy=app.browserTrash()[0].note
  assert.ok(![a.id,copy.id].includes(legacy.id))
  assert.equal(legacy.body,b.body)
+ // An unrelated deleted draft already owns the first recovery suffix.
+ const reserved=note(copy.id)
+ store.set('sagdesk1',JSON.stringify([b,reserved]))
+ app=openTab(store,'en')
+ assert.ok(await app.writeBrowserRows([b],reserved))
+ assert.ok(await app.writeBrowserRows([],b))
+ assert.ok(await app.writeBrowserRows([a]))
+ const after=openTab(store,'en').browserTrash()
+ assert.deepEqual(ids(after.map(t=>t.note)),['A-recovered-2',reserved.id])
+ assert.equal(after[0].note.body,b.body)
+ assert.equal(after[1].note.body,reserved.body)
 }
 async function run(){
  await restoreCollision()
