@@ -25,6 +25,7 @@ CASES=[
  ('storage','bridge.js','values.length!==issues.length','false'),
  ('storage','bridge.js','const prior=new Map(baseline.map(x=>[x.id,x]))','const prior=new Map()'),
  ('storage','bridge.js','||copy.some(x=>dateIssues(x).length)',''),
+ ('schedule','bridge.js','||reserved.has(id)',''),
  ('schedule','bridge.js','inlineTrash.filter(t=>t.note.id!==restored)','inlineTrash'),
  ('schedule','bridge.js','addToTrash(inlineTrash,removed)','inlineTrash'),
  ('schedule','bridge.js','const older=saved.unified?[]:', 'const older=false?[]:'),

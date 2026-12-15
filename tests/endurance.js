@@ -24,12 +24,11 @@ async function run(){
    assert.ok(await tab.save(live))
   }else if(op===2){
    const [removed]=live.splice(i,1)
-   trash=[removed,...trash.filter(x=>x.id!==removed.id)].slice(0,30)
+   trash=[removed,...trash].slice(0,30)
    await tab.removeItem(removed.id)
   }else if(op===3){
-   const k=trash.findIndex(x=>!live.some(y=>y.id===x.id))
-   if(k>=0){
-    const [note]=trash.splice(k,1)
+   if(trash.length){
+    const note=trash.shift()
     live.unshift(note)
     assert.ok(await tab.save(live,null,note.id))
    }
@@ -39,12 +38,25 @@ async function run(){
   }else if(op===5&&backup.length){
    await tab.restore({files:[{text:async()=>JSON.stringify(backup)}]})
    live=structuredClone(backup)
+   // Imports retain their IDs. Every deleted draft must remain recoverable.
+   const imported=new Set(live.map(x=>x.id))
+   const occupied=new Set([...imported,...trash.map(x=>x.id)])
+   for(const draft of trash){
+    if(!imported.has(draft.id))continue
+    const prefix=draft.id+'-recovered-'
+    let suffix=1
+    while(occupied.has(prefix+suffix))suffix++
+    draft.id=prefix+suffix
+    occupied.add(draft.id)
+   }
   }else if(op===6){
    tab=openTab(store,'zh')
   }else{
    await tab.restore({files:[{text:async()=>'[{"bad":'}]})
   }
   const saved=JSON.parse(store.get('sagdesk1'))
+  const ids=[...(saved.rows||saved),...(saved.trash||[]).map(t=>t.note)].map(x=>x.id)
+  assert.equal(new Set(ids).size,ids.length,'duplicate note ID at '+step)
   const view=items=>items.map(({id,body})=>[id,body])
   assert.deepEqual(view(saved.rows||saved),view(live),'notes at '+step)
   assert.deepEqual(view((saved.trash||[]).map(t=>t.note)),view(trash),'trash at '+step)

@@ -50,6 +50,12 @@ def exercise(browser,app,collect):
       if(await writeBrowserRows([],null,'missing'))return false
       if(!await writeBrowserRows([],x))return false
       if(!await writeBrowserRows([x],null,x.id))return false
+      if(!await writeBrowserRows([],x))return false
+      const older={...x,body:'old backup'}
+      if(!await writeBrowserRows([older,{...x,id:x.id+'-recovered-1'}]))return false
+      const copy=browserTrash()[0].note
+      if(copy.id!==x.id+'-recovered-2'||copy.body!==x.body)return false
+      if(!await writeBrowserRows([x],null,copy.id))return false
       localStorage.setItem(trashKey,'[]')
       if(unchanged())return false
       localStorage.removeItem(trashKey)

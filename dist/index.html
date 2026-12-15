@@ -2450,7 +2450,24 @@ function loadBrowserRows(){
  if(!Array.isArray(saved)&&(saved?.format!==1||!Array.isArray(saved.trash)))throw Error('Unknown workspace')
  const older=saved.unified?[]:JSON.parse(trashSnapshot??'[]')
  inlineTrash=[...(saved.trash||[]),...older].slice(0,30)
- return normalize(Array.isArray(saved)?saved:saved.rows)
+ const rows=normalize(Array.isArray(saved)?saved:saved.rows)
+ inlineTrash=separateTrash(rows,inlineTrash)
+ return rows
+}
+// A restored backup owns its original IDs. Keep colliding deleted drafts
+// independently recoverable, including workspaces saved by older clients.
+function separateTrash(rows,trash){
+ const used=new Set(rows.map(x=>x.id))
+ const reserved=new Set(trash.map(t=>t.note.id))
+ return trash.map(t=>{
+  let id=t.note.id
+  if(used.has(id)){
+   let n=0
+   do{id=t.note.id+'-recovered-'+(++n)}while(used.has(id)||reserved.has(id))
+  }
+  used.add(id)
+  return id===t.note.id?t:{...t,note:{...t.note,id}}
+ })
 }
 function browserTrash(){return inlineTrash}
 function addToTrash(rows,x){
@@ -2564,7 +2581,7 @@ async function emptyTrash(){
 function writeBrowserRows(next,removed,restored){
  if(restored&&!inlineTrash.some(t=>t.note.id===restored))return false
  const trash=removed?addToTrash(inlineTrash,removed):restored?inlineTrash.filter(t=>t.note.id!==restored):inlineTrash
- return commitWorkspace(next,trash)
+ return commitWorkspace(next,separateTrash(next,trash))
 }
 function storageWarning(){return word('浏览器空间不足，操作未完成。请先备份，再到数据管理清理回收站。','Browser storage full. Back up your data and clear trash in Data settings.')}
 // Use the same field walk for health checks, repair, exports and strict imports.
@@ -4794,7 +4811,24 @@ function loadBrowserRows(){
  if(!Array.isArray(saved)&&(saved?.format!==1||!Array.isArray(saved.trash)))throw Error('Unknown workspace')
  const older=saved.unified?[]:JSON.parse(trashSnapshot??'[]')
  inlineTrash=[...(saved.trash||[]),...older].slice(0,30)
- return normalize(Array.isArray(saved)?saved:saved.rows)
+ const rows=normalize(Array.isArray(saved)?saved:saved.rows)
+ inlineTrash=separateTrash(rows,inlineTrash)
+ return rows
+}
+// A restored backup owns its original IDs. Keep colliding deleted drafts
+// independently recoverable, including workspaces saved by older clients.
+function separateTrash(rows,trash){
+ const used=new Set(rows.map(x=>x.id))
+ const reserved=new Set(trash.map(t=>t.note.id))
+ return trash.map(t=>{
+  let id=t.note.id
+  if(used.has(id)){
+   let n=0
+   do{id=t.note.id+'-recovered-'+(++n)}while(used.has(id)||reserved.has(id))
+  }
+  used.add(id)
+  return id===t.note.id?t:{...t,note:{...t.note,id}}
+ })
 }
 function browserTrash(){return inlineTrash}
 function addToTrash(rows,x){
@@ -4908,7 +4942,7 @@ async function emptyTrash(){
 function writeBrowserRows(next,removed,restored){
  if(restored&&!inlineTrash.some(t=>t.note.id===restored))return false
  const trash=removed?addToTrash(inlineTrash,removed):restored?inlineTrash.filter(t=>t.note.id!==restored):inlineTrash
- return commitWorkspace(next,trash)
+ return commitWorkspace(next,separateTrash(next,trash))
 }
 function storageWarning(){return word('浏览器空间不足，操作未完成。请先备份，再到数据管理清理回收站。','Browser storage full. Back up your data and clear trash in Data settings.')}
 // Use the same field walk for health checks, repair, exports and strict imports.
