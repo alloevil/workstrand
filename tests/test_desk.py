@@ -1,5 +1,6 @@
 """Offline smoke test. No user data, model access or SAG installation required."""
 import json, tempfile, threading, time, unittest
+from tests.review_fixture import scripted
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch, Mock
@@ -103,14 +104,14 @@ class Test(unittest.TestCase):
         ref=dict(id='a',quote='准确率为90%')
         items=[dict(text='正确',refs=[ref]),dict(text='无效',refs=[dict(id='a',quote='98%')]),
                dict(text='越界',refs=[ref,dict(id='b',quote=other['body'])])]
-        with tempfile.TemporaryDirectory() as root,patch.object(s,'DATA',Path(root)),patch.object(s,'AUTO',False),patch.object(s,'chat',return_value=json.dumps(dict(items=items))) as chat:
+        with tempfile.TemporaryDirectory() as root,patch.object(s,'DATA',Path(root)),patch.object(s,'AUTO',False),patch.object(s,'chat',side_effect=scripted(lambda *_:json.dumps(dict(items=items)))) as chat:
             s.setup()
             s.update(dict(rows=[sample,other],rev=0))
             d=dict(ids=['a'],mode='topic',rev=1)
             self.assertEqual(s.synthesis(d),dict(items=items[:1],omitted=2,batches=1))
             self.assertNotIn(other['body'],chat.call_args.args[1])
             self.assertIsNone(s.synthesis(dict(d,rev=0)))
-            self.assertEqual(chat.call_count,1)
+            self.assertEqual(chat.call_count,2)
 class TaskJudgment(unittest.TestCase):
     def setUp(self):
         from backend.events import work_id

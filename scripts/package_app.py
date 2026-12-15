@@ -148,6 +148,7 @@ entries = [
     'tests/assert_gate.cjs',
     'tests/calendar_browser.py',
     'tests/ai_eval.py',
+    'tests/review_fixture.py',
     'tests/diff_gate.py',
     'tests/visual_matrix.py',
     'tests/instrument/build.cjs',
