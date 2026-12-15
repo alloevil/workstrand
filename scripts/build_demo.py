@@ -6,16 +6,22 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline
        "img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'")
 BOOT = """
 globalThis.workstrandDemo = true
-// Use the URL solely for the UI language. Never share browser storage with other Pages apps.
+// Use the URL only for language and appearance. Never share browser storage with other Pages apps.
 const preferences = new Map()
-const language = new URLSearchParams(location.search).get('lang')
+const demoParams = new URLSearchParams(location.search)
+const language = demoParams.get('lang')
+const demoTheme = demoParams.get('theme')
+if (['light','dark'].includes(demoTheme)) preferences.set('wsTheme', demoTheme)
 if (language) preferences.set('workstrand.language', language)
 const demoStorage = {
   getItem: key => preferences.get(key) || null,
   setItem: (key, value) => {
     preferences.set(key, value)
-    if (key === 'workstrand.language') {
-      history.replaceState(null, '', '?lang=' + encodeURIComponent(value))
+    if (key === 'workstrand.language' || key === 'wsTheme') {
+      const params = new URLSearchParams()
+      if (preferences.has('workstrand.language')) params.set('lang', preferences.get('workstrand.language'))
+      if (preferences.has('wsTheme')) params.set('theme', preferences.get('wsTheme'))
+      history.replaceState(null, '', '?' + params)
     }
   },
   removeItem: key => preferences.delete(key)
