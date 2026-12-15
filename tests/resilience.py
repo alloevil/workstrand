@@ -92,4 +92,10 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp:
         with zipfile.ZipFile('dist/Workstrand.zip') as z:
             z.extractall(tmp)
+        from tests.journal_replay import accept, concurrent_accept
+        with tempfile.TemporaryDirectory() as clean:
+            with zipfile.ZipFile('dist/Workstrand.zip') as archive:
+                archive.extractall(clean)
+            accept(Path(clean), launch, int(os.getenv('WS_SEED', '1827')))
+            concurrent_accept(Path(clean), launch)
         verify(Path(tmp))

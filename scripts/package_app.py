@@ -142,6 +142,7 @@ entries = [
     'tests/accept_release.py',
     'tests/test_guards.py',
     'tests/test_integrity.py',
+    'tests/journal_replay.py',
     'tests/unit_gate.py',
     'tests/assert_gate.cjs',
     'tests/calendar_browser.py',

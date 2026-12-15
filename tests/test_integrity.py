@@ -70,6 +70,22 @@ class Integrity(unittest.TestCase):
             return (state['rev'],state['rows'],list(c.execute('SELECT * FROM journal ORDER BY seq')),
                     list(c.execute('SELECT * FROM backups ORDER BY rev')))
 
+    def test_journal_replay(self):
+        from tests.journal_replay import replay
+
+        def save(rev, rows):
+            result = s.update(dict(rev=rev, rows=rows))
+            return result['rev'] if result is not None else None
+
+        def read():
+            with s.db() as c:
+                return s.state(c), s.dispatch('/journal', {})
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(s, 'DATA', Path(tmp)):
+            s.setup()
+            seed = int(os.getenv('WS_SEED', '1827'))
+            replay(seed, 100, save, read, s.setup)
+
     def test_disk_full(self):
         before=self.snapshot()
         connect=sqlite3.connect
