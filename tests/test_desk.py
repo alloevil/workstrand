@@ -326,9 +326,7 @@ class EvaluationControls(unittest.TestCase):
         remote = Remote(env, 2, 1)
         remote.opener = MagicMock()
         remote.opener.open.side_effect = TimeoutError('private details')
-        with self.assertRaisesRegex(RuntimeError, '^TimeoutError
-    unittest.main()
-):
+        with self.assertRaisesRegex(RuntimeError, '^TimeoutError$'):
             remote('check', '{}')
 
 
