@@ -174,7 +174,7 @@ function normalize(rows){
 }
 function statusText(){return practice?'示例 · 仅本次有效':local?'SQLite · '+backend+(autoAI?' · 模型判断待办（含同项目任务原文）':' · 手动更新待办')+(pending?' · '+pending+' 条整理中':'')+(aiFailed?' · '+aiFailed+' 条失败':''):'本机浏览器 · 手动更新待办'}
 function readState(v){
- modelReady=!!v.modelReady;runtimeState={mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
+ modelReady=!!v.modelReady;runtimeState={agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
 }
 async function call(path,obj){
  let r=await fetch('/'+path,obj?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}:{cache:'no-store'})

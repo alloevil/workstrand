@@ -472,7 +472,7 @@ function askAgent(){
  const q=$('q').value.trim()
  if(q)goDesk(3,{q,use:!!$('ai')?.checked,send:true})
 }
-function captureTemplate(key){
+function captureTemplate(key,fields){
  const text={
   meeting:word('会议纪要\n参与人：@\n议题：\n决定：\n待办：','Meeting notes\nParticipants: @\nTopic: \nDecision: \nTODO: '),
   choice:word('方案评审\n备选：\n依据：\n决定：\n风险：','Review\nOptions: \nEvidence: \nDecision: \nRisk: '),
@@ -480,7 +480,8 @@ function captureTemplate(key){
  }[key]
  if(!text)return
  const n=$('note')
- n.value=(draft?draft+'\n':'')+text
+ const filled=fields?text.split('\n').map((line,i)=>i&&fields[i-1]?line.replace(/@$/,'')+fields[i-1]:line).join('\n'):text
+ n.value=(draft?draft+'\n':'')+filled
  n.focus();n.dispatchEvent(new Event('input',{bubbles:true}))
 }
 async function importDocument(el){
@@ -504,6 +505,17 @@ function connections(x){
  return [[word('引用','References'),references(x)],[word('反向链接','Backlinks'),list]]
 }
 function openDialog(type,title,props){
+ if(type==='setup'){
+  const connected=local&&!practice
+  props={...props,connected,call,applied:v=>{
+   modelReady=!!(v.url&&v.name)
+   Object.assign(runtimeState,{agentRole:v.role,agentUse:v.use,suggestDraft:v.auto,runtime:v.runtime})
+   const message=word('设置已保存','Settings saved')
+   modal.close()
+   render()
+   tip(message)
+  }}
+ }
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.dialog(modal,{t:word,type,title,close:()=>modal.close(),fields:reviewFields(),inspect:inspectSource,
@@ -617,12 +629,13 @@ function journalState(rows){
  if(!names.includes(periodProject))periodProject=''
  if(page===1&&filter&&filter!=='__none__'&&!names.includes(filter))filter=''
  return {
-  side,topbar,mobile:$('mobileNav'),label,keys,icons,search,toggleTheme,languageToggle,createProject,projects:names,
+  side,topbar,standalone,mobile:$('mobileNav'),label,keys,icons,search,toggleTheme,languageToggle,createProject,projects:names,
   logs:logs().filter(x=>practice||!x.demo),hasDemo:data.some(x=>x.demo),color,noteDraft:draft,project,linked,autoAI,day,period,periodProject,
   a,b,goPeriod,selectRange,turnPeriod,weekday,shift,bounds,shortDate,date,monthShift,archive,filtered,recap,
   replayEvents,periodWork,get,guess,linkDoc,add,fillExample,paperTitle,overviewText,ask,report,copyText,edit,help,captureTemplate,summarizePeriod,statusText,
   result:legacyAgent?{query,answer,refs}:null,backend:local&&!practice?backend:word('浏览器检索','Browser search'),
   history:{from,until,term,filter,kind,month},historySet:x=>{({from,until,term,filter,kind,month}=x)},
+  settings:()=>openDialog('setup',word('AI 与 Agent 设置','AI & Agent settings'),{explain:true}),
   choose:p=>{if(p==='!')return createProject();project=p;remember();render()},
   periodFilter:p=>{periodProject=p;render()},
   write:writeDraft,

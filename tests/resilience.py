@@ -60,14 +60,14 @@ def verify(root):
         rows=[NOTE,dict(NOTE,id='b',p='Other',title='Other-private-synthetic')]
         assert call('/save',dict(rev=0,rows=rows))['rev']==1
         call('/retry',dict(rev=1))
-        for path in 'agent ask ontology owl reports editions retry-wiki calibrate acceptance probe journal'.split():
+        for path in 'agent ask ontology owl reports editions retry-wiki calibrate acceptance probe preferences journal'.split():
             payload={'project':'QA','day':NOTE['day'],'q':'报告'} if path in ('agent','ask','ontology','owl','editions') else {}
             if path in ('ontology','owl'): payload.pop('q')
             if path=='owl': payload['facts']=[['triple','QA','includes','Pilot']]
             value=call('/'+path,payload)
             if path in ('agent','ontology'):
                 assert 'Other-private-synthetic' not in json.dumps(value)
-        for path in 'synthesis deep-fusion wiki-revision project-links edition-review'.split():
+        for path in 'synthesis deep-fusion wiki-revision project-links edition-review suggest'.split():
             call('/'+path,{},400)
         assert call('/state')['rows']==rows
         names=mapping(read('docs/COVERAGE.md'))

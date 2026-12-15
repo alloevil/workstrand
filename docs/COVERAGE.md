@@ -69,6 +69,8 @@
 | api./ontology | 标准请求 | resilience.py#verify |
 | api./owl | 标准请求 | resilience.py#verify |
 | api./probe | 标准请求 | resilience.py#verify |
+| api./preferences | 标准请求 | resilience.py#verify |
+| api./suggest | 拒绝无效请求 | resilience.py#verify |
 | api./project-links | 拒绝无效请求 | resilience.py#verify |
 | api./reports | 标准请求 | resilience.py#verify |
 | api./retry | 标准请求 | resilience.py#verify |

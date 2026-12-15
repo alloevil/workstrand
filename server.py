@@ -2,7 +2,7 @@
 import sys
 from backend import memory_engine as mem
 from backend import intelligence as intel
-from backend import task_judgment
+from backend import task_judgment, entry
 SELF=sys.modules[__name__]
 from datetime import date
 import hashlib
@@ -27,7 +27,10 @@ if not HTML.exists():
     HTML = BASE/'dist'/'index.html'
 config = BASE/'config.json'
 cfg = json.loads(config.read_text(encoding='utf-8-sig')) if config.exists() else {}
+session_key = ''
 def opt(name, fallback=''):
+    if name=='MODEL_KEY' and session_key:
+        return session_key
     return os.getenv(name, cfg.get(name, fallback))
 AUTO = str(opt('AUTO_EXTRACT')).lower() in ('1','true','yes') and bool(opt('MODEL_URL') and opt('MODEL_NAME'))
 MODE = opt('SEARCH_MODE','sqlite')
@@ -89,7 +92,8 @@ def state(c):
     return dict(rows=rows if rev else None,rev=rev,auto=AUTO,plus=opt('SERVER')=='fastapi',autoWiki=intel.enabled(SELF,'AUTO_WIKI'),
                 semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime=opt('AGENT_RUNTIME','basic'),
                 modelReady=bool(opt('MODEL_URL') and opt('MODEL_NAME')),backend=backend,mode=MODE,
-                pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
+                suggestDraft=intel.enabled(SELF,'DRAFT_SUGGEST'), agentRole=opt('AGENT_ROLE','research'),
+                agentUse=intel.enabled(SELF,'AGENT_USE_MODEL'), pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
 
 def validate_days(row, previous=None):
     """Grandfather only unchanged date fields already present in this record."""
@@ -155,13 +159,15 @@ def update(d,retry=False):
     return result
 
 def chat(instruction,text):
-    if not opt('MODEL_URL') or not opt('MODEL_NAME'):
+    with entry.LOCK:
+        url,name,key=opt('MODEL_URL'),opt('MODEL_NAME'),opt('MODEL_KEY')
+    if not url or not name:
         raise ValueError()
     headers={'Content-Type':'application/json'}
-    if opt('MODEL_KEY'):
-        headers['Authorization']='Bearer '+opt('MODEL_KEY')
-    payload=dict(model=opt('MODEL_NAME'),messages=[dict(role='system',content=instruction),dict(role='user',content=text)])
-    req=urllib.request.Request(opt('MODEL_URL'),dump(payload).encode(),headers)
+    payload=dict(model=name,messages=[dict(role='system',content=instruction),dict(role='user',content=text)])
+    req=urllib.request.Request(url,dump(payload).encode(),headers)
+    if key:
+        req.add_unredirected_header('Authorization','Bearer '+key)
     with urllib.request.urlopen(req,timeout=90) as res:
         return json.load(res)['choices'][0]['message']['content']
 
@@ -281,6 +287,10 @@ def respond(d):
     return out
 
 def dispatch(path,d):
+    if path=='/preferences':
+        return entry.settings(SELF,d)
+    if path=='/suggest':
+        return entry.suggest(SELF,d)
     if path in ('/save','/retry'):
         return update(d,path=='/retry')
     if path=='/ontology':

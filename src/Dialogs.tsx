@@ -1,3 +1,4 @@
+import {Preferences} from './EntryAI'
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {flushSync} from 'react-dom'
@@ -152,7 +153,7 @@ function Extra({w}:DialogProps){
  }}/><button className="primary" onClick={w.begin}>{t('写第一条记录','Write a note')}</button></>
  case 'template':return <>{[t('会议纪要','Meeting notes'),t('方案评审','Decision'),t('项目复盘','Retrospective'),t('输入 /','Insert /')].map((label,j)=><button key={j} className={j===3?'link':'full'} onClick={()=>w.choose(['meeting','choice','retro','/'][j])}>{label}</button>)}</>
  case 'copy':return <textarea readOnly value={w.text}/>
- case 'setup':return <><p>{t('本机版请运行 Model.bat 或 settings.bat、settings.sh，配置完整模型接口地址和模型名。网页版记录可从数据管理导出。','Use Model.bat or settings.bat / settings.sh to configure the endpoint and model. Transfer browser notes via Data management.')}</p>{w.hosted&&<a href="Workstrand.zip" download>Workstrand.zip</a>}</>
+ case 'setup':return w.connected?<Preferences w={w}/>:<>{w.explain&&<p>{t('浏览器和示例空间不连接模型。请启动本机服务，在「AI 与 Agent 设置」中配置。','Browser and demo workspaces stay offline. Start the local server and open AI & Agent settings.')}</p>}<p>{t('本机版请运行 Model.bat 或 settings.bat、settings.sh，配置完整模型接口地址和模型名。网页版记录可从数据管理导出。','Use Model.bat or settings.bat / settings.sh to configure the endpoint and model. Transfer browser notes via Data management.')}</p>{w.hosted&&<a href="Workstrand.zip" download>Workstrand.zip</a>}</>
  case 'help':return <><p>{t('选择项目或用 #项目名 标记，用 @姓名 记录参与人。未指定项目时尝试匹配已知项目名。','Choose a project or add #project and @name. Existing project names can also be matched automatically.')}</p>
  <p className="welcome bookText">{t('#内容评审 与 @编辑乙 讨论\n决定：先验证发布流程。\n风险：样本量不足。\n待办：周三补齐十份样本。','#Design Reviewed with @EditorA.\nDecision: Check the publishing flow first.\nRisk: Limited samples.\nTODO: Add ten samples on Wednesday.')}</p>
  <p>{t('保存后打开「项目知识」核对来源、勾选待办或导出 Markdown。','Open Project knowledge to check sources, complete tasks and export Markdown.')}{w.auto?t('新记录还会发送到配置的模型服务，提取结果需要核对。','New records will also go to the configured model. Check the results.'):t('规则只识别标记和关键词。','Rules detect labels and keywords.')}</p></>

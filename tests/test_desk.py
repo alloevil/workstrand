@@ -533,5 +533,62 @@ class EvaluationControls(unittest.TestCase):
             remote('check', '{}')
 
 
+class DraftAssistance(unittest.TestCase):
+    def test_local_preferences(self):
+        import os
+        fields=dict(url='https://intranet.example/v1/chat/completions',name='local',
+                    auto=True,use=True,runtime='basic',role='meeting')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(s,'config',Path(tmp)/'config.json'), \
+                patch.object(s,'cfg',{}), patch.object(s,'session_key',''), patch.dict(os.environ,{},clear=True):
+            def save(old, **options):
+                return s.dispatch('/preferences',dict(before=old,values=fields,**options))
+            initial=s.dispatch('/preferences',{})
+            after=save(initial,key='test-only-value')
+            self.assertTrue(after['hasKey'])
+            self.assertNotIn('test-only-value',s.config.read_text()+str(after))
+            self.assertEqual(s.opt('MODEL_KEY'),'test-only-value')
+            with self.assertRaises(ValueError):
+                save(initial)
+            with patch.object(s.urllib.request,'urlopen') as req:
+                req.return_value.__enter__.return_value.read.return_value=b'{"choices":[{"message":{"content":"ok"}}]}'
+                self.assertEqual(s.chat('instruction','test'),'ok')
+                self.assertEqual(req.call_args.args[0].get_header('Authorization'),'Bearer test-only-value')
+            for url in [None,'file:///tmp','https://user:test@host/path','https://host/?token=test','https://host:0','']:
+                fields['url']=url
+                with self.assertRaises(ValueError):
+                    save(after)
+            fields['url']='https://second.example/v1/chat/completions'
+            with patch.object(s.os,'replace',side_effect=OSError):
+                with self.assertRaises(OSError):
+                    save(after)
+            self.assertEqual(s.opt('MODEL_KEY'),'test-only-value')
+            updated=save(after)
+            self.assertFalse(updated['hasKey'])
+            with patch.dict(os.environ,{'MODEL_KEY':'managed'}):
+                protected=s.dispatch('/preferences',{})
+                with self.assertRaises(ValueError):
+                    save(protected,key='other')
+            s.config.write_text('{}')
+            with self.assertRaises(ValueError):
+                save(updated)
+
+    def test_suggestions(self):
+        d=dict(draft='本周讨论审图，先看图纸',projects=['图纸','下料'])
+        result=dict(project='图纸',template='meeting',evidence='讨论审图',fields={'1':'审图'})
+        with patch.object(s,'chat',return_value=s.dump(result)) as chat:
+            self.assertEqual(s.dispatch('/suggest',d),result)
+            self.assertEqual(set(json.loads(chat.call_args.args[1])),{'draft','projects','selected'})
+            self.assertEqual(s.dispatch('/suggest',dict(d,selected='下料'))['project'],'下料')
+            for change in [dict(evidence='未提到'),dict(template='other'),dict(project='!'),dict(fields={'1':'不存在'})]:
+                chat.return_value=s.dump(dict(result,**change))
+                with self.assertRaises(ValueError):
+                    s.dispatch('/suggest',d)
+            chat.reset_mock()
+            for change in [dict(draft=' '),dict(automatic=True),dict(projects=[2])]:
+                with self.assertRaises(ValueError):
+                    s.dispatch('/suggest',dict(d,**change))
+            chat.assert_not_called()
+
+
 if __name__=='__main__':
     unittest.main()
