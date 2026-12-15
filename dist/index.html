@@ -1023,7 +1023,7 @@ function checkedAt(x,day){
 // Keep model results bound to source evidence. A button click is a distinct human action.
 function taskActions(x){
  const changes=x.taskAction?[x.taskAction]:(x.knowledge?.taskUpdates??[])
- const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened']
+ const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened','rescheduled']
  if(!Array.isArray(changes)||changes.length>80)return []
  const seen=new Set()
  for(const c of changes){
@@ -1278,7 +1278,9 @@ function makeEventEngine(spec){
    }
    for(const x of batch){
     const raw=facts.get(x)
-    for(const {workId,quote:v,action:type,version} of taskActions(x)){
+    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x)){
+     const when=type==='rescheduled'?date:''
+     if(type==='rescheduled'&&(typeof when!=='string'||!when||dueDate(when,x.day)!==when))continue
      const match=targets.get(workId)
      if(!match||!x.p||x.ignoredEvents?.includes(v))continue
      const {source:target,item,manual}=match, prior=target.x
@@ -1287,8 +1289,8 @@ function makeEventEngine(spec){
      const source=ref(x,v),event={type,source,target,workId,status:'unmatched',origin:x.taskAction?'user':'model'}
      events.push(event)
      if(!contenders.has(item))contenders.set(item,[])
-     contenders.get(item).push({event,type,when:''})
-     pending.push({event,source,target,manual,when:'',type,x,item})
+     contenders.get(item).push({event,type,when})
+     pending.push({event,source,target,manual,when,type,x,item})
     }
     for(const {v,update} of raw.updates){
      let {object,verb}=update
@@ -3414,7 +3416,7 @@ function checkedAt(x,day){
 // Keep model results bound to source evidence. A button click is a distinct human action.
 function taskActions(x){
  const changes=x.taskAction?[x.taskAction]:(x.knowledge?.taskUpdates??[])
- const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened']
+ const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened','rescheduled']
  if(!Array.isArray(changes)||changes.length>80)return []
  const seen=new Set()
  for(const c of changes){
@@ -3669,7 +3671,9 @@ function makeEventEngine(spec){
    }
    for(const x of batch){
     const raw=facts.get(x)
-    for(const {workId,quote:v,action:type,version} of taskActions(x)){
+    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x)){
+     const when=type==='rescheduled'?date:''
+     if(type==='rescheduled'&&(typeof when!=='string'||!when||dueDate(when,x.day)!==when))continue
      const match=targets.get(workId)
      if(!match||!x.p||x.ignoredEvents?.includes(v))continue
      const {source:target,item,manual}=match, prior=target.x
@@ -3678,8 +3682,8 @@ function makeEventEngine(spec){
      const source=ref(x,v),event={type,source,target,workId,status:'unmatched',origin:x.taskAction?'user':'model'}
      events.push(event)
      if(!contenders.has(item))contenders.set(item,[])
-     contenders.get(item).push({event,type,when:''})
-     pending.push({event,source,target,manual,when:'',type,x,item})
+     contenders.get(item).push({event,type,when})
+     pending.push({event,source,target,manual,when,type,x,item})
     }
     for(const {v,update} of raw.updates){
      let {object,verb}=update

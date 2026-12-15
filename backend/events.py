@@ -223,7 +223,7 @@ def task_actions(x):
     """A click is explicit. A model change must cite this exact source."""
     manual = x.get('taskAction')
     changes = [manual] if manual else (x.get('knowledge') or {}).get('taskUpdates', [])
-    valid = ('followed', 'received', 'accepted', 'rejected', 'resumed') if manual else ('completed', 'cancelled', 'reopened')
+    valid = ('followed', 'received', 'accepted', 'rejected', 'resumed') if manual else ('completed', 'cancelled', 'reopened', 'rescheduled')
     if not isinstance(changes, list) or len(changes) > 80:
         return []
     seen = set()
@@ -231,6 +231,9 @@ def task_actions(x):
         if (not isinstance(c, dict) or c.get('action') not in valid or not isinstance(c.get('workId'), str)
                 or c['workId'] in seen or type(c.get('version')) is not int or not isinstance(c.get('quote'), str)
                 or not c['quote'].strip() or c['quote'] not in x['title']+'\n'+x['body']):
+            return []
+        if c['action'] == 'rescheduled' and (not isinstance(c.get('when'), str)
+                or not c['when'] or _due(c['when'], x['day']) != c['when']):
             return []
         seen.add(c['workId'])
     return changes
@@ -374,8 +377,9 @@ def replay(scoped, evidence, ref):
                 event = dict(type=kind, source=ref(x, text), target=ref(prior, quote), workId=change['workId'],
                              status='unmatched', origin='user' if x.get('taskAction') else 'model')
                 events.append(event)
-                contenders[prior['id'], quote].append((event, kind, ''))
-                pending.append((event, prior, quote, manual, '', kind, x, item))
+                when = change['when'] if kind == 'rescheduled' else ''
+                contenders[prior['id'], quote].append((event, kind, when))
+                pending.append((event, prior, quote, manual, when, kind, x, item))
             for text, (kind, obj, verb, token, *reason) in updates.items():
                 if x.get('taskMode') != 'legacy' and kind not in ('conditional','unverified','resolved','supplied','missing'):
                     continue

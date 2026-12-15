@@ -171,6 +171,40 @@ class TaskJudgment(unittest.TestCase):
             s.extract(dict(b,body='x'*14001), tasks)
             self.assertFalse(json.loads(model.call_args.args[1])['tasks'])
 
+    def test_ambiguous_targets_and_independent_review(self):
+        from backend.task_judgment import candidates, response
+        a, b = self.a, self.b
+        duplicate = dict(a, id='another')
+        self.assertFalse(candidates(b, [a, duplicate]))
+        tasks = candidates(dict(b, parent=a['id']), [a, duplicate])
+        self.assertEqual([t['workId'] for t in tasks], [self.uid])
+        for malformed in ['{"taskUpdates":[],"taskUpdates":[]}', '[]', '{"a":{"b":1,"b":2}}']:
+            with self.assertRaises(ValueError):
+                response(malformed)
+        first = json.dumps(dict(summary='private-first-answer',taskUpdates=[self.change]))
+        msg = dict(b, title='审图报告已提交。等等，看错了，还没交。')
+        for other in ['{"taskUpdates":[]}', '{}', TimeoutError(), 'invalid',
+                      json.dumps(dict(taskUpdates=[dict(self.change, action='cancelled')]))]:
+            with patch.object(s,'chat',side_effect=[first, other]) as model, self.assertRaises((TimeoutError,ValueError)):
+                s.extract(msg, tasks)
+            self.assertEqual(model.call_count,2)
+            self.assertNotEqual(model.call_args_list[0].args[0], model.call_args_list[1].args[0])
+            self.assertNotIn('private-first-answer',str(model.call_args_list[1]))
+        when='2026-12-12'
+        move = dict(b,title='报告改到周六再交')
+        change = dict(self.change,quote=move['title'],action='rescheduled',when=when)
+        def result(c):
+            return json.dumps(dict(summary='test',taskUpdates=[c]))
+        with patch.object(s,'chat',return_value=result(change)):
+            move['knowledge']=s.extract(move,tasks)
+        self.assertEqual(self.task([a,move])['when'],when)
+        self.assertFalse(self.task([a,move])['done'])
+        for value in ['2026-02-30',None,'2026-12-13']:
+            with patch.object(s,'chat',side_effect=[result(change),result(dict(change,when=value))]), self.assertRaises(ValueError):
+                s.extract(move,tasks)
+        move['knowledge']['taskUpdates'][0]['when']='not a date'
+        self.assertNotEqual(self.task([a,move]).get('when'),when)
+
     def test_offline_contract(self):
         from tests.task_eval import evaluate
         self.assertEqual(evaluate(), dict(mode='offline-contract',checked=48,wrong=[],errors=[]))

@@ -87,6 +87,10 @@ def exercise(browser,app,collect):
         [{...change,quote:'伪造'}],[{...change,action:'accepted'}]]){
         if(view(a,model(bad)).extract(a).items[0].done)return false
       }
+      const moved=model([{...change,action:'rescheduled',when:'2026-12-18'}])
+      if(view(a,moved).extract(a).items[0].when!=='2026-12-18')return false
+      const invalid=model([{...change,action:'rescheduled',when:'2026-02-30'}])
+      if(view(a,invalid).events.length)return false
       const judged=model([change])
       for(const extra of [{parent:'missing'},{p:'Oak'},{ignoredEvents:[b.title]},{day:a.day}]){
         if(view(a,{...judged,...extra}).extract(a).items[0].done)return false

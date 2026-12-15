@@ -187,13 +187,14 @@ def extract(x, tasks=()):
             '保留原文完整的动作和对象，不要改写。无内容用空数组，禁止猜测。只返回 JSON 对象。')
     # Never classify a prefix that might omit a correction further down.
     tasks = tasks if len(record) <= 14000 else []
-    s=chat(prompt + task_judgment.INSTRUCTION,dump(dict(project=x['p'],date=x['day'],record=record[:14000],tasks=tasks)))
-    k=json.loads(s)
+    payload=dump(dict(project=x['p'],date=x['day'],record=record[:14000],tasks=tasks))
+    k=task_judgment.response(chat(prompt + task_judgment.INSTRUCTION, payload))
     if not isinstance(k.get('summary'),str) or not k['summary'].strip():
         raise ValueError()
     result={'summary':k['summary'][:450]}
     changes = task_judgment.validate(k.get('taskUpdates', []), tasks, record)
     if changes:
+        task_judgment.verify(chat, payload, changes, tasks, record)
         result['taskUpdates'] = changes
     for field in ['people','organizations','decision','todo','risk','insight']:
         result[field]=list(dict.fromkeys(v.strip() for v in k.get(field,[]) if isinstance(v,str) and v.strip() and v.strip() in record))[:20]
