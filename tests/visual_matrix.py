@@ -63,11 +63,20 @@ def snapshot(p,kind,key):
         expect(p.locator('body')).to_have_attribute('data-page',key)
         expect(p.locator('main')).not_to_be_empty()
     else:
+        if key=='past':
+            # Past loads rows asynchronously. Avoid taking a first layout at
+            # the shorter empty state, then recentering when rows arrive.
+            p.evaluate("modal.style.display='none'")
         p.evaluate("()=>{window.shown=null;const x=get('trial-a');"+DIALOGS[key]+"}")
         expect(p.locator('#modal[open] h2')).not_to_be_empty()
         assert p.evaluate('window.shown')==key
         if key=='past':
             expect(p.locator('#modal .audit')).to_have_count(1)
+            p.evaluate("""()=>{
+                modal.style.removeProperty('display')
+                modal.querySelector('button').focus()
+            }""")
+            expect(p.locator('#modal .audit')).to_be_visible()
     p.evaluate("document.fonts.ready.then(()=>true)")
     p.mouse.move(1,1)
     shot=p.screenshot(animations='disabled',caret='hide')
@@ -83,10 +92,10 @@ def compare(browser,lang,theme,baseline,candidate):
     cases=[]
     try:
         for kind in ('page','dialog'):
+            if kind=='dialog':
+                for p in pages:
+                    p.evaluate('nav(0)')
             for key in entries()[kind]:
-                if kind=='dialog' and key==entries()['dialog'][0]:
-                    for p in pages:
-                        p.evaluate('nav(0)')
                 label=f'{lang}-{theme}-{kind}-{key}'
                 shots=[snapshot(p,kind,key) for p in pages]
                 assert not errors,(label,errors)
