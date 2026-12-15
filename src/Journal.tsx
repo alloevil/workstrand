@@ -105,7 +105,8 @@ export function Home({w}:Props){
  const scope=daily?null:w.periodWork(logs,a,b,w.periodProject,today)
  const getFacts=daily?w.extract:scope.extract
  const facts=(daily?logs:list).flatMap((x:any)=>getFacts(x).items.map((o:any,n:number)=>({...o,x,n})))
- const tasks=daily?facts.filter((o:any)=>o.k==='todo'&&!o.done&&o.x.day<=today):scope.tasks,decisions=facts.filter((o:any)=>o.k==='decision')
+ // Keep the current backlog on past days. When planning ahead, include tasks through the selected day.
+ const tasks=daily?facts.filter((o:any)=>o.k==='todo'&&!o.done&&(o.x.day<=today||o.x.day<=day)):scope.tasks,decisions=facts.filter((o:any)=>o.k==='decision')
  const weekStart=w.bounds(day,'week')[0],week=Array.from({length:7},(_,j)=>w.shift(weekStart,j))
  const I=(k:string)=><Icon w={w} k={k}/>
  const current=period==='month'?t('本月','This month'):period==='week'?t('本周','This week'):t('今天','Today')
