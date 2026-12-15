@@ -488,7 +488,7 @@ function workspace(w:Host){
    librarian:[t('知识检查','Quality'),t('查找重复的知识、潜在冲突和证据缺口','Find duplicates, conflicts and evidence gaps')]
   }
   const [p,setP]=useState(w.args.project??'*'),[start,from]=useState(w.args.start||''),[end,to]=useState(w.args.end||'')
-  const [role,select]=useState<string>(w.args.role||'research'),[q,type]=useState(w.args.q||''),[use,ai]=useState(!!w.args.use&&w.model),[semantic,embed]=useState(false)
+  const [role,select]=useState<string>(w.args.role||w.config.agentRole||'research'),[q,type]=useState(w.args.q||''),[use,ai]=useState(!!(w.args.use??w.config.agentUse)&&w.model),[semantic,embed]=useState(false)
   const [sag,setSag]=useState(false)
   const restricted=p!=='*'||!!start||!!end
   useEffect(()=>{if(restricted)setSag(false)},[restricted])
@@ -545,7 +545,7 @@ function workspace(w:Host){
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}
   <details open={!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
   {r.records.map(x=><button key={x.id} className="cite" onClick={()=>w.source(x.id)}><small>{x.day} · {name(x.p)}</small>{x.title} {x.body.slice(0,150)}</button>)}</details></div>)}</div></div>
-  <div className="deskRail"><div className="card mutedPaper"><h2>{t('当前运行方式','Runtime')}</h2><p>{w.here?({microsoft:'Microsoft Agent Framework',pi:'Pi Agent Core',hermes:'Hermes Agent'} as Record<string,string>)[w.config.runtime]||t('本地服务','Local server'):t('浏览器 · 无模型','Browser · no model')}</p><small>{t('会话仅本页保留，保存记录后清空。','Session lasts until reload or saving a record.')}</small>
+  <div className="deskRail"><div className="card mutedPaper"><h2>{t('当前运行方式','Runtime')}</h2>{(w.here||w.publicDemo||w.standalone)&&<button className="link" onClick={w.settings}>{t('AI 与 Agent 设置','AI & Agent settings')}</button>}<p>{w.here?({microsoft:'Microsoft Agent Framework',pi:'Pi Agent Core',hermes:'Hermes Agent'} as Record<string,string>)[w.config.runtime]||t('本地服务','Local server'):t('浏览器 · 无模型','Browser · no model')}</p><small>{t('会话仅本页保留，保存记录后清空。','Session lasts until reload or saving a record.')}</small>
   {w.model&&<><button className="line" onClick={async()=>{showProbe('…');try{const r=await w.call('probe',{});showProbe('JSON '+(r.json?'✓':'×')+' · Tools '+(r.tools?'✓':'×'))}catch{showProbe(t('测试失败','Test failed'))}}}>{t('测试模型能力（仅样例）','Probe with sample data')}</button><p>{probe}</p>
   <button className="line" disabled={sample==='…'} onClick={async()=>{
    check('…')

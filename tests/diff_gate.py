@@ -29,7 +29,87 @@ def changes(base):
     return changed
 
 
+def draft_assistance(browser, app, collect):
+    p=browser.new_page(locale='zh-CN')
+    p.set_default_timeout(5000)
+    host='http://127.0.0.1:8765/'
+    errors=[]
+    requests=[]
+    p.on('pageerror',lambda e: errors.append(str(e)))
+    settings=dict(name='',url='',auto=False,use=False,role='research',runtime='basic',locked=[])
+    def service(route):
+        r=route.request
+        if r.url==host:
+            return route.fulfill(content_type='text/html; charset=utf-8',body=app.read_bytes())
+        if r.url==host+'state':
+            return route.fulfill(json=dict(rows=[],rev=1,mode='sqlite',backend='QA',pending=0,failed=0))
+        if r.url==host+'preferences':
+            if r.post_data_json:
+                settings.update(r.post_data_json['values'])
+            return route.fulfill(json=settings)
+        if r.url==host+'suggest':
+            requests.append(r.post_data_json)
+            if len(requests)==1:
+                return route.fulfill(status=400)
+            return route.fulfill(json=dict(project='审图',template='meeting',evidence='确定范围',fields={'1':'范围'}))
+        route.abort()
+    p.route('**/*',service)
+    p.goto(host)
+    note=p.locator('#note')
+    note.fill('讨论项目，确定范围')
+    p.locator('.entryAI button').click()
+    panel=p.locator('.aiSettings')
+    panel.locator('input[type=url]').fill('https://intranet.example/v1/chat/completions')
+    panel.locator('input:not([type])').fill('fixture')
+    panel.locator('select').last.select_option('meeting')
+    panel.locator('input[type=checkbox]').last.check()
+    panel.locator('button').click()
+    expect(panel).to_be_hidden()
+    expect(note).to_have_value('讨论项目，确定范围')
+    assert settings['auto'] and settings['role']=='meeting' and not requests
+    p.locator('.entryAI button').first.click()
+    expect(p.locator('.entryAI')).to_contain_text('识别失败')
+    note.fill('会议确定范围')
+    expect(p.locator('.entryAI')).to_contain_text('议题 · 范围')
+    assert len(requests)==2 and requests[-1]['automatic']
+    expect(note).to_have_value('会议确定范围')
+    p.get_by_role('button',name='同时采用').click()
+    expect(p.get_by_role('combobox',name='项目',exact=True)).to_have_value('审图')
+    assert note.input_value().startswith('会议确定范围\n会议纪要') and '议题：范围' in note.input_value()
+    note.fill('讨论确定范围')
+    expect(p.locator('.entryAI')).to_contain_text('追加模板')
+    expect(p.locator('.entryAI')).not_to_contain_text('同时采用')
+    assert requests[-1]['selected']=='审图'
+    p.locator('.entryAI').get_by_text('忽略').click()
+    expect(p.locator('.entryAI')).not_to_contain_text('追加模板')
+    p.locator('.entryAI button').first.click()
+    p.locator('.entryAI').get_by_text('追加模板',exact=False).click()
+    assert '会议纪要' in note.input_value()
+    p.locator('#side').get_by_text('AI 与 Agent 设置').click()
+    expect(panel.locator('select').last).to_have_value('meeting')
+    panel.locator('input[type=checkbox]').last.uncheck()
+    panel.locator('button').click()
+    expect(panel).to_be_hidden()
+    p.evaluate('''()=>{
+      const send=call
+      window.finishDraft=null
+      call=(path,payload)=>path==='suggest'?new Promise(ok=>window.finishDraft=ok):send(path,payload)
+      render()
+    }''')
+    note.fill('稍后修改')
+    p.locator('.entryAI button').first.click()
+    p.wait_for_function('!!window.finishDraft')
+    note.fill('修改后的内容')
+    p.evaluate("window.finishDraft({project:'错误',template:'retro',evidence:'稍后'})")
+    expect(note).to_have_value('修改后的内容')
+    expect(p.locator('.entryAI')).not_to_contain_text('追加模板')
+    assert not errors,errors
+    collect(p)
+    p.context.close()
+
+
 def exercise(browser,app,collect):
+    draft_assistance(browser,app,collect)
     calendar_browser.run(browser,app,collect)
     p=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai')
     errors=[]

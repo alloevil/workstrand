@@ -2,6 +2,14 @@
 
 [Quick start](../README.md) · [中文指南](GUIDE.zh-CN.md) · [Data model](ARCHITECTURE.md)
 
+## AI & Agent settings
+
+Start the local service. Open **AI & Agent settings** in the sidebar or Agent view. Enter the approved Chat Completions URL, model ID and optional key. Choose a runtime, default role and whether to use the model by default for questions. Changes apply immediately. Preferences persist in config.json. Keys entered here last only until the server stops. Environment overrides take priority. For endpoints locked by startup credentials or background processing, change the startup configuration and restart.
+
+In the daily editor, click **AI suggestions** to send the draft (up to 14,000 characters) and project names (up to 300) to the configured model. Automatic suggestions after typing pauses are opt-in. Project history is excluded. The standalone browser preview and public demo never call a model.
+
+Review the project, evidence and extracted fields before applying either suggestion or both. Meeting, decision and retrospective templates append editable text to the original. Manual project selection and linked Wiki projects take precedence. Ignoring a suggestion or encountering a model error still permits manual saves. Post-save extraction and background Wiki jobs use separate startup options and data scopes.
+
 ## Languages and impact
 
 Use the language button to select interface, AI answers and manual AI report languages. Save edits before switching. Open Decisions → Impact for the [project analysis example](versions/V16.md#work-ontology-api-and-sdk). The single-file preview shows sample data for this view. Start the local service to use your own projects.

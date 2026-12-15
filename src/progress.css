@@ -107,3 +107,11 @@
 .scanBox .bar,.owlBox .link{margin-top:10px}
 .owlBox .link{display:block}
 .owlBox .audit{max-height:320px;overflow:auto}
+
+.aiSettings {display:grid;gap:14px}
+.aiSettings fieldset {display:grid;gap:10px;min-width:0;border:1px solid var(--l);border-radius:14px;padding:14px}
+.aiSettings legend {font-weight:650;padding:0 6px}
+.aiSettings input:not([type=checkbox]),.aiSettings select {display:block;width:100%;margin-top:4px;min-width:0}
+.aiSettings .primary {justify-self:end}
+.entryAI {padding:10px 0;overflow-wrap:anywhere}
+.entryAI .bar {flex-wrap:wrap;margin:4px 0}
