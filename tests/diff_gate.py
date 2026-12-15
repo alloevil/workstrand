@@ -56,6 +56,16 @@ def exercise(browser,app,collect):
       localStorage.setItem(workspaceKey,'[]')
       return !unchanged()
     }""")
+    assert p.evaluate("""()=>{
+      const entry={...data[0],p:'Oak',title:'Oak trees'}
+      data=[entry]
+      archive('Pine','','','','trees')
+      if(filter!==''||term!=='trees'||filtered().length!==1)return false
+      archive('Oak')
+      if(filter!=='Oak'||filtered().length!==1)return false
+      archive('__none__')
+      return filter==='__none__'&&filtered().length===0
+    }""")
     p.evaluate("switchWorkspace()")
     for n in (6,1,8,7,5,2,3,4,9,0):
         p.evaluate('n=>nav(n)',n)
