@@ -7,6 +7,107 @@ from workstrand import analyze
 
 
 class CaptureTest(unittest.TestCase):
+    def test_submission_context(self):
+        """A later note may update only the uniquely identified, same-project task."""
+        pending = [
+            '这条消息没有经过核实。审图报告已提交。',
+            '群里传来一句话：审图报告已提交。',
+            '下面是草拟的周报。审图报告已提交。',
+            '审图报告已提交。上句为测试文本，请勿当真。',
+            '审图报告已提交。更正：实际并没有提交。',
+            '审图报告已提交？客户在追问。',
+            '有人称审图报告已提交，尚未确认。',
+            '会后还要核查：审图报告已提交了吗？',
+            '审图报告已提交吗？',
+            '审图报告已提交，待核实。',
+            '测试文案如下：\n审图报告已提交。',
+            '以下为假设场景：\n审图报告已取消。',
+            '未核实的信息\n审图报告已提交。',
+            '据说，审图报告已提交。',
+            '审图报告尚未提交。',
+            '如果审图报告已提交，明天就可以开会。',
+            '审图报告还没交。等确认后再说。',
+            '请在周报里写：审图报告已提交。',
+            '客户说法存疑。\n审图报告已提交。\n请勿据此销项。',
+            '以下是错误案例：\n审图报告已提交。\n实际并未提交。',
+            '我已提交审图报告吗？',
+            '我已把审图报告提交给项目组了吗',
+            '我已把审图报告提交给哪个组',
+            '我已把审图报告提交给甲组还是乙组',
+            '#Pine 测试文案如下：\n审图报告已提交。',
+            '听说我已经提交了审图报告。',
+            '审图报告已于今天上午提交，待核实。',
+            '如果我已把审图报告提交给项目组，就通知我。',
+            '我刚刚提交了审图报告，还没收到回执。',
+            '我已把审图报告提交给项目组。尚未核实。',
+            '测试文案如下：我已提交审图报告。',
+            '审图报告已提交。纠正：其实还没有提交。',
+            '审图报告已提交。更正：审图报告尚未提交。',
+            '下面是周报草稿。审图报告已提交。',
+            '我已经提交了审图报告的附件。',
+            '我已提交审图报告，已收到回执但仍有争议。',
+        ]
+        completed = [
+            '审图报告已提交。',
+            '我已提交审图报告。',
+            '审图报告提前提交了。',
+            '审图报告已完成。',
+            '审图报告已经提交了。',
+            '已提交审图报告。',
+            '审图报告已于今天上午提交。',
+            '今天上午我已经提交了审图报告。',
+            '我已把审图报告提交给项目组。',
+            '我刚刚提交了审图报告，已收到回执。',
+            '我们已经提交了审图报告。',
+            '审图报告已于昨天下午提交。',
+            '我已把审图报告提交给评审委员会。',
+            '我刚才提交了审图报告。',
+            '我们刚提交了审图报告，已收到回执。',
+            '测试文案已定稿。审图报告已提交。',
+        ]
+
+        def note(uid, day, text, project='Pine'):
+            return dict(id=uid, day=f'2026-12-{day:02}', time='11:00',
+                        title='', body=text, p=project)
+
+        first = note('first', 11, '明天提交审图报告')
+        other = note('other', 13, first['body'], 'Oak')
+        cases = []
+        for index, text in enumerate(pending + completed):
+            update = note('event', 14, text)
+            cases.append(([update, other, first], index >= len(pending)))
+        # No implicit choice between two open occurrences or an unrelated parent.
+        for text in completed:
+            update = note('event', 14, text)
+            cases.append(([update, other, first, note('repeat', 12, first['body'])], False))
+            cases.append(([dict(update, parent='missing'), other, first], False))
+        code = """
+        const {replayEvents}=require('./src/ontology')
+        const input=JSON.parse(require('fs').readFileSync(0,'utf8'))
+        const results=input.map(rows=>{
+          const view=replayEvents(rows,'2026-12-14')
+          return rows.filter(x=>x.id!=='event').map(x=>{
+            const item=view.extract(x).items.find(i=>i.k==='todo')
+            return [x.id,item.done,item.state]
+          }).sort()
+        })
+        process.stdout.write(JSON.stringify(results))
+        """
+        output = subprocess.check_output(['node', '-e', code], cwd=Path(__file__).resolve().parents[1],
+                                         input=json.dumps([rows for rows, _ in cases]).encode())
+        results = json.loads(output)
+        self.assertEqual(len(results), len(cases))
+        for (rows, done), web in zip(cases, results):
+            with self.subTest(update=rows[0], count=len(rows)):
+                want = sorted([x['id'], done and x is first, 'completed' if done and x is first else None]
+                              for x in rows[1:])
+                tasks = [task for project in ('Pine', 'Oak')
+                         for task in analyze(rows, project, '2026-12-14')['tasks']
+                         if task['source']['note'] != 'event']
+                actual = sorted([t['source']['note'], t['done'], t.get('state')] for t in tasks)
+                self.assertEqual(actual, want)
+                self.assertEqual(web, want)
+
     def test_web_parity(self):
         fixture = Path(__file__).resolve().parents[1] / 'examples/work-month.json'
         rows = [dict(title='', body=e['text']) for e in json.loads(fixture.read_text('utf-8'))['entries']]
