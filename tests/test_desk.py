@@ -286,6 +286,8 @@ class EvaluationControls(unittest.TestCase):
         self.assertEqual(result['accuracy'], 0)
         self.assertEqual(result['false_closure_rate'], .5)
         self.assertEqual(result['wrong_task'], 1)
+        self.assertEqual(result['predicted_completions'], 2)
+        self.assertEqual(result['completion_precision'], 0)
         self.assertEqual(result['missed_completions'], 1)
         self.assertEqual(result['errors'], 0)
         malformed = ws.evaluate(chosen[:1], lambda *_: 'invalid')
@@ -301,6 +303,42 @@ class EvaluationControls(unittest.TestCase):
         self.assertEqual(silent['error_batches'], 6)
         self.assertEqual(silent['missing'], 24)
         self.assertFalse(silent['passed'])
+
+    def test_live_cli_transport(self):
+        import io
+        import os
+        from contextlib import redirect_stdout
+        from urllib.error import HTTPError
+        from tests import evaluate, work_eval
+
+        bank = work_eval.corpus('holdout')
+        start = next(i for i, c in enumerate(bank) if c.action == 'completed')
+        case = bank[start]
+        _, _, uid = work_eval.scenario(case)
+        reply = work_eval.scripted(case, uid)
+        options = dict(WS_EVAL_KEY='dummy', WS_EVAL_URL=evaluate.NVIDIA, WS_EVAL_MODEL='fixture')
+        with patch.dict(os.environ, options), patch('urllib.request.build_opener') as create, \
+                patch('time.sleep'), redirect_stdout(io.StringIO()) as out:
+            http = create.return_value.open
+            http.return_value.__enter__.return_value.read.return_value = json.dumps(
+                dict(choices=[dict(message=dict(content=reply))])).encode()
+            evaluate.main(['--live', '--split', 'holdout', '--limit', '1', '--start', str(start)])
+            result = json.loads(out.getvalue())
+            self.assertEqual(result['next_offset'], start+1)
+            self.assertEqual(result['result']['exact_matches'], 1)
+            self.assertEqual(result['calls'], 2)
+            self.assertEqual(http.call_count, 2)
+            self.assertNotIn('dummy', out.getvalue())
+            requests = [json.loads(call.args[0].data)['messages'] for call in http.call_args_list]
+            self.assertNotEqual(requests[0][0], requests[1][0])
+            self.assertEqual(requests[0][1], requests[1][1])
+            self.assertEqual(json.loads(requests[0][1]['content'])['record'].strip(), case.message)
+            http.side_effect = HTTPError(evaluate.NVIDIA, 429, 'private', {}, None)
+            for suite in ('tasks', 'claims'):
+                with self.assertRaisesRegex(SystemExit, 'HTTP 429') as failure:
+                    evaluate.main(['--live', '--suite', suite, '--limit', '1'])
+                self.assertNotIn('private', str(failure.exception))
+            self.assertEqual(http.call_count, 4)
 
     def test_api_budget_and_isolation(self):
         from tests.evaluate import Remote, NVIDIA

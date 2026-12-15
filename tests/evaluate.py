@@ -9,6 +9,9 @@ from urllib.parse import urlsplit
 from unittest.mock import patch
 
 import server
+# Keep a direct reference to the HTTP transport. The evaluator replaces
+# server.chat while exercising both calls made by server.extract.
+from server import chat as request_chat
 from tests import claim_eval, work_eval
 
 
@@ -45,7 +48,7 @@ class Remote:
         try:
             with patch.object(server, 'opt', self.options.get), \
                     patch.object(urllib.request, 'urlopen', self.opener.open):
-                return server.chat(instruction, payload)
+                return request_chat(instruction, payload)
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f'HTTP {exc.code}') from None
         except Exception as exc:
@@ -90,7 +93,7 @@ def main(argv=None):
     try:
         result = work_eval.evaluate(subset, remote) if tasks else claim_eval.evaluate(subset, remote)
     except RuntimeError as exc:
-        raise SystemExit(f'Aborted after {remote.calls} requests ({exc}). No score.') from None
+        raise SystemExit(f'Aborted after {remote.calls} request(s) ({exc}). No score.') from None
     print(json.dumps(dict(mode='live', suite=args.suite, split=args.split if tasks else None,
                           start=args.start, next_offset=args.start+len(subset), total=len(data),
                           calls=remote.calls, result=result)))

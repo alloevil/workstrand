@@ -117,10 +117,10 @@ def metrics(results):
     closed = sum(r['false_close'] for r in results)
     risk = sum(r['expected'] in ('unchanged', 'rescheduled') for r in results)
     positives = sum(r['expected'] == 'completed' for r in results)
-    predicted = sum(r['actual'] == 'completed' for r in results)
-    tp = sum(r['correct'] and r['expected'] == 'completed' for r in results)
+    predicted = sum(r['completions'] for r in results)
+    tp = sum(r['actual'] == r['expected'] == 'completed' for r in results)
     return dict(cases=totals, exact_matches=correct, accuracy=ratio(correct, totals),
-                completion_precision=ratio(tp, predicted), completion_recall=ratio(tp, positives),
+                predicted_completions=predicted, completion_precision=ratio(tp, predicted), completion_recall=ratio(tp, positives),
                 missed_completions=positives-tp, false_closures=closed, open_controls=risk,
                 false_closure_rate=ratio(closed, risk), wrong_task=sum(r['wrong_task'] for r in results),
                 errors=sum(bool(r['error']) for r in results),
@@ -160,6 +160,7 @@ def evaluate(cases, chat=None):
                    and done == (case.action in ('completed', 'cancelled')))
         results.append(dict(key=case.key, expected=case.action, actual=action, when=when, correct=correct,
                             false_close=case.action in ('unchanged', 'rescheduled') and done,
+                            completions=int(action == 'completed')+sum(s[1] == 'completed' for s in actual[1:]),
                             wrong_task=changed_other, error=error))
     parity(runs)
     return metrics(results)
