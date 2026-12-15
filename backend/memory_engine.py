@@ -158,6 +158,15 @@ def changes(c,before,after):
             index(c,b[key])
 
 def snapshot(c,until=None):
+    # Pin both queries to one SQLite view without committing a caller's transaction.
+    c.execute('SAVEPOINT journal_view')
+    try:
+        return _snapshot(c,until)
+    finally:
+        c.execute('RELEASE journal_view')
+
+
+def _snapshot(c,until):
     cutoff=datetime.fromisoformat(until.replace('Z','+00:00')).astimezone(timezone.utc).isoformat(timespec='microseconds') if until else now()
     head=''
     first=None
