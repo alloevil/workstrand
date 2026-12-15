@@ -760,7 +760,11 @@ if(page===4){
 unmountDesk();refreshIndex();document.body.dataset.page=page
 desk()
 }
-function rollover(){let next=date();if(today!==next){if(day===today&&!draft){day=next;recall()}today=next;if(!modal.open&&!$('q')?.value)render()}}
+function rollover(){
+ if(syncDay()&&!modal.open&&!$('q')?.value)render()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)rollover()})
+window.addEventListener('pageshow',rollover)
 setInterval(rollover,60000)
 function move(n){changeDate(n?shift(day,n):today)}
 function choose(el){if(el.value==='!'){el.value=project;return createProject()}project=el.value;remember()}
@@ -980,6 +984,7 @@ function switchWorkspace(){
  period='day';periodProject='';day=practice?today:real.day;seq++;draft=project=linked=query=answer='';refs=[];modal.close();if(!practice)recall();nav(0)
 }
 function fillExample(){
+ syncDay()
  if(!draft)draft=(project||linked?'':word('#网站改版','#Redesign')+' ')+word('首页加载慢。','The homepage loads slowly.')+'\n'+word('决定：先压缩图片。','Decision: Compress images first.')+'\n'+word('待办：周五复测。','TODO: Retest Friday.')
  $('note').value=draft;remember();$('note').dispatchEvent(new Event('input',{bubbles:true}));$('note').focus()
 }
@@ -2121,6 +2126,37 @@ function recall(){
  try{o=JSON.parse((practice?sampleDraft.get(stateKey()):demoStorage.getItem(stateKey()))||'{}')}catch{}
  draft=o.draft||'';project=o.project||'';linked=get(o.linked)?.id||''
 }
+// Recheck local time on input as well as on wake. Timers can be throttled.
+// A draft stays on its original day. An empty editor follows today's date.
+function syncDay(){
+ const next=date()
+ if(next===today)return false
+ if(day===today&&!draft){
+  const selection={project,linked}
+  day=next
+  recall()
+  if(!draft)({project,linked}=selection)
+ }
+ today=next
+ return true
+}
+function writeDraft(value){
+ const changed=!draft&&syncDay()
+ const note=$('note')
+ // A draft for the destination date may already exist (future entry).
+ draft=changed&&draft?draft+'\n'+value:value
+ if(note.value!==draft)note.value=draft
+ remember()
+ if(changed){
+  // Do not unmount React while it is dispatching the input event.
+  setTimeout(()=>{
+   if(note!==$('note')||modal.open)return
+   const focused=document.activeElement===note
+   render()
+   if(focused)$('note').focus()
+  },0)
+ }
+}
 function quickNote(){
  period='day';periodProject=''
  side.classList.remove('open');modal.close()
@@ -2884,8 +2920,8 @@ function captureTemplate(key){
  }[key]
  if(!text)return
  const n=$('note')
- draft=n.value=(draft?draft+'\n':'')+text
- n.focus();remember();n.dispatchEvent(new Event('input',{bubbles:true}))
+ n.value=(draft?draft+'\n':'')+text
+ n.focus();n.dispatchEvent(new Event('input',{bubbles:true}))
 }
 async function importDocument(el){
  const f=el.files[0]
@@ -2921,7 +2957,7 @@ document.addEventListener('keydown',e=>{
   openDialog('template',word('选择模板','Choose template'),{choose:k=>{
    modal.close()
    if(k!=='/')return captureTemplate(k)
-   $('note').value=draft='/';$('note').focus();remember();$('note').dispatchEvent(new Event('input',{bubbles:true}))
+   $('note').value='/';$('note').focus();$('note').dispatchEvent(new Event('input',{bubbles:true}))
   }})
  }
 })
@@ -3028,7 +3064,7 @@ function journalState(rows){
   history:{from,until,term,filter,kind,month},historySet:x=>{({from,until,term,filter,kind,month}=x)},
   choose:p=>{if(p==='!')return createProject();project=p;remember();render()},
   periodFilter:p=>{periodProject=p;render()},
-  write:v=>{draft=v;remember()},
+  write:writeDraft,
   related:(text,p)=>{
    const tokens=new Set(text.toLowerCase().match(/[a-z0-9]{3,}|[一-龥]{2}/g)||[])
    return rows.map(x=>{
@@ -3067,7 +3103,11 @@ if(page===4){
 unmountDesk();refreshIndex();document.body.dataset.page=page
 desk()
 }
-function rollover(){let next=date();if(today!==next){if(day===today&&!draft){day=next;recall()}today=next;if(!modal.open&&!$('q')?.value)render()}}
+function rollover(){
+ if(syncDay()&&!modal.open&&!$('q')?.value)render()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)rollover()})
+window.addEventListener('pageshow',rollover)
 setInterval(rollover,60000)
 function move(n){changeDate(n?shift(day,n):today)}
 function choose(el){if(el.value==='!'){el.value=project;return createProject()}project=el.value;remember()}
@@ -3287,6 +3327,7 @@ function switchWorkspace(){
  period='day';periodProject='';day=practice?today:real.day;seq++;draft=project=linked=query=answer='';refs=[];modal.close();if(!practice)recall();nav(0)
 }
 function fillExample(){
+ syncDay()
  if(!draft)draft=(project||linked?'':word('#Redesign','#Redesign')+' ')+word('The homepage loads slowly.','The homepage loads slowly.')+'\n'+word('Decision: Compress images first.','Decision: Compress images first.')+'\n'+word('TODO: Retest Friday.','TODO: Retest Friday.')
  $('note').value=draft;remember();$('note').dispatchEvent(new Event('input',{bubbles:true}));$('note').focus()
 }
@@ -4428,6 +4469,37 @@ function recall(){
  try{o=JSON.parse((practice?sampleDraft.get(stateKey()):demoStorage.getItem(stateKey()))||'{}')}catch{}
  draft=o.draft||'';project=o.project||'';linked=get(o.linked)?.id||''
 }
+// Recheck local time on input as well as on wake. Timers can be throttled.
+// A draft stays on its original day. An empty editor follows today's date.
+function syncDay(){
+ const next=date()
+ if(next===today)return false
+ if(day===today&&!draft){
+  const selection={project,linked}
+  day=next
+  recall()
+  if(!draft)({project,linked}=selection)
+ }
+ today=next
+ return true
+}
+function writeDraft(value){
+ const changed=!draft&&syncDay()
+ const note=$('note')
+ // A draft for the destination date may already exist (future entry).
+ draft=changed&&draft?draft+'\n'+value:value
+ if(note.value!==draft)note.value=draft
+ remember()
+ if(changed){
+  // Do not unmount React while it is dispatching the input event.
+  setTimeout(()=>{
+   if(note!==$('note')||modal.open)return
+   const focused=document.activeElement===note
+   render()
+   if(focused)$('note').focus()
+  },0)
+ }
+}
 function quickNote(){
  period='day';periodProject=''
  side.classList.remove('open');modal.close()
@@ -5191,8 +5263,8 @@ function captureTemplate(key){
  }[key]
  if(!text)return
  const n=$('note')
- draft=n.value=(draft?draft+'\n':'')+text
- n.focus();remember();n.dispatchEvent(new Event('input',{bubbles:true}))
+ n.value=(draft?draft+'\n':'')+text
+ n.focus();n.dispatchEvent(new Event('input',{bubbles:true}))
 }
 async function importDocument(el){
  const f=el.files[0]
@@ -5228,7 +5300,7 @@ document.addEventListener('keydown',e=>{
   openDialog('template',word('选择模板','Choose template'),{choose:k=>{
    modal.close()
    if(k!=='/')return captureTemplate(k)
-   $('note').value=draft='/';$('note').focus();remember();$('note').dispatchEvent(new Event('input',{bubbles:true}))
+   $('note').value='/';$('note').focus();$('note').dispatchEvent(new Event('input',{bubbles:true}))
   }})
  }
 })
@@ -5335,7 +5407,7 @@ function journalState(rows){
   history:{from,until,term,filter,kind,month},historySet:x=>{({from,until,term,filter,kind,month}=x)},
   choose:p=>{if(p==='!')return createProject();project=p;remember();render()},
   periodFilter:p=>{periodProject=p;render()},
-  write:v=>{draft=v;remember()},
+  write:writeDraft,
   related:(text,p)=>{
    const tokens=new Set(text.toLowerCase().match(/[a-z0-9]{3,}|[一-龥]{2}/g)||[])
    return rows.map(x=>{
