@@ -15,10 +15,29 @@ def scenario(seed, rounds):
             yield rng.choice(['put', 'put', 'delete', 'stale', 'restart']), rng.choice('abcdefgh')
 
 
-def replay(seed, rounds, save, read, restart):
+def minimize(trace, reproduces):
+    """Delta debugging. Retain original step IDs so input data never changes."""
+    if not trace or not reproduces(trace):
+        return None
+    size = len(trace) // 2
+    while size:
+        for index in range(0, len(trace), size):
+            candidate = trace[:index] + trace[index+size:]
+            if candidate and reproduces(candidate):
+                trace = candidate
+                break
+        else:
+            size //= 2
+    return trace if reproduces(trace) else None
+
+
+def replay(seed, rounds, save, read, restart, *, steps=None):
     expected, removed, trace = {}, {}, []
     rev = 0
-    for step, (action, key) in enumerate(scenario(seed, rounds)):
+    generated = steps is None
+    if generated:
+        steps = list(enumerate(scenario(seed, rounds)))
+    for step, (action, key) in steps:
         trace.append([action, key])
         try:
             if action == 'restart':
@@ -44,11 +63,15 @@ def replay(seed, rounds, save, read, restart):
             for rows, model in ((journal['rows'], expected),
                                 ([item['note'] for item in journal['trash']], removed)):
                 if len(rows) != len(model) or {x['id']: x for x in rows} != model:
-                    raise AssertionError('journal contents diverged')
-        except Exception:
+                    raise AssertionError('journal contents diverged: ' + ('live' if model is expected else 'trash'))
+        except Exception as exc:
+            if not generated:
+                raise
+            exc.trace_prefix = steps[:len(trace)]
             print(f'Journal failure WS_SEED={seed} step={step} prefix={json.dumps(trace)}', flush=True)
             raise
-    print(f'Journal replay seed={seed} steps={len(trace)} revision={rev}')
+    if generated:
+        print(f'Journal replay seed={seed} steps={len(trace)} revision={rev}')
 
 
 def accept(root, launch, seed=1827):

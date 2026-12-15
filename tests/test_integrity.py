@@ -71,7 +71,7 @@ class Integrity(unittest.TestCase):
                     list(c.execute('SELECT * FROM backups ORDER BY rev')))
 
     def test_journal_replay(self):
-        from tests.journal_replay import replay
+        from tests.journal_replay import replay, minimize
 
         def save(rev, rows):
             result = s.update(dict(rev=rev, rows=rows))
@@ -84,7 +84,29 @@ class Integrity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(s, 'DATA', Path(tmp)):
             s.setup()
             seed = int(os.getenv('WS_SEED', '1827'))
-            replay(seed, 100, save, read, s.setup)
+            try:
+                replay(seed, 100, save, read, s.setup)
+            except AssertionError as failure:
+                def reproduces(steps):
+                    if steps[0][1][0] != 'put':
+                        return False
+                    with tempfile.TemporaryDirectory() as fresh, patch.object(s, 'DATA', Path(fresh)):
+                        s.setup()
+                        try:
+                            replay(seed, 100, save, read, s.setup, steps=steps)
+                        except AssertionError as other:
+                            return (type(other), other.args) == (type(failure), failure.args)
+                        return False
+                reduced = minimize(failure.trace_prefix, reproduces)
+                print('Reduced journal trace:', json.dumps(reduced), flush=True)
+                raise
+
+    def test_reducer(self):
+        from tests.journal_replay import minimize
+        trace = list(range(100))
+        required = {5, 37, 92}
+        self.assertEqual(minimize(trace, required.issubset), sorted(required))
+        self.assertIsNone(minimize(trace, lambda steps: False))
 
     def test_disk_full(self):
         before=self.snapshot()
