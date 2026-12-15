@@ -14,12 +14,25 @@ from scripts import build_demo
 from tests.browser_qa import compare_pixels
 
 LEGACY='96b91da64bf93e4fca1dd06ff5ffcaf552b31598'
-BASELINE='9502030dc2e705eb5fc81e6e41f6c7a288b13cbc'
+# The denser sidebar now exposes the settings button introduced in #27.
+BASELINE='f5dc5f39a5e765d9e3a82b387cf736d12d8030e9'
+THEME='a695f3c52c5fd24b680bd046bf96dc056ff5c5b4'
 OUT=Path('dist/upgrade')
 
 
 def old(commit):
     return subprocess.check_output(['git','show',commit+':dist/index.html'])
+
+
+def visual_reference(commit):
+    """Keep the historical UI and use the independently pinned theme for screenshots."""
+    def styles(revision):
+        return b''.join(subprocess.check_output(['git','show',revision+':src/'+name])
+                        for name in ('design.css','progress.css'))
+    page=old(commit)
+    previous=styles(commit)
+    assert page.count(previous)==1
+    return page.replace(previous,styles(THEME))
 
 
 def button(scope,label):
@@ -112,7 +125,7 @@ def visual(p):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
         (root/'dist').mkdir()
-        (root/'dist/index.html').write_bytes(old(BASELINE))
+        (root/'dist/index.html').write_bytes(visual_reference(BASELINE))
         with patch.object(build_demo,'ROOT',root):
             build_demo.build()
         for page in ('工作台','每日简报','项目总览','产品进度'):

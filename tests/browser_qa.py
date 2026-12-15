@@ -312,12 +312,25 @@ def compare_pixels(context, images):
 
 def demo(p,url,rng,log,expected,pages):
     requests=[]
-    p.on('request',lambda r:requests.append(r.url) if r.url!=url else None)
+    navigation={url,url+'&theme=dark',url+'&theme=light'}
+    p.on('request',lambda r:requests.append(r.url)
+         if not (r.is_navigation_request() and r.url in navigation) else None)
     response=p.goto(url)
     if url.startswith('https:'):
         assert response.ok and response.body()==expected
     snapshot='() => JSON.stringify([{...localStorage},{...sessionStorage}])'
     before=p.evaluate(snapshot)
+    # Only the demo URL should remember appearance. Reloading must preserve it.
+    theme=p.locator('html').get_attribute('data-theme')
+    other='light' if theme=='dark' else 'dark'
+    p.locator('.themeBtn').click()
+    expect(p.locator('html')).to_have_attribute('data-theme',other)
+    assert 'theme='+other in p.url and 'lang=zh' in p.url
+    p.reload()
+    expect(p.locator('html')).to_have_attribute('data-theme',other)
+    assert not requests,requests
+    p.locator('.themeBtn').click()
+    expect(p.locator('html')).to_have_attribute('data-theme',theme)
     order=PAGES.copy()
     rng.shuffle(order)
     for i in range(30):

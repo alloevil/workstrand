@@ -6,7 +6,7 @@ import re
 import sys
 from playwright.sync_api import expect, sync_playwright
 from tests.coverage_map import entries, read
-from tests.upgrade_browser import old
+from tests.upgrade_browser import visual_reference
 from tests.browser_qa import compare_pixels
 
 BASE='47b0181d85d7abdf84878ac308f0f63b4cb53bea'
@@ -33,6 +33,36 @@ DIALOGS={
 }
 
 
+def check_contrast(p):
+    # Sample the rendered text, including inherited and color-mixed tag colors.
+    samples=p.evaluate("""()=>{
+        const ctx=document.createElement('canvas').getContext('2d')
+        function channels(color){
+            ctx.fillStyle=color
+            ctx.fillRect(0,0,1,1)
+            return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3)
+        }
+        return ['body','#side .active','#note','#note::placeholder','.compose .primary',
+                '.week .primary','.week .primary small','.entry .tag'].map(selector=>{
+            const [target,pseudo]=selector.split('::')
+            const el=document.querySelector(target)
+            const fg=getComputedStyle(el,pseudo?'::'+pseudo:null).color
+            let container=el
+            while(getComputedStyle(container).backgroundColor==='rgba(0, 0, 0, 0)'){
+                container=container.parentElement
+            }
+            return [selector,channels(fg),channels(getComputedStyle(container).backgroundColor)]
+        })
+    }""")
+    def luminance(rgb):
+        channels=(c/255 for c in rgb)
+        return sum(w*(v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4)
+                   for v,w in zip(channels,(.2126,.7152,.0722)))
+    for selector,fg,bg in samples:
+        low,high=sorted(map(luminance,(fg,bg)))
+        assert (high+.05)/(low+.05)>=4.5,(selector,fg,bg)
+
+
 def load(browser,lang,theme,content,errors):
     p=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai',color_scheme=theme,
                        viewport=dict(width=1366,height=900))
@@ -54,6 +84,7 @@ def load(browser,lang,theme,content,errors):
           return original(type,...args)
         }
     }""")
+    check_contrast(p)
     return p
 
 
@@ -128,7 +159,7 @@ if __name__=='__main__':
         shard=int(os.environ['VISUAL_SHARD'])
         assert shard in (0,1)
         languages=languages[shard::2]
-    baseline=old(BASE)
+    baseline=visual_reference(BASE)
     # The offline status now explicitly says task changes are manual. Keep the
     # pinned layout and every other string, including the full dialog, under comparison.
     for old_label, new_label in [('本机浏览器 · 规则整理','本机浏览器 · 手动更新待办'),
