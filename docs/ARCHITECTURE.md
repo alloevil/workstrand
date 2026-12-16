@@ -20,6 +20,60 @@
 
 工作台按日期将草稿暂存到 sessionStorage，关闭浏览器标签页后不能依赖其继续保留。语言与外观是浏览器偏好。桌面本地服务仅绑定 127.0.0.1。手机打开私有站点使用独立数据。跨设备迁移需导出并恢复 JSON，当前没有后台同步、多人权限或冲突合并。
 
+## 日志提取
+
+在本机服务中，保存前的项目与模板建议走 `/suggest` 的版本 2 接口。保存后的后台提取、Wiki 生成和问答分别有自己的开关和请求流程。这里以「云雀完成导出。松塔明天检查管道。」为例。
+
+| 环节 | 系统如何处理 | 如何核查 |
+| --- | --- | --- |
+| 草稿 | 把原文、项目名列表和已选项目传给本机服务。启用自动识别后，输入停顿约 1.4 秒触发。 | [EntryAI.tsx](../src/EntryAI.tsx) 会丢弃过期回答，并检查各段拼接后是否与草稿完全相同。 |
+| 历史 | 仅在启用历史参考时检索。已选项目会限制候选范围。按相邻字符对的重叠、用户纠正和日期排序，最多 10 段，每项目最多 3 段，每段最多 240 个字符。 | [entry.py](../backend/entry.py) 的 `recall` 排除 Wiki 和演示项。历史上下文包括摘录、日期、项目、模板、字段名和纠正标记。 |
+| 生成 | [server.py](../server.py) 将消息发给配置的模型。提示词要求保留原文，区分已完成和未来动作，逐段给出项目、引用、证据、字段、事实和模板名。 | 示例中第一段可归入「工作进展」，第二段可归入「检查计划」，并将「明天检查管道」列作待办建议。 |
+| 校验 | `classify` 接受 1 到 12 段，逐段检查顺序、引用编号、字段和事实的原文依据。模型复制了完整的双语示例名时，对仅含汉字或仅含英文字母的段落选取对应名称。历史里已有的名称保持原样。 | 字段值必须是当前段的连续原文。「已于凌晨正式发布」可作证据，「已正式发布」省略中间文字，不能直接引用。 |
+| 保存 | [bridge.js](../src/bridge.js) 保存核对后的分段、项目及整理信息。[ontology.js](../src/ontology.js) 将事实关联到原文，支持后续纠正。 | 当前记录可编辑。修改原文若使证据失效，可到旧版本核查。 |
+
+下面是第二段建议的示例。原文中的“明天”可以直接引用。若要展示具体日期，应另外计算并保留原文供核对。
+
+```json
+{
+  "text": "松塔明天检查管道。",
+  "project": "松塔",
+  "refs": [],
+  "evidence": "明天检查管道",
+  "fields": {"时间": "明天", "事项": "检查管道"},
+  "facts": [{"kind": "todo", "quote": "明天检查管道"}],
+  "template": "检查计划"
+}
+```
+
+这是模型响应中 `items` 数组的一项。模型返回的是建议。把“已检查管道”标成待办，即使引文完全匹配也属于语义错误。[评测与重放](EVALUATION.md#template-selection-across-event-stages)分别记录模板命中、语义复核、输出拒绝和成对通过率。
+
+当前模板是自由文本。模型根据事件状态选名，程序没有独立的事件阶段枚举。格式或顶层分段列表不合格时，分类器可再请求一次。字段摘录、事实或分段边界校验失败会拒绝整批建议。用户仍可保留草稿。对日志建议的检查不包含第二个模型裁判。
+
+### 可选改进
+
+下面列出可以独立验证的改进。当前基础版无需安装下面提到的库。
+
+- **结构。** 对明确支持 [JSON Schema 约束输出](https://developers.openai.com/api/docs/guides/structured-outputs) 的接口，分别约束事件类型和阶段，界面根据二者显示本地化名称，同时允许用户自定义。继续支持普通 Chat Completions。先用预约与纪要、报价与下单等成对案例验证。
+- **证据。** 参考 [LangExtract](https://github.com/google/langextract) 的原文定位方法，为字段保存可核对的起止位置。区分展示用的标准化值与逐字证据。用重复文字、否定和跨句输入验证定位。
+- **失败处理。** 参考 [Instructor](https://python.useinstructor.com/concepts/retrying/) 对校验重试和网络重试的区分，单独报告无效字段、超时和语义错误，并限制总请求数。保留原始响应以便在虚构样本上离线重放。
+
+## Journal extraction
+
+The local Python service handles draft suggestions through version 2 of `/suggest`. Background extraction after saving, Wiki generation and question answering use separate requests. The browser preview works without a model.
+
+| Step | Data and checks |
+| --- | --- |
+| Context | [EntryAI.tsx](../src/EntryAI.tsx) sends the draft, project list and current selection on demand or after a 1.4-second pause when enabled. Optional history adds at most ten excerpts of up to 240 characters, at most three per project. The selection restricts the history search. |
+| Retrieval | [entry.py](../backend/entry.py) ranks candidates by overlapping character pairs, corrections and recency. Excerpts include project, date, template, field names and correction status. Demo and Wiki entries are excluded. |
+| Generation | [server.py](../server.py) sends messages to the configured Chat Completions endpoint. The model returns up to 12 ordered segments with projects, evidence, fields, facts, history references and free-form template names. It infers stage from the text. There is no separate stage enum. |
+| Validation | Python checks references and requires field values and fact quotes to occur verbatim within their segment. A malformed response or invalid top-level item list can trigger one retry. An invalid field or boundary can reject the batch. The editor ignores stale replies and checks that the segments reconstruct the draft. |
+| Review | [bridge.js](../src/bridge.js) saves the reviewed suggestions with the source. [ontology.js](../src/ontology.js) links facts to the text. Users can edit entries and inspect prior versions. |
+
+The current classifier asks for JSON and validates the reply locally. Future experiments include [schema-constrained generation](https://developers.openai.com/api/docs/guides/structured-outputs) for event types and stages, [source offsets](https://github.com/google/langextract) for individual fields and [bounded validation retries](https://python.useinstructor.com/concepts/retrying/). These are design references. The basic Python installation requires none of those libraries.
+
+See [evaluation and replay](EVALUATION.md#template-selection-across-event-stages) to compare automatic matches, reviewed names, rejected outputs and pairs where both stages pass.
+
 ## 数据契约
 
 应用数据以记录为单位保存。核心对象和关系由工作记录派生，导出的版本标识为 workstrand/1。src/workspace.js 的 graph 函数输出 objects 和 relations 两个数组。
@@ -39,7 +93,7 @@
 
 ## 写入与推理
 
-1. 输入预览和关联推荐只在当前页面执行，不调用模型。推荐使用项目名和有限的文本重叠，不能保证语义相关。
+1. 规则预览和关联推荐在当前页面执行。手动识别或启用自动识别后，草稿可在保存前发送到配置的模型，具体范围见[日志提取](#日志提取)。
 2. 服务端接收工作区版本号和记录数组，以事务保存。版本冲突返回 409，避免静默覆盖。客户端保存前应留意并行打开的窗口。浏览器独立模式不提供多窗口合并。
 3. 生成任务按内容摘要标识。模型显式开启后，单个后台线程处理待整理项，旧请求只能更新摘要一致的记录。服务失效不阻塞手写日志。失败项可手动重试。
 4. 人工分类优先，其次是规则，最后是模型摘录。模型摘要是可出错的辅助材料。模型提出的条目和人物需要在原文中匹配。拒绝把没有证据的猜测当作可导出的事实。
@@ -49,7 +103,9 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| src/shell.html | 页面、记录编辑、历史筛选、规则提取和数据适配 |
+| src/EntryAI.tsx、backend/entry.py | 草稿建议、历史检索、原文与字段校验 |
+| src/Journal.tsx、src/bridge.js | 记录编辑、分段保存和版本修订 |
+| src/ontology.js、src/shell.html | 规则提取、原文定位和数据校验 |
 | src/workspace.js | 工作区切换、原文、项目后续、版本与关系导出 |
 | src/interactions.js | 草稿、快捷键、相关推荐、手机导航、撤销 |
 | src/design.css、src/workspace.css | 主题变量、布局、响应式交互 |
@@ -60,7 +116,7 @@
 
 ## 组件选择和扩展条件
 
-基础版保留标准库。增强版使用 FastAPI、Pydantic、Microsoft Agent Framework、APScheduler。新页面采用 React 与 TypeScript，编辑器保留原生 JS。前端预构建包随源码分发。
+基础版保留标准库。增强版使用 FastAPI、Pydantic、Microsoft Agent Framework、APScheduler。日志和编辑器使用 React 与 TypeScript，与原生 JavaScript 工作区共享数据。前端预构建包随源码分发。
 
 本版适用于文字日志。每次提交仍携带整个工作区，单次请求小于 32 MiB，备份最多保留十个工作区快照，浏览器配额通常更小。应先用代表性数据测量保存和搜索延迟。数据增长后优先改成按记录提交、增量索引和分页查询，再评估 SQLite FTS5 和中文分词。引入多人同步前必须设计身份验证、隔离、加密和冲突处理。MCP 写入、任意 YAML 本体、自动身份合并均尚未实现。
 

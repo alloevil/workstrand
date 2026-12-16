@@ -8,6 +8,7 @@
   <a href="https://github.com/alloevil/workstrand/releases/latest">Download</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/GUIDE.md">Guide</a> ·
+  <a href="#how-workstrand-extracts-a-work-log">How it works</a> ·
   <a href="docs/versions/V16.md#work-ontology-api-and-sdk">Python SDK &amp; MCP</a>
 </p>
 
@@ -52,6 +53,21 @@ TODO: Retest Friday.
 ![The Redesign draft with a decision and a task detected before saving.](docs/images/start-en.png)
 
 </details>
+
+## How Workstrand extracts a work log
+
+The React editor preserves your text. Local rules recognize explicit markers such as `TODO:` and `Decision:` without a model. For free-form notes, the optional Python service can ask a configured Chat Completions endpoint to suggest projects, templates and facts.
+
+| Draft | Example suggestion | Reason |
+| --- | --- | --- |
+| We booked the design workshop for Friday. | Meeting scheduled | The booking is confirmed. The discussion has yet to happen. |
+| The design workshop ended. We recorded the feedback. | Meeting minutes | The meeting took place and produced notes. |
+
+1. **Choose the context.** Clicking the suggestion button sends the draft, project names and current selection. Optional automatic suggestions do this after a typing pause. A separate history setting adds up to ten excerpts with project and template metadata.
+2. **Extract and verify.** A single model response can split independent events and suggest a template for each. Python checks segment order, literal quotes and history references. These checks catch invented quotes but cannot prove the model chose the right stage.
+3. **Review and save.** Correct a project or template, remove an unwanted suggestion, or keep just the original. Saving an organized entry keeps the source text with its fields and facts. The local service saves to SQLite. Project memory links facts back to their source.
+
+[Extraction design and limits](docs/ARCHITECTURE.md#journal-extraction) · [Model evaluation and replay](docs/EVALUATION.md#template-selection-across-event-stages)
 
 ## Where your notes live
 
