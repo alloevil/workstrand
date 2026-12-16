@@ -74,7 +74,11 @@ Run python3 -m scripts.build to regenerate dist/index.html. Run python3 -m tests
 
 Choose **Edit entry** on the daily feed, a week, a month, a date range or a History result. Under **Assigned project**, choose an existing project, **Unassigned**, or **＋ New project** and type its name. You can also edit the title, body, date and linked Wiki. Save to revise that entry, or close to discard the changes.
 
-Reassigning a project keeps the source text and the reviewed template and marks the assignment as corrected. Changing the title or body retires the old model suggestions. Earlier versions remain attached to the same entry. Other entries from the same draft stay in their original projects.
+Reassigning a project preserves the source and template and marks the assignment as corrected. Other entries from the same draft stay in their original projects.
+
+Open **Edit entry** and expand **Template and fields** to add, rename or clear a template. You can add, rename or remove up to eight fields. Use unique names and copy values directly from the current entry. A template-only change also saves a revision.
+
+Append notes on a new line to preserve existing quotes. Unchanged sentences retain their labels and fields. When an edit changes the supporting sentence, the editor lists what will move to the previous version. Changing “Check the valve tomorrow” to “Cancel the check tomorrow” retires the old task. If you leave the original sentence intact and append a cancellation separately, correct the label too.
 
 If the model labels past work as a task, open **Evidence** and expand **Adjust labels**. Find the quoted text, choose **No category**, then select **Save labels**. You can also change the label to Risk, Decision or Lesson. The original text and other tasks in the same sentence stay intact.
 

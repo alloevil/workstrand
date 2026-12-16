@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from backend import entry, task_judgment
@@ -49,15 +50,38 @@ def error_kind(exc):
     return 'transport'
 
 
-def evaluate(chat, replay=None, reviewer=None):
-    """Exercise production validation. Never include the reply or exception text in reports."""
+def evaluate(chat, replay=None, reviewer=None, trace=None):
+    """Only the separate, local synthetic trace can contain replies. Never log secrets or exceptions."""
     rows = {}
+    strict = {}
+    recoveries = {}
+    suggestions = {}
+
+    def record(label, attempts, result=None):
+        # Flush before the next request. An interrupted run remains replayable.
+        if trace is None:
+            return
+        observation = dict(case=label, draft=DRAFTS[label], attempts=attempts,
+                           reply=attempts[-1] if attempts else None,
+                           items=result['items'] if result else [],
+                           checks=rows[label], strict=strict.get(label),
+                           recovery=recoveries.get(label), suggested_todos=suggestions.get(label, 0))
+        trace.write(json.dumps(observation, ensure_ascii=False)+'\n')
+        trace.flush()
     unresolved = {}
     failures = Counter()
     for label, draft in DRAFTS.items():
         if replay is not None and label not in replay:
             continue
-        active = chat if replay is None else lambda *_: replay[label]
+        attempts = []
+
+        def active(instruction, payload):
+            if replay is not None and attempts:
+                return attempts[-1]
+            raw = chat(instruction, payload) if replay is None else replay[label]
+            attempts.append(raw)
+            return raw
+
         model = SimpleNamespace(chat=active, dump=lambda x: json.dumps(x, ensure_ascii=False),
                                 task_judgment=task_judgment)
         data = dict(draft=draft, projects=PROJECTS, selected='')
@@ -67,9 +91,21 @@ def evaluate(chat, replay=None, reviewer=None):
             reason = error_kind(exc)
             failures[reason] += 1
             rows[label] = dict(error=reason)
+            record(label, attempts)
             continue
+        if len(attempts) > 1:
+            recoveries[label] = 'retry'
+        else:
+            try:
+                json.loads(attempts[0])
+            except json.JSONDecodeError:
+                recoveries[label] = 'format'
+        strict[label], _ = score(label, draft, result['items'], strict=True)
         row, review = score(label, draft, result['items'])
+        if row['facts'] and not strict[label]['facts']:
+            suggestions[label] = sum(f['kind']=='todo' for x in result['items'] for f in x['facts'])
         rows[label] = row
+        record(label, attempts, result)
         if review:
             unresolved[label] = review
     review_count = 0
@@ -87,7 +123,12 @@ def evaluate(chat, replay=None, reviewer=None):
     metrics = {k: [sum(r.get(k) is True for r in valid.values()),
                    sum(k in r for r in valid.values())] for k in DIMENSIONS}
     passed = sum(all(v is True for v in r.values()) for r in valid.values())
+    strict_passed = sum(all(v is True for v in r.values()) for r in strict.values())
     return dict(metrics=metrics, total=len(DRAFTS), attempted=len(rows), valid=len(valid),
+                strict_end_to_end=[strict_passed, len(DRAFTS)], recoveries=recoveries,
+                suggested_todos=suggestions,
+                policy_differences={k: [d for d, v in raw.items() if rows[k][d] != v]
+                                    for k, raw in strict.items() if raw != rows[k]},
                 missing=[k for k in DRAFTS if k not in rows], end_to_end=[passed, len(DRAFTS)],
                 errors=dict(failures), reviewed_segments=review_count,
                 semantic_failures={k: [key for key, value in r.items() if value is False]
@@ -119,6 +160,10 @@ def recordings(path):
             raw = row.get('reply', row.get('response', row.get('raw')))
             if 'draft' in row and (not isinstance(label, str) or row['draft'] != DRAFTS.get(label)):
                 raise ValueError('Recorded draft differs from the fixture')
+            if (label in DRAFTS and raw is None and row.get('attempts') == []
+                    and 'error' in row.get('checks', {})):
+                # A transport failure has no model reply to replay. It stays missing.
+                continue
         if (not isinstance(label, str) or label not in DRAFTS or label in replies
                 or not isinstance(raw, (str, dict))):
             raise ValueError('Expected a unique known case and an unmodified response')
@@ -133,6 +178,9 @@ def main(args=None):
     modes.add_argument('--replay', metavar='JSONL')
     modes.add_argument('--calibration-sheet', action='store_true')
     parser.add_argument('--judge', metavar='LABELED_JSON')
+    capture = parser.add_mutually_exclusive_group()
+    capture.add_argument('--trace', type=Path, help='Create a local JSONL file for synthetic replies')
+    capture.add_argument('--no-trace', action='store_true', help='Keep only the summary')
     options = parser.parse_args(args)
     if options.judge and not options.live:
         parser.error('The optional reviewer is available only with --live')
@@ -145,9 +193,19 @@ def main(args=None):
         if options.judge:
             human = json.loads(Path(options.judge).read_text(encoding='utf-8-sig'))
             judge = journal_judge.independent(os.environ, human)
-        report = evaluate(chat, reviewer=judge)
+        if not options.no_trace and not options.trace:
+            stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
+            options.trace = Path('dist/journal-evaluations') / f'journal-{stamp}.jsonl'
     else:
-        report = evaluate(None, recordings(options.replay))
+        chat = judge = None
+    replay = None if options.live else recordings(options.replay)
+    if options.trace:
+        options.trace.parent.mkdir(parents=True, exist_ok=True)
+        with options.trace.open('x', encoding='utf-8') as trace:
+            report = evaluate(chat, replay, judge, trace)
+        report['trace'] = str(options.trace)
+    else:
+        report = evaluate(chat, replay, judge)
     report['mode'] = 'live' if options.live else 'replay'
     print(json.dumps(report, indent=2))
     return int(report['end_to_end'][0] != report['total'])

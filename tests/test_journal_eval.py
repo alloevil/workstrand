@@ -219,6 +219,80 @@ class JournalEvaluation(unittest.TestCase):
         self.assertEqual(result['needs_review'], ['new'])
         self.assertEqual(result['end_to_end'], [0, 12])
 
+    def test_policy_keeps_strict_score_and_grounded_tasks(self):
+        values = fixtures()
+        values['ambiguity'][0].update(template='资料整理', fields={'事项':'整理了资料'})
+        for part in values['three'][:2]:
+            part['facts'] = [dict(kind='todo', quote=part['text'])]
+        values['two'][0]['template'] = '云雀 · 研发进展'
+        records = {k: reply(k, v) for k, v in values.items()}
+        report = bench.evaluate(None, records)
+        self.assertEqual(report['end_to_end'], [12, 12])
+        self.assertEqual(report['strict_end_to_end'], [9, 12])
+        self.assertEqual(report['suggested_todos'], {'three':2})
+        self.assertEqual(set(report['policy_differences']), {'three','ambiguity','two'})
+        values['three'][2]['facts'] = [dict(kind='todo',quote='fixed a crash')]
+        values['ambiguity'][0]['template'] = '董事会决议'
+        result = bench.evaluate(None, {k:reply(k,values[k]) for k in ('three','ambiguity')})
+        self.assertEqual(result['needs_review'], ['ambiguity'])
+        self.assertFalse(result['cases']['three']['facts'])
+        self.assertEqual(result['suggested_todos'], {})
+        self.assertEqual(result['end_to_end'], [0, 12])
+
+    def test_format_recovery_and_retry_bound(self):
+        raw = reply('implicit',fixtures()['implicit'])
+        swapped = raw[:-2] + '}]'
+        self.assertTrue(raw.endswith(']}'))
+        wrapped = '\ufeff'+'\x60'*3+'json\n'+raw+'\n'+'\x60'*3
+        for value in (swapped, wrapped):
+            result = bench.evaluate(None, {'implicit': value})
+            self.assertEqual(result['end_to_end'], [1, 12])
+            self.assertEqual(result['recoveries'], {'implicit':'format'})
+        for bad in (raw[:-1], raw+'}', raw+' {}', 'text '+raw, raw+' trailing',
+                    '{"items":[],"items":[{}]}', '{"items":[]}', '[]', None):
+            self.assertIn('error', bench.evaluate(None, {'implicit':bad})['cases']['implicit'])
+        sequence = iter(['{"items":', raw])
+        replies = []
+        def chat(prompt,payload):
+            if json.loads(payload)['draft']!=bench.DRAFTS['implicit']:
+                raise TimeoutError('private exception')
+            replies.append(prompt)
+            return next(sequence)
+        output = StringIO()
+        result = bench.evaluate(chat, trace=output)
+        self.assertEqual(len(replies),2)
+        self.assertEqual(result['recoveries'], {'implicit':'retry'})
+        first = json.loads(output.getvalue().splitlines()[0])
+        self.assertEqual(first['attempts'], ['{"items":', raw])
+        self.assertEqual(first['items'][0]['template'],'会议纪要')
+        self.assertNotIn('private exception',output.getvalue())
+        self.assertNotIn('会议纪要',json.dumps(result,ensure_ascii=False))
+
+    def test_local_trace_is_replayable_and_exclusive(self):
+        values = fixtures()
+        values['ambiguity'][0]['template'] = '日常工作'
+        def chat(_,wire):
+            draft = json.loads(wire)['draft']
+            key = next(k for k,v in bench.DRAFTS.items() if v==draft)
+            if key=='context':
+                raise TimeoutError('private exception')
+            return '{"items":[' if key=='retro' else reply(key,values[key])
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, 'Remote', return_value=chat):
+            path = Path(tmp)/'journal.jsonl'
+            with redirect_stdout(StringIO()) as stream:
+                self.assertEqual(bench.main(['--live','--trace',str(path)]), 1)
+            self.assertNotIn('日常工作',stream.getvalue())
+            records = {x['case']:x for x in map(json.loads,path.read_text('utf8').splitlines())}
+            self.assertEqual(records['ambiguity']['items'][0]['template'],'日常工作')
+            self.assertEqual(records['retro']['checks']['error'],'invalid_json')
+            self.assertEqual(len(records['retro']['attempts']),2)
+            self.assertEqual(records['context']['attempts'],[])
+            replay = bench.evaluate(None,bench.recordings(path))
+            self.assertEqual(replay['missing'],['context'])
+            self.assertEqual(replay['errors'],{'invalid_json':1})
+            with self.assertRaises(FileExistsError):
+                bench.main(['--live','--trace',str(path)])
+
     def test_legacy_recordings(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(bench, 'Remote') as remote:
             path = Path(tmp)/'run.jsonl'

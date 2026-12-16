@@ -66,7 +66,8 @@ function explicitProject(text){
 function validOrganisation(x){
  const m=x.organised
  const exact=v=>typeof v==='string'&&m.raw.includes(v)
- return typeof m.raw==='string'&&m.raw.length<=14000&&m.raw.trim().split('\n')[0]===x.title&&m.raw.trim().slice(x.title.length).trim()===x.body&&
+ return typeof m.raw==='string'&&m.raw.length<=14000&&(m.raw===x.title+'\n'+x.body||
+  m.raw.trim().split('\n')[0]===x.title&&m.raw.trim().slice(x.title.length).trim()===x.body)&&
   typeof m.template==='string'&&m.template.length<=48&&exact(m.evidence)&&
   m.fields&&typeof m.fields==='object'&&!Array.isArray(m.fields)&&Object.keys(m.fields).length<=8&&Object.values(m.fields).every(exact)&&
   Array.isArray(m.facts)&&m.facts.length<=12&&m.facts.every(f=>f&&Object.hasOwn(captureLabels,f.kind)&&exact(f.quote))&&
@@ -195,8 +196,24 @@ function capture(x){
  let info={candidate,people,identities,originals,organizations,items,parts,updates:visible,summary:ai?.summary||x.title}
  cache.set(x,info);return info
 }
+// A matching substring alone is insufficient: a new negation can reverse a task.
+function journalRevision(x,title,body){
+ const m=x.organised,changed=title!==x.title||body!==x.body
+ const raw=changed?title+(body?'\n'+body:''):m?.raw??x.sourceRaw??(title+(body?'\n'+body:''))
+ const original=m?.raw??x.sourceRaw??(x.title+'\n'+x.body)
+ const sentences=text=>text.split(/(?<=[。！？!?；;\n])|(?<=\.)\s+/u).map(s=>s.trim()).filter(Boolean)
+ const current=new Set(sentences(raw)),prior=sentences(original)
+ // Extra lines can leave multi-sentence and multiline excerpts intact.
+ const appended=raw.startsWith(original.trim()+'\n')
+ const keep=q=>!changed||!!q&&raw.includes(q)&&(appended||prior.some(s=>s.includes(q)&&current.has(s)))
+ const facts=(m?.facts||[]).filter(f=>keep(f.quote))
+ const fields=Object.fromEntries(Object.entries(m?.fields||{}).filter(([,v])=>keep(v)))
+ const evidence=keep(m?.evidence)?m?.evidence||'':''
+ const anchored=!!(evidence||facts.length||Object.keys(fields).length||!changed||current.has(prior[0]))
+ return {raw,changed,keep,facts,fields,evidence,anchored}
+}
 function revise(x,next){
- if(JSON.stringify(x.images||[])===JSON.stringify(next.images||[])&&!['title','body','p','day','link'].some(k=>(x[k]||'')!==(next[k]||'')))return x
+ if(JSON.stringify(x.organised)===JSON.stringify(next.organised)&&JSON.stringify(x.images||[])===JSON.stringify(next.images||[])&&!['title','body','p','day','link'].some(k=>(x[k]||'')!==(next[k]||'')))return x
  const {versions=[],...snapshot}=x
  // Preserve the original legacy spelling for audit without treating it as
  // a calendar date when this repaired note is backed up and restored.
