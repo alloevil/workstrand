@@ -47,7 +47,7 @@ python -m tests.journal_eval --replay replies.jsonl
 python -m tests.journal_eval --live
 ```
 
-The first two commands run offline. The live command uses the HTTPS settings above, with at most 24 generator calls including one JSON retry per draft. A zero exit from replay or live mode requires all 12 cases to pass. A partial replay can still diagnose individual cases.
+The first two commands run offline. The live command uses the HTTPS settings above, with at most 24 generator calls including one retry per draft. The parser can unwrap a single JSON fence or reorder a transposed closing suffix if every required delimiter is present. It never completes a truncated response. All recovered objects still pass through the same duplicate-key, segment and quotation checks. A zero exit from replay or live mode requires all 12 cases to pass. A partial replay can still diagnose individual cases.
 
 ### Reading the report
 
@@ -55,13 +55,17 @@ The first two commands run offline. The live command uses the HTTPS settings abo
 | --- | --- |
 | `total`, `attempted`, `valid`, `missing` | Fixed case count, evaluated cases, accepted responses and absent inputs |
 | `end_to_end` | Fully correct cases out of all 12. Missing, malformed, unavailable and unresolved cases earn no credit |
+| `strict_end_to_end` | Original exact rubric on the same parsed items, before policy allowances and optional review |
+| `policy_differences` | Case IDs and dimensions whose final verdict differs from that strict comparison |
+| `suggested_todos` | Count of extra, editable task suggestions admitted by the narrowly annotated action cases |
+| `recoveries` | Valid results obtained after a format normalization or a second response |
 | `metrics` | Pass count and eligible case count for each check. Only valid responses enter these denominators. A zero denominator means no observation |
 | `errors` | Timeouts, rate limits, other transport failures, invalid JSON and rejected schema or grounding. Reviewer errors have a separate prefix |
 | `semantic_failures`, `needs_review` | Failed checks by case, and otherwise valid cases whose template labels still need adjudication |
 
-Each case must match the ordered projects and segment boundaries, reconstruct the original text verbatim, and supply only the annotated historical sources. Separators may belong to either adjacent segment. Required decisions and open actions must appear with the right type and literal evidence. Extra claims fail, including a decision inferred from a project kickoff. A retrospective may include the supported lesson. Ambiguous, negative and instruction-only notes must abstain from project, template, fact and history assignments. The negative fixture permits a literal undecided status with an optional topic. A topic without the negation or a decision label still fails.
+Each case must match the ordered projects and segment boundaries, reconstruct the original text verbatim, and supply only the annotated historical sources. Separators may belong to either adjacent segment. Required decisions and open actions must appear with the right type and literal evidence. Unsupported claims fail, including a decision inferred from a project kickoff or a task attached to completed work. A retrospective may include the supported lesson. For the two ambiguous action phrases in `three`, a verbatim optional task can count as an editable suggestion. The strict score still flags it. Negative and instruction-only notes must abstain from project, template, fact and history assignments. The generic filing note may use a neutral descriptive template and a literal description, without inferring a project or task. The negative fixture permits a literal undecided status with an optional topic. A topic without the negation or a decision label still fails.
 
-Every concrete segment needs its own template. Full labels are compared after case, spacing and Unicode normalization. Unknown wording remains unresolved. A corrected historical label must match the user's preferred wording. The suite checks literal field grounding through the classifier and does not measure the completeness of arbitrary generated fields.
+Every concrete segment needs its own template. Full labels are compared after case, spacing and Unicode normalization. An exact project prefix with a separator is allowed for unpinned templates. Unknown wording remains unresolved. A corrected historical label must match the user's preferred wording. The suite checks literal field grounding through the classifier and does not measure the completeness of arbitrary generated fields.
 
 A replay file is UTF-8 JSON Lines with one unique case key and raw generator reply per line, for example
 
@@ -69,7 +73,14 @@ A replay file is UTF-8 JSON Lines with one unique case key and raw generator rep
 {"case":"ambiguity","reply":{"items":[{}]}}
 ```
 
-A string reply preserves malformed JSON for diagnosis. The optional draft must exactly match the fixture. Keep evaluation files local. Reports contain case identifiers and outcomes without response bodies, history or credentials.
+A string reply preserves malformed JSON for diagnosis. The optional draft must exactly match the fixture. Keep evaluation files local. Summaries exclude response bodies, history and credentials.
+
+The live CLI creates a separate, Git-ignored file under `dist/journal-evaluations/`. Use `--no-trace` to disable it or `--trace PATH` to choose a new file for a live run or replay. Existing files are never overwritten. The synthetic runner flushes one line per case, including the draft, all returned attempts, final reply, parsed templates, fields, facts and pre-review verdicts. Transport failures without a reply remain missing during replay. An independent review changes only the final summary. The production journal does not log model replies.
+
+```sh
+python -m tests.journal_eval --live --trace dist/journal-evaluations/run-01.jsonl
+python -m tests.journal_eval --replay dist/journal-evaluations/run-01.jsonl
+```
 
 Earlier captures can also be replayed directly. Each line is a two-string JSON array containing the case ID or the complete original draft, followed by the raw model reply. Both keys resolve to the same case. Unknown drafts, duplicate cases and malformed pairs are rejected. Replay each batch separately so a partial retest cannot borrow answers from another model or prompt.
 

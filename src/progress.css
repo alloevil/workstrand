@@ -126,3 +126,8 @@
 .editProject{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
 .editProject label{font-weight:600}
 .editProject :is(select,input){min-width:0;flex:1 1 145px;max-width:100%}
+
+.editTemplate>label{display:flex;align-items:center;gap:10px;margin-top:10px}
+.editTemplate input{min-width:0;flex:1}
+.editTemplate .bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;margin:8px 0}
+.editTemplate .bar input{width:100%}

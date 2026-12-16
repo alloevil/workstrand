@@ -125,7 +125,10 @@ def draft_assistance(browser, app, collect):
     p.locator('#eb').fill('核对后改为手动记录')
     p.locator('#modal #ok').click()
     expect(p.locator('#modal')).to_be_hidden()
-    assert 'organised' not in saved[-1][0]
+    revised=saved[-1][0]['organised']
+    assert revised['raw']=='会议确定范围\n核对后改为手动记录'
+    assert revised['facts']==a['facts'] and revised['fields']==a['fields']
+    assert saved[-1][0]['versions'][-1]['organised']['raw']==a['raw']
     note.fill('讨论确定范围')
     p.locator('.entryAI button').first.click()
     expect(p.locator('.entryAI section')).to_have_count(1)

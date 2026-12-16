@@ -428,6 +428,82 @@ def edit_saved_labels(p,app,before_reload=None):
         assert p.evaluate("get('span-note').organised")==original
         actual=p.evaluate("extract(get('span-note')).items.map(o=>[o.v,o.k])")
         assert actual==([['排查管道漏水',choice]] if choice else [])+[['检查阀门','todo']]
+    # Changing just the template must create a revision, even without text edits.
+    def editor():
+        p.locator('.entry .editEntry').click()
+        expect(p.locator('#entryTemplate')).to_be_visible()
+
+    def commit():
+        p.locator('#modal #ok').click()
+        expect(p.locator('#modal')).to_be_hidden()
+        if before_reload:
+            before_reload(p)
+        p.reload()
+        expect(p.locator('.entry')).to_be_visible()
+        return p.evaluate("get('span-note')")
+
+    editor()
+    p.locator('#entryTemplate').fill('管道巡检')
+    add=p.get_by_role('button',name='＋ 添加字段')
+    add.click()
+    p.get_by_label('字段名 1').fill('安排')
+    p.get_by_label('原文片段 1').fill('不存在的证据')
+    expect(p.locator('#ok')).to_be_disabled()
+    p.get_by_label('原文片段 1').fill('明天检查阀门')
+    add.click()
+    p.get_by_label('字段名 2').fill('安排')
+    p.get_by_label('原文片段 2').fill('漏水')
+    expect(p.locator('#ok')).to_be_disabled()
+    p.get_by_label('字段名 2').fill('问题')
+    row=commit()
+    assert row['versions'][-1]['organised']==original
+    meta=row['organised']
+    assert meta['template']=='管道巡检' and meta['corrected']
+    assert meta['fields']=={'安排':'明天检查阀门','问题':'漏水'}
+    editor()
+    p.locator('#entryTemplate').fill('不应保存')
+    p.keyboard.press('Escape')
+    editor()
+    expect(p.locator('#entryTemplate')).to_have_value('管道巡检')
+    p.locator('.editTemplate button.link').nth(1).click()
+    p.get_by_label('字段名 1').fill('计划')
+    p.locator('#eb').fill('保留这条说明。补充说明。')
+    row=commit()
+    assert row['organised']['fields']=={'计划':'明天检查阀门'}
+    assert row['organised']['raw']==title+'\n'+row['body']
+    assert row['organised']['facts']==original['facts']
+    assert row['versions'][-1]['organised']==meta
+    assert p.evaluate("extract(get('span-note')).items.map(o=>o.k)")==['risk','todo']
+    editor()
+    p.locator('#eb').fill('保留这条说明。补充说明。\n明天记录温度。')
+    p.locator('#modal #ok').click()
+    expect(p.locator('#modal')).to_be_hidden()
+    click(p.locator('.entry'),'原文与依据')
+    p.locator('#trace summary').filter(has_text='校正分类').click()
+    label('明天记录温度。').select_option('todo')
+    click(p.locator('#trace'),'保存分类')
+    expect(p.locator('#modal')).to_be_hidden()
+    editor()
+    p.locator('#eb').fill('保留这条说明。补充说明。\n取消明天记录温度。')
+    expect(p.locator('#modal [role=status]')).to_contain_text('明天记录温度。')
+    row=commit()
+    assert row['organised']['fields']=={'计划':'明天检查阀门'}
+    assert p.evaluate("extract(get('span-note')).items.map(o=>o.k)")==['risk','todo']
+    editor()
+    p.locator('#et').fill('松塔已取消明天检查阀门。')
+    expect(p.locator('#modal [role=status]')).to_be_visible()
+    row=commit()
+    assert not row.get('organised') and not row.get('corrections')
+    assert not p.evaluate("extract(get('span-note')).items")
+    assert row['versions'][-1]['organised']['template']=='管道巡检'
+    p.locator('.entry .editEntry').click()
+    p.locator('.editTemplate summary').click()
+    p.locator('#entryTemplate').fill('情况说明')
+    row=commit()
+    assert row['organised']['template']=='情况说明' and row['organised']['facts']==[]
+    editor()
+    p.locator('#entryTemplate').fill('')
+    assert commit()['organised']['template']==''
     if before_reload:
         before_reload(p)
 

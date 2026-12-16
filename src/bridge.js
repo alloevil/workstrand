@@ -614,15 +614,27 @@ function edit(id,w=false,body=''){
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.editor(modal,{
-  existing:!!id,repairDay:!calendarDay(x.day),x,word,rows,projects:[...new Set(rows.map(y=>y.p).filter(Boolean))],links,heading,inspect:inspectSource,
+  existing:!!id,journalRevision,repairDay:!calendarDay(x.day),x,word,rows,projects:[...new Set(rows.map(y=>y.p).filter(Boolean))],links,heading,inspect:inspectSource,
   close:()=>modal.close(),remove:()=>removeItem(id),
-  commit:values=>{
+  commit:(values,metadata)=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
    const next={...x,...values,p:values.p,day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
    if(!x.wiki){
     next.captureMode='semantic'
-    if(next.title!==x.title||next.body!==x.body){delete next.organised;delete next.sourceRaw}
-    else if(x.organised&&next.p!==x.p)next.organised={...x.organised,corrected:true}
+    const r=journalRevision(x,next.title,next.body)
+    if(r.changed){
+     delete next.sourceRaw
+     if(x.corrections)next.corrections=x.corrections.filter(c=>r.keep(c.text))
+     if(x.closed)next.closed=x.closed.filter(r.keep)
+     if(x.decisions)next.decisions=x.decisions.filter(d=>r.keep(d.quote))
+    }
+    if(metadata){
+     const m=x.organised
+     const corrected=!!(m?.corrected||metadata.edited||next.p!==x.p)
+     const sources=r.anchored&&m?m.sources:[]
+     if(!m||metadata.edited||r.changed||next.p!==x.p)next.organised={...(m||{batch:x.id,index:0,count:1}),raw:r.raw,template:metadata.template,
+      fields:metadata.fields,facts:r.facts,evidence:r.evidence,sources,corrected}
+    }else if(r.changed)delete next.organised
    }
    return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
   }

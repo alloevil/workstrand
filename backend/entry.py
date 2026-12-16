@@ -1,6 +1,7 @@
 """Local AI preferences and advisory draft classification. Never save a user's draft here."""
 import json
 import os
+import re
 import tempfile
 import threading
 from urllib.parse import urlsplit
@@ -178,18 +179,51 @@ def recall(rows, draft, names, selected):
     return examples
 
 
+def journal_object(s, raw):
+    """Accept one complete object. Never invent a value, delimiter or missing text."""
+    if not isinstance(raw, str):
+        raise ValueError('Expected model text')
+    raw = raw.strip().removeprefix('\ufeff').strip()
+    fence = re.fullmatch(r'\x60{3}(?:json)?\s*(.*?)\s*\x60{3}', raw, re.I | re.S)
+    if fence:
+        raw = fence[1]
+    try:
+        return s.task_judgment.response(raw)
+    except json.JSONDecodeError as error:
+        # Some models swap the last ] and }. Only permute an existing closing
+        # suffix after a valid prefix. Reject missing/extra brackets or tokens.
+        rest = raw[error.pos:]
+        if not re.fullmatch(r'[\]\}\s]+', rest):
+            raise
+        stack = []
+        for token in re.findall(r'"(?:[^"\\]|\\.)*"|[\[\]{}]', raw[:error.pos]):
+            if token in ('[', '{'):
+                stack.append(']' if token == '[' else '}')
+            elif token in (']', '}'):
+                stack.pop()
+        suffix = ''.join(reversed(stack))
+        if sorted(suffix) != sorted(''.join(rest.split())):
+            raise
+        return s.task_judgment.response(raw[:error.pos]+suffix)
+
+
 def classify(s, data, history):
     payload = dict(data, history=history)
     encoded = s.dump(payload)
-    try:
-        result = s.task_judgment.response(s.chat(JOURNAL,encoded))
-    except json.JSONDecodeError:
-        # Never repair a broken response by guessing its missing content.
-        retry = JOURNAL+'\nThe last reply was invalid JSON. Regenerate the complete JSON object from the input.'
-        result = s.task_judgment.response(s.chat(retry,encoded))
-    parts = result.get('items')
-    if not isinstance(parts,list) or not 1 <= len(parts) <= 12:
-        raise ValueError('Invalid segments')
+    for attempt in range(2):
+        instruction = JOURNAL if not attempt else JOURNAL + (
+            '\nRetry from the original input. Return just {"items":[...]} with compact JSON. '
+            'Omit optional empty fields. Do not omit text segments. Close each object before its array.')
+        try:
+            raw = s.chat(instruction, encoded)
+            result = journal_object(s, raw)
+            parts = result.get('items')
+            if not isinstance(parts, list) or not 1 <= len(parts) <= 12:
+                raise ValueError('Invalid segments')
+            break
+        except ValueError:
+            if attempt:
+                raise
     draft, selected = data['draft'], data['selected']
     items, end = [], 0
     for item in parts:

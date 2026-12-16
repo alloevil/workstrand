@@ -219,6 +219,25 @@ function Editor({w}:Props){
  const {x,word:t,rows}=w,[title,setTitle]=useState(x.title),[body,write]=useState(x.body),[project,pick]=useState(x.p),[day,date]=useState(w.repairDay?'':x.day),[link,connect]=useState(x.link||''),[preview,show]=useState(false),[images,setImages]=useState<string[]>(x.images||[]),[busy,wait]=useState(false)
  const [newProject,nameProject]=useState('')
  const assignment=project==='!'?newProject.trim():project
+ const canOrganise=w.existing&&!x.wiki
+ const m=x.organised,originalTitle=title===x.title?title:title.trim()
+ const revision=w.journalRevision(x,originalTitle,body)
+ const [label,rename]=useState<string|undefined>()
+ const [pairs,update]=useState<[string,string][]|undefined>()
+ const template=label??(revision.anchored?m?.template||'':'')
+ const fields:[string,string][]=pairs??Object.entries(revision.fields)
+ const keys=fields.map(([k])=>k.trim())
+ const invalidFields=fields.some(([k,v],i)=>!k.trim()||keys.indexOf(k.trim())!==i||!v.trim()||!revision.raw.includes(v))
+ const hasMetadata=canOrganise&&(!!template.trim()||!!fields.length||!!m&&revision.anchored)
+ const tooLong=hasMetadata&&revision.raw.length>14000
+ const removed=canOrganise&&revision.changed?[...new Set<string>([
+  ...(m?.facts||[]).map((f:any)=>f.quote).filter((q:string)=>!revision.keep(q)),
+  ...(x.corrections||[]).filter((c:any)=>c.kind&&!revision.keep(c.text)).map((c:any)=>c.text),
+  ...Object.keys(m?.fields||{}).filter(k=>!Object.hasOwn(revision.fields,k)),
+  ...(!revision.anchored&&m?.template?[m.template]:[])])]:[]
+ function changeField(i:number,j:number,value:string){
+  update(fields.map(([k,v],n)=>n===i?[j===0?value:k,j===1?value:v]:[k,v]))
+ }
  const invalidProject=project==='!'&&(!assignment||['!','*','__none__'].includes(assignment)||assignment.length>160||/[\u0000-\u001f\u007f]/.test(assignment))
  const area=useRef<HTMLTextAreaElement>(null),file=useRef<HTMLInputElement>(null)
  function attach(f?:File){
@@ -234,9 +253,11 @@ function Editor({w}:Props){
   requestAnimationFrame(()=>{el.focus();el.setSelectionRange(at+tag.length,at+tag.length)})
  }
  async function submit(){
-  if(!title.trim()||!day||invalidProject||busy)return
+  if(!title.trim()||!day||invalidProject||invalidFields||tooLong||busy)return
   wait(true)
-  try{await w.commit({title:title===x.title?title:title.trim(),body,p:assignment,day,link,images})}finally{wait(false)}
+  const metadata=hasMetadata?{template:template.trim(),fields:Object.fromEntries(fields.map(([,v],i)=>[keys[i],v])),
+   edited:label!==undefined||pairs!==undefined}:undefined
+  try{await w.commit({title:originalTitle,body,p:assignment,day,link,images},metadata)}finally{wait(false)}
  }
  return <><div className="row"><h2 className="grow">{w.heading}</h2><button aria-label={t('关闭','Close')} onClick={w.close}>×</button></div>
  <input id="et" placeholder={t('标题','Title')} value={title} onChange={e=>setTitle(e.target.value)}/>
@@ -253,13 +274,28 @@ function Editor({w}:Props){
  <div className="bar"><button className="line" onClick={()=>show(!preview)}>{preview?t('继续编辑','Edit'):t('Markdown · 预览','Markdown · Preview')}</button><input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{attach(e.target.files?.[0]);e.target.value=''}}/><button className="soft" onClick={()=>file.current?.click()}>{t('添加图片','Attach image')}</button>
  <select style={{maxWidth:'40%'}} aria-label={t('引用','Reference')} value="" onChange={e=>insert(e.target.value)}><option value="">{t('[[ 引用 ]]','[[ Link ]]')}</option>{rows.filter((y:any)=>y.id!==x.id).map((y:any)=><option key={y.id} value={y.id}>{y.title.slice(0,58)}</option>)}</select></div>
  {preview&&<Markdown text={body}/>}
+ {canOrganise&&<details className="audit editTemplate" open={!!m}>
+  <summary>{t('模板与字段','Template and fields')}</summary>
+  <label>{t('模板名称','Template name')}
+   <input id="entryTemplate" value={template} maxLength={48} placeholder={t('普通记录','Plain note')} onChange={e=>rename(e.target.value)}/>
+  </label>
+  {fields.map(([k,v],i)=><div key={i} className="bar">
+   <input aria-label={t('字段名','Field name')+' '+(i+1)} maxLength={40} value={k} onChange={e=>changeField(i,0,e.target.value)}/>
+   <input aria-label={t('原文片段','Source excerpt')+' '+(i+1)} maxLength={500} value={v} onChange={e=>changeField(i,1,e.target.value)}/>
+   <button className="link" onClick={()=>update(fields.filter((_,n)=>i!==n))}>{t('移除','Remove')}</button>
+  </div>)}
+  <button className="link" disabled={fields.length>=8} onClick={()=>update([...fields,['','']])}>{t('＋ 添加字段','＋ Add field')}</button>
+  {invalidFields&&<p role="alert">{t('请填写不重复的字段名，字段值须逐字摘自当前记录。','Use unique field names and copy each value from the current entry.')}</p>}
+ </details>}
+ {tooLong&&<p role="alert">{t('含模板的记录最多 14000 字，请分条保存。','Split entries with templates over 14,000 characters.')}</p>}
+ {!!removed.length&&<p role="status">{t('原文依据已变，以下内容将移至旧版本。','Evidence changed. These items will remain in the previous version.')} {removed.join(' · ')}</p>}
  <div id="pics">{images.map((v,i)=><div key={i}><img className="localImage" src={v} alt={t('本地配图','Local image')}/><button onClick={()=>setImages(images.filter((_,j)=>i!==j))}>{t('移除图片','Remove')}</button></div>)}</div>
  {w.links.map(([name,items]:any)=>items.length>0&&<details className="audit" key={name}><summary>{name} · {items.length}</summary>{items.map((v:any)=><button className="full" key={v.id} onClick={()=>w.inspect(v.id)}>{v.day} · {v.title}</button>)}</details>)}
  {x.knowledge?.summary&&<p className="welcome">{x.knowledge.summary}</p>}
  {w.repairDay&&<p>{t('请选择正确的日期。原记录为 ','Choose a valid date. Original value was ')}{x.day}</p>}
  {(!x.wiki||w.repairDay)&&<input id="ed" type="date" value={day} onChange={e=>date(e.target.value)}/>}
  {!x.wiki&&<select id="el" value={link} onChange={e=>connect(e.target.value)}><option value="">{t('关联 Wiki','Link Wiki')}</option>{rows.filter((v:any)=>v.wiki).map((v:any)=><option key={v.id} value={v.id}>{v.title}</option>)}</select>}
- <div className="row title">{w.existing&&<button onClick={w.remove}>{t('删除','Delete')}</button>}<div className="grow"/><button id="ok" className="primary" disabled={!title.trim()||!day||invalidProject||busy} onClick={submit}>{t('保存','Save')}</button></div></>
+ <div className="row title">{w.existing&&<button onClick={w.remove}>{t('删除','Delete')}</button>}<div className="grow"/><button id="ok" className="primary" disabled={!title.trim()||!day||invalidProject||invalidFields||tooLong||busy} onClick={submit}>{t('保存','Save')}</button></div></>
 }
 export function editor(el:HTMLElement,w:any){const root=createRoot(el);root.render(<Editor w={w}/>);return root}
 
