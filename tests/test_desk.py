@@ -624,6 +624,12 @@ class DraftAssistance(unittest.TestCase):
                 chat.return_value=s.dump(dict(items=bad))
                 with self.assertRaises(ValueError):
                     s.dispatch('/suggest',d)
+            plain = dict(items=[dict(fields={'主题':'星桥'},project='',template='')])
+            chat.side_effect = ['{"items":[}',s.dump(plain)]
+            self.assertEqual(s.dispatch('/suggest',d)['items'][0]['fields'],{'主题':'星桥'})
+            chat.side_effect = ['not json','still not json']
+            with self.assertRaises(json.JSONDecodeError):
+                s.dispatch('/suggest',d)
             s.cfg.clear()
             with self.assertRaises(ValueError):
                 s.dispatch('/suggest',d)

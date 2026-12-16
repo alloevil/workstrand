@@ -39,6 +39,6 @@ Task cases use one extraction request and a blind review for each populated task
 
 ## Journal capture
 
-Run `python -m tests.journal_eval --live` from a checkout with the same HTTPS evaluation variables as above. This makes at most twelve requests, all with fictional records. The runner measures exact ordered project assignment, segment count, template labels on annotated cases, lossless reconstruction and abstention on ambiguous, negative and instruction-like inputs. The output shows pass counts and denominators. Errors count as failures. A nonzero exit signals a mismatch. Template scoring accepts the listed synonyms only. This small suite does not measure accuracy on personal records.
+Run `python -m tests.journal_eval --live` from a checkout with the same HTTPS evaluation variables as above. This makes at most 24 requests across 12 cases including one allowed syntax retry per case, all with fictional records. The runner measures exact ordered project assignment, segment count, template labels on annotated cases, lossless reconstruction and abstention on ambiguous, negative and instruction-like inputs. The output shows pass counts and denominators. Errors count as failures. A nonzero exit signals a mismatch. Template scoring accepts the listed synonyms only. This small suite does not measure accuracy on personal records.
 
 The offline tests in `tests.test_desk.DraftAssistance` use fixed model responses to verify history isolation, manual overrides and rejection of unsupported output.

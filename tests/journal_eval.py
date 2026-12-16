@@ -63,7 +63,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--live',action='store_true',required=True)
     parser.parse_args()
-    report=run(Remote(os.environ,12,len(CASES)))
+    report=run(Remote(os.environ,12,2*len(CASES)))
     print(json.dumps(report))
     if any(ok!=total for ok,total in report.values()):
         raise SystemExit(1)
