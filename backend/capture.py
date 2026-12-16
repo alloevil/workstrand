@@ -27,7 +27,7 @@ def evidence(row, updates=None):
              for q in ai[kind][:20] if isinstance(q, str) and q.strip()]
     if row.get('captureMode') == 'semantic':
         content = row['title']+'\n'+row['body']
-        facts = {q:(k,'model') for q,k in model}
+        facts = {} if row.get('organised') else {q:(k,'model') for q,k in model}
         for f in (row.get('organised') or {}).get('facts',[]):
             facts[f['quote']] = (f['kind'],'model')
         for q in map(str.strip,content.splitlines()):

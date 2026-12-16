@@ -115,7 +115,8 @@ function capture(x){
   function put(q,k,origin){
    if(q&&t.includes(q))facts.set(q,{v:q,k,origin,done:k==='todo'&&closed.has(q)})
   }
-  for(const [q,k] of model)put(q,k,'model')
+  // Background extraction must not resurrect facts removed in the saved preview.
+  if(!x.organised)for(const [q,k] of model)put(q,k,'model')
   for(const f of x.organised?.facts||[])put(f.quote,f.kind,'model')
   for(const raw of t.split(/\r?\n/)){
    const q=raw.trim(),k=captureKind(captureLabels,q)

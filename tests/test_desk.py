@@ -629,7 +629,9 @@ class DraftAssistance(unittest.TestCase):
                 s.dispatch('/suggest',d)
         row=dict(title='明天确认',body='',captureMode='semantic')
         self.assertEqual(list(capture.evidence(row)),[])
-        row.update(body='待办：复验',organised=part,knowledge=dict(todo=['复验']))
+        row.update(organised=part,knowledge=dict(todo=['明天确认']))
+        self.assertEqual(list(capture.evidence(row)),[])
+        row.update(body='待办：复验',knowledge=dict(todo=['复验']))
         self.assertEqual(list(capture.evidence(row)),[('待办：复验','todo','user')])
         with patch('builtins.print'):
             report=run(lambda _,data:s.dump(dict(items=[{}])))

@@ -103,11 +103,27 @@ def draft_assistance(browser, app, collect):
     assert a['facts'][0]['kind']=='decision'
     assert '图纸' not in json.dumps(rows,ensure_ascii=False)
     assert p.evaluate("capture(data[0]).items[0].k")== 'decision'
+    assert p.evaluate("""()=>{
+      const x=data[0]
+      if(guess('项目：蓝杉')!=='蓝杉')return false
+      try{normalize([{...x,organised:{...x.organised,raw:'overwritten'}}]);return false}catch{}
+      try{composeEntries([{raw:'stale'}]);return false}catch{}
+      const extra={...x,knowledge:{todo:['会议确定范围','确定范围']}}
+      const values=capture(extra).items
+      if(values.length!==1||values[0].k!=='decision')return false
+      const reviewed={...x,decisions:[{quote:'确定范围'}]}
+      return capture(reviewed).items[0].origin==='user'
+    }""")
     p.locator('.entry').first.get_by_label('编辑记录').click()
     p.locator('#ep').fill('改正')
     p.locator('#modal #ok').click()
     expect(p.locator('#modal')).to_be_hidden()
     assert saved[-1][0]['p']=='改正' and saved[-1][0]['organised']['corrected']
+    p.locator('.entry').first.get_by_label('编辑记录').click()
+    p.locator('#eb').fill('核对后改为手动记录')
+    p.locator('#modal #ok').click()
+    expect(p.locator('#modal')).to_be_hidden()
+    assert 'organised' not in saved[-1][0]
     note.fill('讨论确定范围')
     p.locator('.entryAI button').first.click()
     expect(p.locator('.entryAI section')).to_have_count(1)
@@ -137,10 +153,29 @@ def draft_assistance(browser, app, collect):
     note.fill('稍后修改')
     p.locator('.entryAI button').first.click()
     p.wait_for_function('!!window.finishDraft')
+    note.press('Control+Enter')
+    expect(note).to_have_value('稍后修改')
+    assert len(saved)==3
     note.fill('修改后的内容')
     p.evaluate("window.finishDraft({project:'错误',template:'retro',evidence:'稍后'})")
     expect(note).to_have_value('修改后的内容')
     expect(p.locator('.entryAI section')).to_have_count(0)
+    # Check the new details alongside all existing navigation actions.
+    p.evaluate("""()=>{
+      const doc={id:'linked-wiki',title:'归档文档',body:'示例',wiki:true,p:'云雀',day:today,time:'08:00'}
+      data=[{...data[1],link:doc.id},data[0],doc]
+      nav(0)
+    }""")
+    row=p.locator('.entry').first
+    row.locator('details.suggestion summary').click()
+    expect(row.locator('details.suggestion')).to_contain_text('确定范围')
+    for target in [row.locator('h3'),row.get_by_text('原文与依据'),row.get_by_text('补充后续'),row.get_by_text('归档文档')]:
+        target.click()
+        expect(p.locator('#modal')).to_be_visible()
+        p.keyboard.press('Escape')
+        expect(p.locator('#modal')).to_be_hidden()
+    row.get_by_text('项目记忆').click()
+    expect(p.locator('body')).to_have_attribute('data-page','4')
     assert not errors,errors
     collect(p)
     p.context.close()
