@@ -70,6 +70,12 @@ SEARCH_MODE defaults to sqlite. The app filters notes in memory. For external do
 
 Run python3 -m scripts.build to regenerate dist/index.html. Run python3 -m tests.test_desk and node tests/test_graph.js for offline tests. Node is not needed for daily use. See ARCHITECTURE.md for the data contract. The current service is intended for single-user use. It stores ten previous snapshots and submits the entire workspace per save, limited to less than 32 MiB. There is no automatic multi-device sync.
 
+## Edit a saved entry
+
+Choose **Edit entry** on the daily feed, a week, a month, a date range or a History result. Under **Assigned project**, choose an existing project, **Unassigned**, or **＋ New project** and type its name. You can also edit the title, body, date and linked Wiki. Save to revise that entry, or close to discard the changes.
+
+Reassigning a project keeps the source text and the reviewed template and marks the assignment as corrected. Changing the title or body retires the old model suggestions. Earlier versions remain attached to the same entry. Other entries from the same draft stay in their original projects.
+
 ## Period reviews
 
 Use Day, Week or Month in Work log. Arrows move one period. Click the date to choose a day, a full month or an inclusive date range. Weeks start on Monday. Reports follow the selected dates and project. Open tasks come from notes in that period. Select a date to return to all entries on that day. Colored dots represent up to three projects per day.

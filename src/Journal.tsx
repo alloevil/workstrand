@@ -167,14 +167,14 @@ export function Home({w}:Props){
  <div className="bar below"><button className="link" onClick={w.help}>{I('star')}{w.autoAI?t('内网模型自动整理','Automatic extraction'):t('自动整理规则','How it works')}</button><div className="grow"/><small>Ctrl + Enter</small></div>
  {first&&<p className="firstTip">{(w.autoAI||w.config.autoWiki)?t('已开启自动整理，保存的记录可能发送到配置的模型。','Automatic processing is on. Saved notes may go to the configured model.'):t('「看决策示例」只打开临时工作区。「填入示例」会写入草稿，保存后才计入个人日志。','The demo is separate. An inserted example becomes a personal entry only when you save it.')}</p>}
  {!first&&<><div className="row title"><h2>{day===today?t('今日动态','Today'):t('当日动态','Entries')}</h2><span className="count">{list.length}</span><div className="grow"/><button className="link" onClick={()=>w.report(1)}>{t('生成日报','Daily report')}</button></div>
- {list.map((x:any)=><article key={x.id} className="entry" style={{'--c':w.color(x.p)} as any}><div className="row wrap"><time>{x.time}</time><Tags w={w} x={x}/><div className="grow"/><button aria-label={t('编辑记录','Edit entry')} onClick={()=>w.edit(x.id)}>{I('edit')}</button></div><h3 onClick={()=>w.trace(x.id)}>{x.title}</h3><p>{x.body}</p>
+ {list.map((x:any)=><article key={x.id} className="entry" style={{'--c':w.color(x.p)} as any}><div className="row wrap"><time>{x.time}</time><Tags w={w} x={x}/><div className="grow"/><EditEntry w={w} x={x}/></div><h3 onClick={()=>w.trace(x.id)}>{x.title}</h3><p>{x.body}</p>
  <SavedOrganisation x={x} t={t}/>
  {x.knowledge?.summary&&<p className="welcome">{x.knowledge.summary}</p>}{x.knowledge?.candidate&&<CandidateReview w={w} x={x}/>}<div className="bar entryLinks">{x.p&&<button className="link" onClick={()=>w.book(x.p,'memory')}>{t('项目记忆','Project memory')}</button>}<button className="link" onClick={()=>w.trace(x.id)}>{t('原文与依据','Evidence')}</button><button className="link" onClick={()=>w.follow(x.id)}>{t('补充后续','Follow up')}</button>{w.get(x.link)&&<button className="link" onClick={()=>w.edit(x.link)}>{w.get(x.link).title}</button>}</div></article>)}
  {!list.length&&<div className="starter"><button className="link" onClick={()=>w.archive()}>{t('查看有记录的日期','Browse previous dates')}</button></div>}</>}</>:<>
  <div className="bar periodFilters"><select aria-label={t('筛选项目','Filter project')} value={w.periodProject} onChange={e=>w.periodFilter(e.target.value)}><option value="">{t('全部项目','All projects')}</option>{w.projects.map((p:string)=><option key={p}>{p}</option>)}</select><div className="grow"/>{!w.practice&&<button className="line" onClick={()=>w.modelDraft(false)}>{t('AI 报告','AI report')}</button>}<button className="primary" onClick={w.summarizePeriod}>{period==='week'?t('生成周报','Weekly report'):period==='month'?t('生成月报','Monthly report'):t('生成回顾','Summarize')}</button></div>
  <div className="periodStats">{[t('记录天数','Active days'),t('记录','Entries'),t('决策','Decisions'),t('待跟进','Open tasks')].map((label,j)=><div key={j}><b>{[days.length,list.length,decisions.length,tasks.length][j]}</b><small>{label}</small></div>)}</div>
  {period==='month'&&<div className="card monthPanel"><Calendar w={w} anchor={day} list={list} choose={w.changeDate}/></div>}
- <div className="agenda">{(period==='week'?week:days).map(d=><div key={d} className="agendaDay"><button className="agendaDate" onClick={()=>w.changeDate(d)}><b>{w.weekday(d)}</b><small>{w.shortDate(d)}</small></button><div className="grow wide">{list.filter((x:any)=>x.day===d).map((x:any)=><div className="agendaItem" key={x.id}><Tags w={w} x={x}/><button className="readPeriod" onClick={()=>w.trace(x.id)}>{x.time} · {x.title}</button></div>)}{!days.includes(d)&&<button className="emptyDay" onClick={()=>w.changeDate(d)}>{t('补记','Add entry')}</button>}</div></div>)}</div>
+ <div className="agenda">{(period==='week'?week:days).map(d=><div key={d} className="agendaDay"><button className="agendaDate" onClick={()=>w.changeDate(d)}><b>{w.weekday(d)}</b><small>{w.shortDate(d)}</small></button><div className="grow wide">{list.filter((x:any)=>x.day===d).map((x:any)=><div className="agendaItem" key={x.id}><Tags w={w} x={x}/><button className="readPeriod" onClick={()=>w.trace(x.id)}>{x.time} · {x.title}</button><EditEntry w={w} x={x}/></div>)}{!days.includes(d)&&<button className="emptyDay" onClick={()=>w.changeDate(d)}>{t('补记','Add entry')}</button>}</div></div>)}</div>
  {!list.length&&<p>{t('这段时间没有记录','No entries in this period.')}</p>}</>}
  </div>
  <div className="deskRail">{first?<EntryGuide w={w}/>:<>
@@ -187,6 +187,10 @@ export function Home({w}:Props){
  {w.here&&!first&&<label className="sub"><input id="ai" type="checkbox"/>{t('用配置的模型整理报告和检索结果','Use model for reports and search')}</label>}<small id="status">{w.statusText()}</small></div></div></div>
 }
 
+function EditEntry({w,x}:{w:any,x:any}){
+ const label=w.word('编辑记录','Edit entry')
+ return <button className="link editEntry" aria-label={label} onClick={()=>w.edit(x.id)}>{label}</button>
+}
 export function History({w}:Props){
  const t=w.word,[q,query]=useState(w.history),[limit,more]=useState(40),[anchor,set]=useState(w.history.month+'-01')
  const change=(patch:any)=>{const v={...q,...patch};query(v);w.historySet(v);more(40);if(v.month!==q.month)set(v.month+'-01')}
@@ -200,7 +204,7 @@ export function History({w}:Props){
  <div className="bar"><select aria-label={t('筛选项目','Project')} value={q.filter} onChange={e=>change({filter:e.target.value})}><option value="">{t('全部项目','All projects')}</option><option value="__none__">{t('未分类','Unassigned')}</option>{w.projects.map((p:string)=><option key={p}>{p}</option>)}</select>
  <select aria-label={t('筛选类型','Type')} value={q.kind} onChange={e=>change({kind:e.target.value})}><option value="">{t('全部类型','All types')}</option>{['decision','todo','risk','insight'].map(k=><option value={k} key={k}>{k==='todo'?t('未完成待办','Open tasks'):w.allKinds[k]}</option>)}</select><button className="link" onClick={()=>w.archive()}>{t('重置','Reset')}</button></div></div>
  <div className="row"><small className="grow">{new Set(list.map((x:any)=>x.day)).size} {t('天','days')} · {list.length} {t('条记录','entries')}</small>{!!list.length&&<button className="link" onClick={w.recap}>{t('汇总筛选结果','Summarize results')}</button>}</div>
- {list.slice(0,limit).map((x:any,i:number)=><React.Fragment key={x.id}>{!w.calendarDay(x.day)?<button className="histday" onClick={()=>w.edit(x.id)}>{x.day} · {t('修正日期','Correct date')}</button>:x.day!==list[i-1]?.day&&<button className="histday" onClick={()=>w.changeDate(x.day)}>{x.day} · {w.weekday(x.day)}</button>}<div className="hist"><div className="bar"><time>{x.time}</time><Tags w={w} x={x}/></div><button className="read" onClick={()=>w.trace(x.id)}>{x.title}</button><p>{x.knowledge?.summary||x.body}</p></div></React.Fragment>)}
+ {list.slice(0,limit).map((x:any,i:number)=><React.Fragment key={x.id}>{!w.calendarDay(x.day)?<button className="histday" onClick={()=>w.edit(x.id)}>{x.day} · {t('修正日期','Correct date')}</button>:x.day!==list[i-1]?.day&&<button className="histday" onClick={()=>w.changeDate(x.day)}>{x.day} · {w.weekday(x.day)}</button>}<div className="hist"><div className="bar"><time>{x.time}</time><Tags w={w} x={x}/><div className="grow"/><EditEntry w={w} x={x}/></div><button className="read" onClick={()=>w.trace(x.id)}>{x.title}</button><p>{x.knowledge?.summary||x.body}</p></div></React.Fragment>)}
  {limit<list.length&&<button className="line" onClick={()=>more(limit+40)}>{t('加载更多','Show more')}</button>}
  {!list.length&&<div className="empty">{q.until&&q.from>q.until?t('开始日期晚于结束日期','Check the date order'):t('没有符合条件的记录','No matching entries')}<button className="link" onClick={()=>w.archive()}>{t('查看全部','Show all')}</button></div>}</div>
  <div className="deskRail"><div className="card"><div className="row"><button aria-label={t('上月','Previous month')} onClick={()=>set(w.monthShift(anchor,-1))}><Icon w={w} k="left"/></button><input aria-label={t('年月','Month')} type="month" value={anchor.slice(0,7)} onChange={e=>{if(e.target.value)set(e.target.value+'-01')}}/><button aria-label={t('下月','Next month')} onClick={()=>set(w.monthShift(anchor,1))}><Icon w={w} k="right"/></button></div>
@@ -213,6 +217,9 @@ export function Report({w}:Props){
 }
 function Editor({w}:Props){
  const {x,word:t,rows}=w,[title,setTitle]=useState(x.title),[body,write]=useState(x.body),[project,pick]=useState(x.p),[day,date]=useState(w.repairDay?'':x.day),[link,connect]=useState(x.link||''),[preview,show]=useState(false),[images,setImages]=useState<string[]>(x.images||[]),[busy,wait]=useState(false)
+ const [newProject,nameProject]=useState('')
+ const assignment=project==='!'?newProject.trim():project
+ const invalidProject=project==='!'&&(!assignment||['!','*','__none__'].includes(assignment)||assignment.length>160||/[\u0000-\u001f\u007f]/.test(assignment))
  const area=useRef<HTMLTextAreaElement>(null),file=useRef<HTMLInputElement>(null)
  function attach(f?:File){
   if(!f)return
@@ -227,24 +234,32 @@ function Editor({w}:Props){
   requestAnimationFrame(()=>{el.focus();el.setSelectionRange(at+tag.length,at+tag.length)})
  }
  async function submit(){
-  if(!title.trim()||!day)return
+  if(!title.trim()||!day||invalidProject||busy)return
   wait(true)
-  try{await w.commit({title:title.trim(),body,p:project.trim(),day,link,images})}finally{wait(false)}
+  try{await w.commit({title:title===x.title?title:title.trim(),body,p:assignment,day,link,images})}finally{wait(false)}
  }
  return <><div className="row"><h2 className="grow">{w.heading}</h2><button aria-label={t('关闭','Close')} onClick={w.close}>×</button></div>
  <input id="et" placeholder={t('标题','Title')} value={title} onChange={e=>setTitle(e.target.value)}/>
+ <div className="editProject">
+  <label htmlFor="ep">{t('所属项目','Assigned project')}</label>
+  <select id="ep" value={project} onChange={e=>pick(e.target.value)}>
+   <option value="">{t('未分类','Unassigned')}</option>
+   {[...new Set<string>([...w.projects,x.p].filter(Boolean))].map(p=><option key={p} value={p}>{p}</option>)}
+   <option value="!">{t('＋ 新项目','＋ New project')}</option>
+  </select>
+  {project==='!'&&<input id="editNewProject" aria-label={t('新项目名称','New project name')} placeholder={t('新项目名称','New project name')} autoFocus maxLength={160} value={newProject} onChange={e=>nameProject(e.target.value)}/>}
+ </div>
  <textarea hidden={preview} id="eb" rows={7} value={body} onChange={e=>write(e.target.value)} placeholder={t('正文','Body')} onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();attach(e.clipboardData.files[0])}}} onDragOver={e=>e.preventDefault()} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();attach(e.dataTransfer.files[0])}}}/>
  <div className="bar"><button className="line" onClick={()=>show(!preview)}>{preview?t('继续编辑','Edit'):t('Markdown · 预览','Markdown · Preview')}</button><input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{attach(e.target.files?.[0]);e.target.value=''}}/><button className="soft" onClick={()=>file.current?.click()}>{t('添加图片','Attach image')}</button>
  <select style={{maxWidth:'40%'}} aria-label={t('引用','Reference')} value="" onChange={e=>insert(e.target.value)}><option value="">{t('[[ 引用 ]]','[[ Link ]]')}</option>{rows.filter((y:any)=>y.id!==x.id).map((y:any)=><option key={y.id} value={y.id}>{y.title.slice(0,58)}</option>)}</select></div>
  {preview&&<Markdown text={body}/>}
  <div id="pics">{images.map((v,i)=><div key={i}><img className="localImage" src={v} alt={t('本地配图','Local image')}/><button onClick={()=>setImages(images.filter((_,j)=>i!==j))}>{t('移除图片','Remove')}</button></div>)}</div>
  {w.links.map(([name,items]:any)=>items.length>0&&<details className="audit" key={name}><summary>{name} · {items.length}</summary>{items.map((v:any)=><button className="full" key={v.id} onClick={()=>w.inspect(v.id)}>{v.day} · {v.title}</button>)}</details>)}
- <input id="ep" value={project} list="ps" placeholder={t('项目名称','Project')} onChange={e=>pick(e.target.value)}/><datalist id="ps">{w.projects.map((p:string)=><option value={p} key={p}/>)}</datalist>
  {x.knowledge?.summary&&<p className="welcome">{x.knowledge.summary}</p>}
  {w.repairDay&&<p>{t('请选择正确的日期。原记录为 ','Choose a valid date. Original value was ')}{x.day}</p>}
  {(!x.wiki||w.repairDay)&&<input id="ed" type="date" value={day} onChange={e=>date(e.target.value)}/>}
  {!x.wiki&&<select id="el" value={link} onChange={e=>connect(e.target.value)}><option value="">{t('关联 Wiki','Link Wiki')}</option>{rows.filter((v:any)=>v.wiki).map((v:any)=><option key={v.id} value={v.id}>{v.title}</option>)}</select>}
- <div className="row title">{w.existing&&<button onClick={w.remove}>{t('删除','Delete')}</button>}<div className="grow"/><button id="ok" className="primary" disabled={!title.trim()||!day||busy} onClick={submit}>{t('保存','Save')}</button></div></>
+ <div className="row title">{w.existing&&<button onClick={w.remove}>{t('删除','Delete')}</button>}<div className="grow"/><button id="ok" className="primary" disabled={!title.trim()||!day||invalidProject||busy} onClick={submit}>{t('保存','Save')}</button></div></>
 }
 export function editor(el:HTMLElement,w:any){const root=createRoot(el);root.render(<Editor w={w}/>);return root}
 

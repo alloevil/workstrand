@@ -115,10 +115,12 @@ def draft_assistance(browser, app, collect):
       return capture(reviewed).items[0].origin==='user'
     }""")
     p.locator('.entry').first.get_by_label('编辑记录').click()
-    p.locator('#ep').fill('改正')
+    p.locator('#ep').select_option('!')
+    p.locator('#editNewProject').fill('改正')
     p.locator('#modal #ok').click()
     expect(p.locator('#modal')).to_be_hidden()
     assert saved[-1][0]['p']=='改正' and saved[-1][0]['organised']['corrected']
+    assert saved[-1][0]['organised']['raw']==a['raw'] and saved[-1][1]['id']==rows[1]['id']
     p.locator('.entry').first.get_by_label('编辑记录').click()
     p.locator('#eb').fill('核对后改为手动记录')
     p.locator('#modal #ok').click()
@@ -183,6 +185,13 @@ def draft_assistance(browser, app, collect):
 
 def exercise(browser,app,collect):
     draft_assistance(browser,app,collect)
+    from tests.browser_qa import edit_saved_entries
+    editor=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai')
+    editor.set_default_timeout(6000)
+    editor.clock.set_fixed_time('2026-12-14T02:00:00Z')
+    edit_saved_entries(editor,app,collect)
+    collect(editor)
+    editor.context.close()
     calendar_browser.run(browser,app,collect)
     p=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai')
     errors=[]

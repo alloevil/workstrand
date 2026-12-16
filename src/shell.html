@@ -152,6 +152,7 @@ function normalize(rows){
  return rows.map(x=>{
  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||typeof x.day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time??''].every(v=>typeof v==='string'))throw Error()
  if(x.organised!=null&&!validOrganisation(x))throw Error()
+ if(x.sourceRaw!=null&&(typeof x.sourceRaw!=='string'||x.sourceRaw.trim().split('\n')[0]!==x.title||x.sourceRaw.trim().slice(x.title.length).trim()!==x.body))throw Error()
  const k=x.knowledge
  if(x.checks!=null&&(!Array.isArray(x.checks)||x.checks.some(r=>!r||typeof r.quote!=='string'||typeof r.done!=='boolean'||!/^\d{4}-\d\d-\d\d$/.test(r.day)||!Number.isFinite(Date.parse(r.at)))))throw Error()
  if(x.activation!=null&&(!x.parent||![x.activation.version,x.activation.offset,x.activation.length].every(Number.isSafeInteger)||x.activation.version<1||x.activation.offset<0||x.activation.length<1))throw Error()

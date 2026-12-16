@@ -122,3 +122,7 @@
 .suggestion .bar>select{width:auto}
 .suggestion summary{cursor:pointer;color:var(--sub)}
 .suggestion small{color:var(--sub)}
+.editEntry{flex:none;white-space:nowrap}
+.editProject{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+.editProject label{font-weight:600}
+.editProject :is(select,input){min-width:0;flex:1 1 145px;max-width:100%}

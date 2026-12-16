@@ -614,14 +614,14 @@ function edit(id,w=false,body=''){
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.editor(modal,{
-  existing:!!id,repairDay:!calendarDay(x.day),x,word,rows,projects:projects(),links,heading,inspect:inspectSource,
+  existing:!!id,repairDay:!calendarDay(x.day),x,word,rows,projects:[...new Set(rows.map(y=>y.p).filter(Boolean))],links,heading,inspect:inspectSource,
   close:()=>modal.close(),remove:()=>removeItem(id),
   commit:values=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
    const next={...x,...values,p:values.p,day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
    if(!x.wiki){
     next.captureMode='semantic'
-    if(next.title!==x.title||next.body!==x.body)delete next.organised
+    if(next.title!==x.title||next.body!==x.body){delete next.organised;delete next.sourceRaw}
     else if(x.organised&&next.p!==x.p)next.organised={...x.organised,corrected:true}
    }
    return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
@@ -639,6 +639,7 @@ function composeEntries(preview){
   const text=part.raw.trim(),title=text.split('\n')[0]
   const row={id:i?uid():batch,day,time:clock(),demo:practice,title,body:text.slice(title.length).trim(),
    p:part.project.trim(),link:linked,wiki:false,captureMode:'semantic'}
+  if(!preview&&part.raw!==title+(row.body?'\n'+row.body:''))row.sourceRaw=part.raw
   if(preview){
    const {raw,template,fields,evidence,facts,corrected}=part
    row.organised={raw,batch,index:i,count:parts.length,template,fields,evidence,facts,corrected:!!corrected,

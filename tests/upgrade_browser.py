@@ -121,6 +121,27 @@ def volume(p,app):
     assert metrics['heapBytes'][-1]-metrics['heapBytes'][0]<64*1024**2
 
 
+def expected_edit_actions(p):
+    """Apply only the planned edit buttons to the reference page before comparison."""
+    translations={"en":"Edit entry","zh":"编辑记录","de":"Eintrag bearbeiten","fr":"Modifier la note","es":"Editar entrada","ja":"記録を編集","ko":"기록 편집","zh-TW":"編輯記錄"}
+    p.evaluate("""label=>{
+        for(const b of document.querySelectorAll('article.entry > .row button[aria-label]')){
+            if(!b.querySelector('svg'))continue
+            b.className='link editEntry'
+            b.textContent=label
+            b.style.whiteSpace='nowrap'
+        }
+        for(const bar of document.querySelectorAll('.hist > .bar')){
+            const spacer=document.createElement('div'),edit=document.createElement('button')
+            spacer.className='grow'
+            edit.className='link editEntry'
+            edit.style.whiteSpace='nowrap'
+            edit.textContent=label
+            bar.append(spacer,edit)
+        }
+    }""",translations[p.evaluate('WSLocale.selected')])
+
+
 def visual(p):
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp)
@@ -134,6 +155,8 @@ def visual(p):
                 p.goto((folder/'dist/demo/index.html').as_uri()+'?lang=zh')
                 button(p.locator('#side'),page).click()
                 expect(p.locator('#side button[aria-current=page]')).to_contain_text(page)
+                if key=='base':
+                    expected_edit_actions(p)
                 p.mouse.move(1,1)
                 p.evaluate('document.fonts.ready.then(()=>true)')
                 shots.append(p.screenshot(path=OUT/f'{page}-{key}.png',animations='disabled',caret='hide'))

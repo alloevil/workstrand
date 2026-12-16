@@ -2,7 +2,7 @@
 const fs=require('node:fs')
 const {createInstrumenter}=require('istanbul-lib-instrument')
 const esbuild=require('esbuild')
-const read=f=>fs.readFileSync(f,'utf8')
+const read=f=>fs.readFileSync(f,'utf8').replace(/\r\n/g,'\n')
 const files=JSON.parse(process.argv[2])
 const out='dist/quality/'
 const metadata={}
@@ -26,11 +26,13 @@ async function build(){
   const result=await esbuild.build({entryPoints:['src/ui.tsx'],write:false,bundle:true,minify:true,
    format:'iife',globalName:'WorkstrandUI',plugins:[{name:'coverage',setup(b){
     b.onLoad({filter:/\.tsx?$/},args=>{
-     const path=require('node:path').relative(process.cwd(),args.path)
+     const path=require('node:path').relative(process.cwd(),args.path).replaceAll('\\','/')
      if(files.includes(path))return {contents:instrument(path),loader:path.endsWith('x')?'tsx':'ts'}
     })
    }}]})
-  html=html.replace(read('src/ui.bundle.js'),()=>result.outputFiles[0].text)
+  const bundle=read('src/ui.bundle.js')
+  if(!html.includes(bundle))throw Error('Packaged UI does not match the current bundle')
+  html=html.replace(bundle,()=>result.outputFiles[0].text)
  }
  for(const f of files)if(!metadata[f])throw Error('No instrumentation for '+f)
  fs.writeFileSync(out+'initial.json',JSON.stringify(metadata))

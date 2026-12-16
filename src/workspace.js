@@ -29,7 +29,7 @@ function follow(id){
 function trace(id,n=-1){
  const x=get(id)
  if(!x)return
- const f=extract(x),item=f.items[n],text=x.title+'\n'+x.body,start=item?text.indexOf(item.v):-1
+ const f=extract(x),item=f.items[n],text=x.organised?.raw??x.sourceRaw??(x.title+'\n'+x.body),start=item?text.indexOf(item.v):-1
  const parent=get(x.parent),children=logs().filter(y=>y.parent===id)
  openDialog('source','原文与依据',{x,n,f,text,start,item,parent,children,links:connections(x),history:[...(x.decisions||[])].reverse(),timeline:()=>{modal.close();book(x.p,'timeline')},onSave:async()=>{
   const corrections=[...(x.corrections||[])]

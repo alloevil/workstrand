@@ -392,6 +392,82 @@ def demo(p,url,rng,log,expected,pages):
     assert not requests and p.evaluate(snapshot)==before
 
 
+def edit_saved_entries(p,app,before_reload=None):
+    """Exercise real storage in a separate origin, including history and period views."""
+    url='http://127.0.0.1:8897/'
+    p.route(url,lambda r:r.fulfill(content_type='text/html; charset=utf-8',body=app.read_bytes()))
+    p.goto(url)
+    expect(p.locator('#note')).to_be_visible()
+    enter(p,'#Pilot 既有记录')
+    original=p.evaluate('data[0].id')
+    raw='  重新分配  \n\n  保留原文  \n'
+    enter(p,raw)
+    target=p.evaluate('data[0].id')
+    def current():
+        return p.evaluate('id=>get(id)',target)
+    def open_editor(selector):
+        row=p.locator(selector).filter(has_text='重新分配').first
+        expect(row.locator('.editEntry')).to_have_text('编辑记录')
+        click(row,'编辑记录')
+        expect(p.get_by_label('所属项目')).to_be_visible()
+    def save():
+        p.locator('#modal #ok').click()
+        expect(p.locator('#modal')).to_be_hidden()
+    def cancel():
+        p.keyboard.press('Escape')
+        expect(p.locator('#modal')).to_be_hidden()
+    project=p.locator('#ep')
+    open_editor('.entry')
+    expect(project).to_have_value('')
+    project.select_option('Pilot')
+    save()
+    if before_reload:
+        before_reload(p)
+    p.reload()
+    expect(p.locator('#note')).to_be_visible()
+    row=current()
+    assert row['p']=='Pilot' and row['sourceRaw']==raw and row['versions'][0]['p']==''
+    assert p.evaluate("""id=>{
+        try{normalize([{...get(id),sourceRaw:'unrelated'}])}catch{return true}
+        return false
+    }""",target)
+    p.locator('.entry').filter(has_text='重新分配').first.locator('h3').click()
+    assert p.locator('#modal .quote').first.text_content()==raw
+    cancel()
+    for period in ('周','月'):
+        click(p.locator('.switcher'),period)
+        open_editor('.agendaItem')
+        project.select_option('')
+        cancel()
+        assert current()['p']=='Pilot' and len(current()['versions'])==1
+    click(p.locator('#side'),'历史回顾')
+    open_editor('.hist')
+    project.select_option('')
+    save()
+    assert current()['p']==''
+    open_editor('.hist')
+    project.select_option('!')
+    name=p.locator('#editNewProject')
+    for invalid in ('   ','!','*','__none__'):
+        name.fill(invalid)
+        expect(p.locator('#ok')).to_be_disabled()
+    name.fill('  新归属  ')
+    save()
+    assert current()['p']=='新归属'
+    open_editor('.hist')
+    p.locator('#et').fill('修订后的标题')
+    p.locator('#eb').fill('修订后的正文')
+    p.locator('#ed').fill('2026-01-12')
+    save()
+    row=current()
+    assert (row['title'],row['body'],row['day'])==('修订后的标题','修订后的正文','2026-01-12')
+    assert 'sourceRaw' not in row and row['versions'][-1]['sourceRaw']==raw
+    assert [x['p'] for x in row['versions']]==['','Pilot','','新归属']
+    assert p.evaluate("id=>data.length===2&&get(id).p==='Pilot'&&!get(id).versions?.length",original)
+    p.locator('.histday').filter(has_text='2026-01-12').click()
+    expect(p.locator('.entry h3')).to_have_text('修订后的标题')
+
+
 def run(args):
     QA.mkdir(parents=True,exist_ok=True)
     (QA/"failure.png").unlink(missing_ok=True)
@@ -443,6 +519,9 @@ def run(args):
                 regressions(p,args.engine)
                 checked('journeys',journeys,p)
                 migration(p)
+                p.close()
+                p=page()
+                edit_saved_entries(p,file)
                 p.close()
                 p=page()
                 checked('capture',dialog_checks.capture,p,file,click,enter,NOTE)
