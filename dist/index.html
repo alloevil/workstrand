@@ -2808,6 +2808,7 @@ let runtimeState={},mount=null,launchArgs={},activeThread=[],demoThread=[]
 let deletedSample=[],sampleReviews={}
 function sampleWorkspace(){
  const rows=normalize(seed).map(x=>({...x,taskMode:'legacy'}))
+ if(globalThis.workstrandDemoRows)rows.unshift(...normalize(globalThis.workstrandDemoRows(today,word)))
  const source=rows.find(x=>x.id==='trial-a')
  const curated={schema:1,lang:word('zh','en'),project:source.p,entries:[{id:source.id,day:source.day,version:1,kind:'decision',quote:source.body,verified:true}]}
  return [{id:'trial-wiki',p:source.p,wiki:true,demo:true,title:source.p+word(' · 项目要点',' · Project highlights'),time:'09:00',day:source.day,curated,
@@ -5278,6 +5279,7 @@ let runtimeState={},mount=null,launchArgs={},activeThread=[],demoThread=[]
 let deletedSample=[],sampleReviews={}
 function sampleWorkspace(){
  const rows=normalize(seed).map(x=>({...x,taskMode:'legacy'}))
+ if(globalThis.workstrandDemoRows)rows.unshift(...normalize(globalThis.workstrandDemoRows(today,word)))
  const source=rows.find(x=>x.id==='trial-a')
  const curated={schema:1,lang:word('zh','en'),project:source.p,entries:[{id:source.id,day:source.day,version:1,kind:'decision',quote:source.body,verified:true}]}
  return [{id:'trial-wiki',p:source.p,wiki:true,demo:true,title:source.p+word(' · 项目要点',' · Project highlights'),time:'09:00',day:source.day,curated,

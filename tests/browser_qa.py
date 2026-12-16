@@ -312,7 +312,7 @@ def compare_pixels(context, images):
 
 def demo(p,url,rng,log,expected,pages):
     requests=[]
-    navigation={url,url+'&theme=dark',url+'&theme=light'}
+    navigation={url,url+'&theme=dark',url+'&theme=light',url+'&journal=1'}
     p.on('request',lambda r:requests.append(r.url)
          if not (r.is_navigation_request() and r.url in navigation) else None)
     response=p.goto(url)
@@ -381,6 +381,14 @@ def demo(p,url,rng,log,expected,pages):
             p.evaluate('document.fonts.ready.then(()=>true)')
             images.append(p.screenshot(path=QA/f'reload-{n}.png',animations='disabled',caret='hide'))
         compare_pixels(p.context, images)
+    assert not requests and p.evaluate(snapshot)==before
+    p.goto(url+'&journal=1')
+    preview=p.locator('.entry details.suggestion')
+    expect(preview).to_have_count(2)
+    expect(preview.first).to_contain_text('需求调研')
+    preview.first.locator('summary').click()
+    expect(preview.first).to_contain_text('自动标注')
+    expect(preview.last).to_contain_text('已纠正')
     assert not requests and p.evaluate(snapshot)==before
 
 

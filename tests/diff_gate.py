@@ -274,6 +274,12 @@ def exercise(browser,app,collect):
     p.wait_for_function("!busy && data.some(x=>x.taskAction?.action==='followed')")
     assert p.evaluate("()=>eventView.events.some(e=>e.origin==='user'&&e.status==='applied')")
     p.evaluate("switchWorkspace()")
+    assert p.evaluate("""()=>{
+      globalThis.workstrandDemoRows=day=>[{id:'scenario',day,time:'08:00',p:'演示',title:'拆分',body:'',demo:true}]
+      const sample=sampleWorkspace()
+      delete globalThis.workstrandDemoRows
+      return sample.some(x=>x.id==='scenario')
+    }""")
     for n in (6,1,8,7,5,2,3,4,9,0):
         p.evaluate('n=>nav(n)',n)
         expect(p.locator('body')).to_have_attribute('data-page',str(n))
