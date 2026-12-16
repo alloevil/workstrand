@@ -270,6 +270,7 @@ let runtimeState={},mount=null,launchArgs={},activeThread=[],demoThread=[]
 let deletedSample=[],sampleReviews={}
 function sampleWorkspace(){
  const rows=normalize(seed).map(x=>({...x,taskMode:'legacy'}))
+ if(globalThis.workstrandDemoRows)rows.unshift(...normalize(globalThis.workstrandDemoRows(today,word)))
  const source=rows.find(x=>x.id==='trial-a')
  const curated={schema:1,lang:word('zh','en'),project:source.p,entries:[{id:source.id,day:source.day,version:1,kind:'decision',quote:source.body,verified:true}]}
  return [{id:'trial-wiki',p:source.p,wiki:true,demo:true,title:source.p+word(' · 项目要点',' · Project highlights'),time:'09:00',day:source.day,curated,
@@ -509,7 +510,7 @@ function openDialog(type,title,props){
   const connected=local&&!practice
   props={...props,connected,call,applied:v=>{
    modelReady=!!(v.url&&v.name)
-   Object.assign(runtimeState,{agentRole:v.role,agentUse:v.use,suggestDraft:v.auto,runtime:v.runtime})
+   Object.assign(runtimeState,{agentRole:v.role,agentUse:v.use,suggestDraft:v.auto,draftMemory:v.memory,runtime:v.runtime})
    const message=word('设置已保存','Settings saved')
    modal.close()
    render()
@@ -613,15 +614,39 @@ function edit(id,w=false,body=''){
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.editor(modal,{
-  existing:!!id,repairDay:!calendarDay(x.day),x,word,rows,projects:projects(),links,heading,inspect:inspectSource,
+  existing:!!id,repairDay:!calendarDay(x.day),x,word,rows,projects:[...new Set(rows.map(y=>y.p).filter(Boolean))],links,heading,inspect:inspectSource,
   close:()=>modal.close(),remove:()=>removeItem(id),
   commit:values=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
-   const next={...x,...values,p:values.p||(!x.wiki?guess(values.title+' '+values.body):''),day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
+   const next={...x,...values,p:values.p,day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
+   if(!x.wiki){
+    next.captureMode='semantic'
+    if(next.title!==x.title||next.body!==x.body){delete next.organised;delete next.sourceRaw}
+    else if(x.organised&&next.p!==x.p)next.organised={...x.organised,corrected:true}
+   }
    return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
   }
  })
  if(!modal.open)modal.showModal()
+}
+let draftReview
+function splitMessage(){return word('已分条保存','Saved separately')}
+function composeEntries(preview){
+ const batch=uid()
+ const parts=preview||[{raw:draft,project:project||get(linked)?.p||guess(draft)}]
+ if(parts.map(part=>part.raw).join('')!==draft)throw Error('Stale draft')
+ return parts.map((part,i)=>{
+  const text=part.raw.trim(),title=text.split('\n')[0]
+  const row={id:i?uid():batch,day,time:clock(),demo:practice,title,body:text.slice(title.length).trim(),
+   p:part.project.trim(),link:linked,wiki:false,captureMode:'semantic'}
+  if(!preview&&part.raw!==title+(row.body?'\n'+row.body:''))row.sourceRaw=part.raw
+  if(preview){
+   const {raw,template,fields,evidence,facts,corrected}=part
+   row.organised={raw,batch,index:i,count:parts.length,template,fields,evidence,facts,corrected:!!corrected,
+    sources:part.sources.map(s=>({project:s.project,day:s.day,ref:s.ref}))}
+  }
+  return row
+ })
 }
 function journalState(rows){
  const [a,b]=bounds(day,period)
@@ -638,7 +663,7 @@ function journalState(rows){
   settings:()=>openDialog('setup',word('AI 与 Agent 设置','AI & Agent settings'),{explain:true}),
   choose:p=>{if(p==='!')return createProject();project=p;remember();render()},
   periodFilter:p=>{periodProject=p;render()},
-  write:writeDraft,
+  write:writeDraft,bindReview:read=>{draftReview=read},
   related:(text,p)=>{
    const tokens=new Set(text.toLowerCase().match(/[a-z0-9]{3,}|[一-龥]{2}/g)||[])
    return rows.map(x=>{

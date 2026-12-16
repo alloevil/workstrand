@@ -114,5 +114,8 @@
   "Active days": "Jours actifs",
   "Back up JSON": "Sauvegarder JSON",
   "Ask your workspace…": "Interroger le journal…",
-  "Browser search": "Recherche locale"
+  "Browser search": "Recherche locale",
+  "Edit entry": "Modifier la note",
+  "Assigned project": "Projet associé",
+  "New project name": "Nom du nouveau projet"
 }

@@ -92,7 +92,7 @@ def state(c):
     return dict(rows=rows if rev else None,rev=rev,auto=AUTO,plus=opt('SERVER')=='fastapi',autoWiki=intel.enabled(SELF,'AUTO_WIKI'),
                 semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime=opt('AGENT_RUNTIME','basic'),
                 modelReady=bool(opt('MODEL_URL') and opt('MODEL_NAME')),backend=backend,mode=MODE,
-                suggestDraft=intel.enabled(SELF,'DRAFT_SUGGEST'), agentRole=opt('AGENT_ROLE','research'),
+                draftMemory=intel.enabled(SELF,'DRAFT_MEMORY'), suggestDraft=intel.enabled(SELF,'DRAFT_SUGGEST'), agentRole=opt('AGENT_ROLE','research'),
                 agentUse=intel.enabled(SELF,'AGENT_USE_MODEL'), pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
 
 def validate_days(row, previous=None):

@@ -25,6 +25,26 @@ def evidence(row, updates=None):
     ai = row.get('knowledge') or {}
     model = [(q.strip(), kind) for kind in _labels if isinstance(ai, dict) and isinstance(ai.get(kind), list)
              for q in ai[kind][:20] if isinstance(q, str) and q.strip()]
+    if row.get('captureMode') == 'semantic':
+        content = row['title']+'\n'+row['body']
+        facts = {} if row.get('organised') else {q:(k,'model') for q,k in model}
+        for f in (row.get('organised') or {}).get('facts',[]):
+            facts[f['quote']] = (f['kind'],'model')
+        for q in map(str.strip,content.splitlines()):
+            kind = _kind(_labels,q)
+            if kind and ''.join(re.split('[:：]',q)[1:]).strip():
+                facts[q] = (kind,'user')
+            if events.confirmed_flow(row,q):
+                facts[q] = ('todo','user')
+        facts.update({q:('decision','user') for q in reviewed})
+        facts.update({q:(k,'user') for q,k in corrections.items()})
+        facts = {q:v for q,v in facts.items() if q and q in content}
+        for q,(kind,source) in facts.items():
+            if kind and not any((q in other or other in q) and (
+                origin=='user' and source=='model' or origin==source and len(other)>len(q))
+                for other,(_,origin) in facts.items()):
+                yield q,kind,source
+        return
     heading = events.qualifier(row['title'])
     content = row['title'] + '\n' + row['body']
     context = 'context' if events.caveat.search(content) else next((

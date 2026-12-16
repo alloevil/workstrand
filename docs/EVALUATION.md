@@ -36,3 +36,52 @@ Task cases use one extraction request and a blind review for each populated task
 * **Evidence.** First validate literal quotes, then ask the configured model in a separate request whether each claim follows from its own references. Only supported claims survive. Invalid or incomplete verdict sets fail the batch. Existing cached fragments, wiki freshness and digest freshness are tied to the review prompt. A second request adds latency and may share the first model's errors. It checks the supplied evidence window, which can be a preview or a chunk. It cannot establish external truth or recover material missing from that window.
 * **Claim benchmark.** 24 bilingual sources yield 24 supported paraphrases, 24 false conclusions with real quotes and 24 conclusions attached to unrelated real sources. Precision, recall, omissions and the two types of mistaken acceptance refer to reviewer performance on supplied claims. For selection and citation by a generator, see the separate eight-source challenge in [ai_eval.py](../tests/ai_eval.py).
 * **History.** A disposable SQLite workspace receives daily updates across four projects spanning 90 calendar days and the new year. Independent expectations cover owner handoffs, manual closing and reopening, decision replacements, deleted and restored records, stale writes and database reopening at 30, 60 and 90 days. Historical reads run after all changes. Source history intentionally excludes derived model extractions. This simulation does not replace a longitudinal user pilot.
+
+## Journal capture
+
+Each run uses the 12 fictional Chinese and English drafts in [journal_rubric.py](../tests/journal_rubric.py). No workspace is loaded. The production classifier receives the draft and ranked synthetic history. It never sees the scoring annotations.
+
+```sh
+python -m tests.unit_gate tests.test_journal_eval
+python -m tests.journal_eval --replay replies.jsonl
+python -m tests.journal_eval --live
+```
+
+The first two commands run offline. The live command uses the HTTPS settings above, with at most 24 generator calls including one JSON retry per draft. A zero exit from replay or live mode requires all 12 cases to pass. A partial replay can still diagnose individual cases.
+
+### Reading the report
+
+| Field | Interpretation |
+| --- | --- |
+| `total`, `attempted`, `valid`, `missing` | Fixed case count, evaluated cases, accepted responses and absent inputs |
+| `end_to_end` | Fully correct cases out of all 12. Missing, malformed, unavailable and unresolved cases earn no credit |
+| `metrics` | Pass count and eligible case count for each check. Only valid responses enter these denominators. A zero denominator means no observation |
+| `errors` | Timeouts, rate limits, other transport failures, invalid JSON and rejected schema or grounding. Reviewer errors have a separate prefix |
+| `semantic_failures`, `needs_review` | Failed checks by case, and otherwise valid cases whose template labels still need adjudication |
+
+Each case must match the ordered projects and segment boundaries, reconstruct the original text verbatim, and supply only the annotated historical sources. Separators may belong to either adjacent segment. Required decisions and open actions must appear with the right type and literal evidence. Extra claims fail, including a decision inferred from a project kickoff. A retrospective may include the supported lesson. Ambiguous, negative and instruction-only notes must abstain from project, template, fact and history assignments. The negative fixture permits a literal undecided status with an optional topic. A topic without the negation or a decision label still fails.
+
+Every concrete segment needs its own template. Full labels are compared after case, spacing and Unicode normalization. Unknown wording remains unresolved. A corrected historical label must match the user's preferred wording. The suite checks literal field grounding through the classifier and does not measure the completeness of arbitrary generated fields.
+
+A replay file is UTF-8 JSON Lines with one unique case key and raw generator reply per line, for example
+
+```json
+{"case":"ambiguity","reply":{"items":[{}]}}
+```
+
+A string reply preserves malformed JSON for diagnosis. The optional draft must exactly match the fixture. Keep evaluation files local. Reports contain case identifiers and outcomes without response bodies, history or credentials.
+
+Earlier captures can also be replayed directly. Each line is a two-string JSON array containing the case ID or the complete original draft, followed by the raw model reply. Both keys resolve to the same case. Unknown drafts, duplicate cases and malformed pairs are rejected. Replay each batch separately so a partial retest cannot borrow answers from another model or prompt.
+
+### Optional independent template review
+
+Generate a human labeling sheet and set only each `accept` field to a boolean. Keep the eight bilingual controls separate from the twelve benchmark drafts.
+
+```sh
+python -m tests.journal_eval --calibration-sheet > labels.json
+python -m tests.journal_eval --live --judge labels.json
+```
+
+Use a UTF-8 file. Configure `WS_JUDGE_URL`, `WS_JUDGE_MODEL` and `WS_JUDGE_KEY` explicitly. Choose a different model from the generator. One request compares the reviewer with all eight human labels, withheld from the reviewer. All eight must agree before scoring. One additional batch may resolve unfamiliar template wording on otherwise correct examples. It receives only synthetic segments, intents, labels and identifiers. Missing, duplicated or non-boolean verdicts invalidate the entire batch. The reviewer cannot waive missing templates, wrong assignments, unsupported claims or broken source links.
+
+The offline controls include 22 expected successes and 29 deliberately flawed outputs, including five splits with the right count but wrong boundaries. They test the evaluator. Report a live model's accuracy separately, with the model version, sample count and unresolved cases. A pass on this small fixture set cannot establish accuracy on personal records.

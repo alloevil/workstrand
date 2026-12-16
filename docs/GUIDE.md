@@ -6,9 +6,11 @@
 
 Start the local service. Open **AI & Agent settings** in the sidebar or Agent view. Enter the approved Chat Completions URL, model ID and optional key. Choose a runtime, default role and whether to use the model by default for questions. Changes apply immediately. Preferences persist in config.json. Keys entered here last only until the server stops. Environment overrides take priority. For endpoints locked by startup credentials or background processing, change the startup configuration and restart.
 
-In the daily editor, click **AI suggestions** to send the draft (up to 14,000 characters) and project names (up to 300) to the configured model. Automatic suggestions after typing pauses are opt-in. Project history is excluded. The standalone browser preview and public demo never call a model.
+Click **AI suggestions** or enable suggestions after typing pauses. The local server sends the draft (up to 14,000 characters), the project list (up to 300 names) and the current selection. Browser-only and public demos stay offline.
 
-Review the project, evidence and extracted fields before applying either suggestion or both. Meeting, decision and retrospective templates append editable text to the original. Manual project selection and linked Wiki projects take precedence. Ignoring a suggestion or encountering a model error still permits manual saves. Post-save extraction and background Wiki jobs use separate startup options and data scopes.
+**Use history and my corrections** is off by default. Enabling it sends up to ten 240-character excerpts with dates, project names, template labels and correction flags on manual and automatic requests. At most three examples come from each project. Selecting a project restricts history to it. Corrections influence retrieval without retraining the model. Wiki and demo rows are excluded.
+
+Review up to 12 suggested segments. Existing projects can be preselected. Confirm new names, edit the template name, reclassify facts or remove fields before saving the entire batch. Each entry stores the source separately from the template. Dismiss suggestions to save the original. A failed or incomplete response leaves the draft intact. Explicit project selections, linked Wiki pages, #tags and marked fields such as TODO: remain available offline. Historical notes keep their original interpretation. Background extraction has separate settings.
 
 ## Languages and impact
 
@@ -67,6 +69,14 @@ SEARCH_MODE defaults to sqlite. The app filters notes in memory. For external do
 ## Development
 
 Run python3 -m scripts.build to regenerate dist/index.html. Run python3 -m tests.test_desk and node tests/test_graph.js for offline tests. Node is not needed for daily use. See ARCHITECTURE.md for the data contract. The current service is intended for single-user use. It stores ten previous snapshots and submits the entire workspace per save, limited to less than 32 MiB. There is no automatic multi-device sync.
+
+## Edit a saved entry
+
+Choose **Edit entry** on the daily feed, a week, a month, a date range or a History result. Under **Assigned project**, choose an existing project, **Unassigned**, or **＋ New project** and type its name. You can also edit the title, body, date and linked Wiki. Save to revise that entry, or close to discard the changes.
+
+Reassigning a project keeps the source text and the reviewed template and marks the assignment as corrected. Changing the title or body retires the old model suggestions. Earlier versions remain attached to the same entry. Other entries from the same draft stay in their original projects.
+
+If the model labels past work as a task, open **Evidence** and expand **Adjust labels**. Find the quoted text, choose **No category**, then select **Save labels**. You can also change the label to Risk, Decision or Lesson. The original text and other tasks in the same sentence stay intact.
 
 ## Period reviews
 

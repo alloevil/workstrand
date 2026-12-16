@@ -114,5 +114,8 @@
   "Active days": "記録日数",
   "Back up JSON": "JSON バックアップ",
   "Ask your workspace…": "記録を検索…",
-  "Browser search": "ブラウザー検索"
+  "Browser search": "ブラウザー検索",
+  "Edit entry": "記録を編集",
+  "Assigned project": "所属プロジェクト",
+  "New project name": "新しいプロジェクト名"
 }

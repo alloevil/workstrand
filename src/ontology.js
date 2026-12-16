@@ -57,6 +57,22 @@ const captureRegex=spec=>Object.fromEntries(Object.entries(spec).map(([k,v])=>[k
 const capturePatterns=captureRegex(Object.fromEntries(Object.entries(capturePolicy).filter(([,v])=>typeof v==='string')))
 const captureLabels=captureRegex(capturePolicy.labels),captureSignals=captureRegex(capturePolicy.signals)
 const captureKind=(patterns,text)=>Object.keys(patterns).find(k=>patterns[k].test(text))||''
+function explicitProject(text){
+ const tags=[...text.matchAll(/(?:^|\s)#([^\s，。；：,;:]+)/gu)].map(m=>m[1])
+ const named=[...text.matchAll(/^(?:项目名称|项目名|项目|project)\s*[:：]\s*([^，,。\n；;]{1,60})/gim)].map(m=>m[1].trim())
+ const projects=new Set([...tags,...named])
+ return projects.size===1?[...projects][0]:''
+}
+function validOrganisation(x){
+ const m=x.organised
+ const exact=v=>typeof v==='string'&&m.raw.includes(v)
+ return typeof m.raw==='string'&&m.raw.length<=14000&&m.raw.trim().split('\n')[0]===x.title&&m.raw.trim().slice(x.title.length).trim()===x.body&&
+  typeof m.template==='string'&&m.template.length<=48&&exact(m.evidence)&&
+  m.fields&&typeof m.fields==='object'&&!Array.isArray(m.fields)&&Object.keys(m.fields).length<=8&&Object.values(m.fields).every(exact)&&
+  Array.isArray(m.facts)&&m.facts.length<=12&&m.facts.every(f=>f&&Object.hasOwn(captureLabels,f.kind)&&exact(f.quote))&&
+  Array.isArray(m.sources)&&m.sources.every(s=>s&&typeof s.project==='string'&&typeof s.day==='string')&&
+  typeof m.batch==='string'&&Number.isInteger(m.index)&&Number.isInteger(m.count)&&m.index>=0&&m.index<m.count&&m.count<=12
+}
 function matchProject(text,known){
  const tag=text.match(/(?:^|\s)#([^\s，。；：,;:]+)/u)?.[1]
  if(tag)return tag
@@ -93,6 +109,27 @@ function capture(x){
  const locked=v=>corrections.has(v)||reviewed.has(v)||closed.has(v)
  const model=Object.keys(captureLabels).flatMap(k=>(Array.isArray(ai?.[k])?ai[k].slice(0,20):[])
    .filter(q=>typeof q==='string'&&q.trim().length>=2).map(q=>[q.trim(),k]))
+ if(x.captureMode==='semantic'){
+  // New journal entries only use explicit markup, corrections and grounded model spans.
+  const facts=new Map()
+  function put(q,k,origin){
+   if(q&&t.includes(q))facts.set(q,{v:q,k,origin,done:k==='todo'&&closed.has(q)})
+  }
+  // Background extraction must not resurrect facts removed in the saved preview.
+  if(!x.organised)for(const [q,k] of model)put(q,k,'model')
+  for(const f of x.organised?.facts||[])put(f.quote,f.kind,'model')
+  for(const raw of t.split(/\r?\n/)){
+   const q=raw.trim(),k=captureKind(captureLabels,q)
+   if(k&&q.split(/[:：]/).slice(1).join('').trim())put(q,k,'user')
+   if(engine.confirmed(x,q,dueDate))put(q,'todo','user')
+   if(q)parts.push(q)
+  }
+  for(const q of reviewed)put(q,'decision','user')
+  for(const [q,k] of corrections)put(q,k,'user')
+  const values=[...facts.values()]
+  items.push(...values.filter(f=>f.k&&!values.some(o=>o!==f&&(o.v.includes(f.v)||f.v.includes(o.v))&&
+    (o.origin==='user'&&f.origin==='model'||o.origin===f.origin&&o.v.length>f.v.length))))
+ }else{
  const r=capturePatterns
  const saved=[...new Set([...corrections.keys(),...reviewed,...closed])]
  const heading=engine.qualifier(x.title)
@@ -141,8 +178,9 @@ function capture(x){
    else for(const unit of s.split(r.clause))consume(unit.trim())
   }
  }
- const names=[...t.matchAll(/(?:机构|厂商|公司|组织|vendor|company|org)\s*[:：]\s*([^，。；;,\n]{1,60})/gi)].map(m=>m[1].trim())
- for(const m of t.matchAll(/(?:联系|约见|约|与|和|对接)\s*([\u4e00-\u9fff]{2,10}?(?:科技|软件|公司|研究院|事业部|部门|中心|部))(?=交流|沟通|对接|联系|讨论|开会|进行|评审|确认|安排|达成|[，。；\s]|$)/g))names.push(m[1])
+ }
+ const names=x.captureMode==='semantic'?[]:[...t.matchAll(/(?:机构|厂商|公司|组织|vendor|company|org)\s*[:：]\s*([^，。；;,\n]{1,60})/gi)].map(m=>m[1].trim())
+ if(x.captureMode!=='semantic')for(const m of t.matchAll(/(?:联系|约见|约|与|和|对接)\s*([\u4e00-\u9fff]{2,10}?(?:科技|软件|公司|研究院|事业部|部门|中心|部))(?=交流|沟通|对接|联系|讨论|开会|进行|评审|确认|安排|达成|[，。；\s]|$)/g))names.push(m[1])
  const organizations=[...new Set([...names,...(Array.isArray(ai?.organizations)?ai.organizations:[]).filter(v=>typeof v==='string'&&v&&t.includes(v))])]
  for(const line of t.split(/\r?\n/)){
   const m=line.match(/^\s*(负责人|owner|归属|team)\s*[:：]\s*@?([^|]+?)(?:\s*\||$)/i)

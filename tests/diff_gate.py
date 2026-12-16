@@ -35,6 +35,7 @@ def draft_assistance(browser, app, collect):
     host='http://127.0.0.1:8765/'
     errors=[]
     requests=[]
+    saved=[]
     p.on('pageerror',lambda e: errors.append(str(e)))
     settings=dict(name='',url='',auto=False,use=False,role='research',runtime='basic',locked=[])
     def service(route):
@@ -51,7 +52,17 @@ def draft_assistance(browser, app, collect):
             requests.append(r.post_data_json)
             if len(requests)==1:
                 return route.fulfill(status=400)
-            return route.fulfill(json=dict(project='审图',template='meeting',evidence='确定范围',fields={'1':'范围'}))
+            raw=requests[-1]['draft']
+            parts=raw.splitlines(keepends=True)
+            items=[dict(raw=v,project='审图' if not i else '云雀',new=bool(i),template='需求调研',
+                        fields={'议题':'范围'},facts=[dict(kind='todo',quote='确定范围')],
+                        evidence='确定范围',sources=[dict(project='审图',day='2026-01-01',
+                        excerpt='图纸',ref=1,corrected=True)]) for i,v in enumerate(parts)]
+            return route.fulfill(json=dict(items=items))
+        if r.url==host+'save':
+            saved.append(r.post_data_json['rows'])
+            return route.fulfill(json=dict(rows=saved[-1],rev=1+len(saved),mode='sqlite',
+                                          modelReady=True,suggestDraft=True,draftMemory=True))
         route.abort()
     p.route('**/*',service)
     p.goto(host)
@@ -62,6 +73,7 @@ def draft_assistance(browser, app, collect):
     panel.locator('input[type=url]').fill('https://intranet.example/v1/chat/completions')
     panel.locator('input:not([type])').fill('fixture')
     panel.locator('select').last.select_option('meeting')
+    panel.get_by_label('参考历史记录和我的纠正').check()
     panel.locator('input[type=checkbox]').last.check()
     panel.locator('button').click()
     expect(panel).to_be_hidden()
@@ -69,22 +81,66 @@ def draft_assistance(browser, app, collect):
     assert settings['auto'] and settings['role']=='meeting' and not requests
     p.locator('.entryAI button').first.click()
     expect(p.locator('.entryAI')).to_contain_text('识别失败')
-    note.fill('会议确定范围')
-    expect(p.locator('.entryAI')).to_contain_text('议题 · 范围')
-    assert len(requests)==2 and requests[-1]['automatic']
-    expect(note).to_have_value('会议确定范围')
-    p.get_by_role('button',name='同时采用').click()
-    expect(p.get_by_role('combobox',name='项目',exact=True)).to_have_value('审图')
-    assert note.input_value().startswith('会议确定范围\n会议纪要') and '议题：范围' in note.input_value()
+    note.fill('会议确定范围\n云雀确定范围')
+    expect(p.locator('.entryAI section')).to_have_count(2)
+    assert len(requests)==2 and requests[-1]['automatic'] and requests[-1]['memory']
+    assert requests[-1]['version']==2 and requests[-1]['rev']==1
+    expect(note).to_have_value('会议确定范围\n云雀确定范围')
+    expect(p.get_by_label('归入项目').first).to_have_value('审图')
+    expect(p.get_by_label('归入项目').last).to_have_value('')
+    p.get_by_text('使用新项目',exact=False).click()
+    p.get_by_label('模板名称').first.fill('技术对接')
+    p.get_by_label('事项分类').first.select_option('decision')
+    p.get_by_label('归入项目').last.select_option('云雀')
+    p.locator('.entryAI').get_by_text('移除').last.click()
+    note.press('Control+Enter')
+    expect(note).to_have_value('')
+    rows=saved[-1]
+    assert len(rows)==2 and [r['p'] for r in rows]==['审图','云雀']
+    a,b=[r['organised'] for r in rows]
+    assert a['batch']==b['batch'] and a['raw']+b['raw']=='会议确定范围\n云雀确定范围'
+    assert a['template']=='技术对接' and a['corrected'] and not b['fields']
+    assert a['facts'][0]['kind']=='decision'
+    assert '图纸' not in json.dumps(rows,ensure_ascii=False)
+    assert p.evaluate("capture(data[0]).items[0].k")== 'decision'
+    assert p.evaluate("""()=>{
+      const x=data[0]
+      if(guess('项目：蓝杉')!=='蓝杉')return false
+      try{normalize([{...x,organised:{...x.organised,raw:'overwritten'}}]);return false}catch{}
+      try{composeEntries([{raw:'stale'}]);return false}catch{}
+      const extra={...x,knowledge:{todo:['会议确定范围','确定范围']}}
+      const values=capture(extra).items
+      if(values.length!==1||values[0].k!=='decision')return false
+      const reviewed={...x,decisions:[{quote:'确定范围'}]}
+      return capture(reviewed).items[0].origin==='user'
+    }""")
+    p.locator('.entry').first.get_by_label('编辑记录').click()
+    p.locator('#ep').select_option('!')
+    p.locator('#editNewProject').fill('改正')
+    p.locator('#modal #ok').click()
+    expect(p.locator('#modal')).to_be_hidden()
+    assert saved[-1][0]['p']=='改正' and saved[-1][0]['organised']['corrected']
+    assert saved[-1][0]['organised']['raw']==a['raw'] and saved[-1][1]['id']==rows[1]['id']
+    p.locator('.entry').first.get_by_label('编辑记录').click()
+    p.locator('#eb').fill('核对后改为手动记录')
+    p.locator('#modal #ok').click()
+    expect(p.locator('#modal')).to_be_hidden()
+    assert 'organised' not in saved[-1][0]
     note.fill('讨论确定范围')
-    expect(p.locator('.entryAI')).to_contain_text('追加模板')
-    expect(p.locator('.entryAI')).not_to_contain_text('同时采用')
-    assert requests[-1]['selected']=='审图'
-    p.locator('.entryAI').get_by_text('忽略').click()
-    expect(p.locator('.entryAI')).not_to_contain_text('追加模板')
     p.locator('.entryAI button').first.click()
-    p.locator('.entryAI').get_by_text('追加模板',exact=False).click()
-    assert '会议纪要' in note.input_value()
+    expect(p.locator('.entryAI section')).to_have_count(1)
+    p.locator('.entryAI').get_by_text('忽略，仅保留原文').click()
+    expect(p.locator('.entryAI section')).to_have_count(0)
+    expect(note).to_have_value('讨论确定范围')
+    assert p.evaluate("""()=>{
+      const x={captureMode:'semantic',title:'可能明天提交报告',body:'',p:'',id:'rough'}
+      if(capture(x).items.length||guess('改正')||guess('#A #B'))return false
+      x.title='待办：提交报告'
+      const row={...x,knowledge:{todo:['提交报告']}}
+      const labels=capture(row).items
+      if(labels.length!==1||labels[0].origin!=='user')return false
+      return capture({...row,corrections:[{text:x.title,kind:'risk'}]}).items[0].k==='risk'
+    }""")
     p.locator('#side').get_by_text('AI 与 Agent 设置').click()
     expect(panel.locator('select').last).to_have_value('meeting')
     panel.locator('input[type=checkbox]').last.uncheck()
@@ -99,10 +155,29 @@ def draft_assistance(browser, app, collect):
     note.fill('稍后修改')
     p.locator('.entryAI button').first.click()
     p.wait_for_function('!!window.finishDraft')
+    note.press('Control+Enter')
+    expect(note).to_have_value('稍后修改')
+    assert len(saved)==3
     note.fill('修改后的内容')
     p.evaluate("window.finishDraft({project:'错误',template:'retro',evidence:'稍后'})")
     expect(note).to_have_value('修改后的内容')
-    expect(p.locator('.entryAI')).not_to_contain_text('追加模板')
+    expect(p.locator('.entryAI section')).to_have_count(0)
+    # Check the new details alongside all existing navigation actions.
+    p.evaluate("""()=>{
+      const doc={id:'linked-wiki',title:'归档文档',body:'示例',wiki:true,p:'云雀',day:today,time:'08:00'}
+      data=[{...data[1],link:doc.id},data[0],doc]
+      nav(0)
+    }""")
+    row=p.locator('.entry').first
+    row.locator('details.suggestion summary').click()
+    expect(row.locator('details.suggestion')).to_contain_text('确定范围')
+    for target in [row.locator('h3'),row.get_by_text('原文与依据'),row.get_by_text('补充后续'),row.get_by_text('归档文档')]:
+        target.click()
+        expect(p.locator('#modal')).to_be_visible()
+        p.keyboard.press('Escape')
+        expect(p.locator('#modal')).to_be_hidden()
+    row.get_by_text('项目记忆').click()
+    expect(p.locator('body')).to_have_attribute('data-page','4')
     assert not errors,errors
     collect(p)
     p.context.close()
@@ -110,6 +185,32 @@ def draft_assistance(browser, app, collect):
 
 def exercise(browser,app,collect):
     draft_assistance(browser,app,collect)
+    from tests.browser_qa import edit_saved_entries
+    editor=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai')
+    editor.set_default_timeout(6000)
+    editor.clock.set_fixed_time('2026-12-14T02:00:00Z')
+    edit_saved_entries(editor,app,collect)
+    # Follow the period and History links alongside the new action, including a legacy date.
+    week=editor.locator('.switcher').get_by_text('周',exact=True)
+    week.click()
+    editor.locator('.readPeriod').first.click()
+    expect(editor.locator('#modal .quote').first).to_be_visible()
+    editor.keyboard.press('Escape')
+    editor.locator('.agendaDate').first.click()
+    expect(editor.locator('#note')).to_be_visible()
+    week.click()
+    editor.locator('.emptyDay').first.click()
+    expect(editor.locator('#note')).to_be_visible()
+    editor.evaluate("()=>{data[0].day='2026-02-30';archive()}")
+    editor.locator('.hist .read').first.click()
+    expect(editor.locator('#modal')).to_be_visible()
+    editor.keyboard.press('Escape')
+    editor.locator('.histday').filter(has_text='修正日期').click()
+    expect(editor.locator('#ed')).to_have_value('')
+    expect(editor.locator('#ok')).to_be_disabled()
+    editor.keyboard.press('Escape')
+    collect(editor)
+    editor.context.close()
     calendar_browser.run(browser,app,collect)
     p=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai')
     errors=[]
@@ -201,6 +302,12 @@ def exercise(browser,app,collect):
     p.wait_for_function("!busy && data.some(x=>x.taskAction?.action==='followed')")
     assert p.evaluate("()=>eventView.events.some(e=>e.origin==='user'&&e.status==='applied')")
     p.evaluate("switchWorkspace()")
+    assert p.evaluate("""()=>{
+      globalThis.workstrandDemoRows=day=>[{id:'scenario',day,time:'08:00',p:'演示',title:'拆分',body:'',demo:true}]
+      const sample=sampleWorkspace()
+      delete globalThis.workstrandDemoRows
+      return sample.some(x=>x.id==='scenario')
+    }""")
     for n in (6,1,8,7,5,2,3,4,9,0):
         p.evaluate('n=>nav(n)',n)
         expect(p.locator('body')).to_have_attribute('data-page',str(n))

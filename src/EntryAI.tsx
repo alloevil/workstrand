@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react'
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 
 export function Preferences({w}:{w:any}){
  const t=w.t
@@ -7,7 +7,7 @@ export function Preferences({w}:{w:any}){
  useEffect(()=>{
   w.call('preferences',{}).then((b:any)=>{
    load(b)
-   set({url:b.url,name:b.name,role:b.role,runtime:b.runtime,auto:b.auto,use:b.use})
+   set({url:b.url,name:b.name,role:b.role,runtime:b.runtime,auto:b.auto,use:b.use,memory:!!b.memory})
   }).catch(()=>say(error))
  },[])
  if(!before)return <p role="status">{message||t('读取设置中…','Loading…')}</p>
@@ -39,8 +39,10 @@ export function Preferences({w}:{w:any}){
  {toggle('use',t('提问时默认使用模型，发送问题和范围内的记录片段','Use model by default for questions and scoped excerpts'))}
  </fieldset>
  <fieldset disabled={busy}><legend>{t('工作日志','Work log')}</legend>
+ {toggle('memory',t('参考历史记录和我的纠正','Use history and my corrections'))}
+ <small>{t('开启后，手动和自动识别都会把最多 10 段历史原文、项目名和已保存的模板偏好发送给模型。','Sends up to 10 excerpts, project names and saved template preferences for both manual and automatic suggestions.')}</small>
  {toggle('auto',t('输入停顿后自动识别项目和模板','Suggest a project and template after typing pauses'))}
- <small>{t('开启后，未保存的草稿和项目名称会发送到模型。建议需手动采纳。关闭后仍可点按识别。','Sends unsaved drafts and project names to the model. Review before applying. Manual suggestions remain available.')}</small>
+ <small>{t('开启后，未保存的草稿和项目名称会发送到模型。保存前可改选或忽略。关闭后仍可点按识别。','Sends unsaved drafts and project names to the model. Review before saving. Manual suggestions remain available.')}</small>
  <small>{t('保存后提取','Extraction after save')} · {before.extract?'ON':'OFF'}　Wiki · {before.wiki?'ON':'OFF'}</small>
  <small>{t('后台任务可通过 settings.bat 或 settings.sh 修改后重启。','Configure background jobs via settings.bat or settings.sh and restart.')}</small>
  </fieldset>
@@ -49,51 +51,97 @@ export function Preferences({w}:{w:any}){
  </form>
 }
 
+type Part={
+ raw:string,project:string,template:string,evidence:string,new:boolean,corrected?:boolean,
+ fields:Record<string,string>,facts:{quote:string,kind:string}[],
+ sources:{day:string,project:string,excerpt:string,corrected:boolean,ref:number}[]
+}
+
 export function EntryAI({w,text}:{w:any,text:string}){
- const t=w.word,selected=w.project||w.get(w.linked)?.p||''
- const [result,show]=useState<any>(),[state,status]=useState('')
+ const t=w.word,selected=w.project||w.get(w.linked)?.p||w.guess(text)
+ const [items,show]=useState<Part[]>(),[state,status]=useState('')
  const seq=useRef(0),last=useRef(text),timer=useRef<number|undefined>(undefined)
  const auto=w.model&&w.config.suggestDraft
- const applied=useRef('')
- function append(){
-  w.captureTemplate(result.template,result.fields)
-  applied.current=(document.getElementById('note') as HTMLTextAreaElement).value
- }
- const failed=t('识别失败，草稿未变。可重试或手动选择。','No suggestion available. Retry or select manually.')
- async function request(automatic:boolean){
+ const memory=!!w.config.draftMemory
+ function clear(){
   clearTimeout(timer.current)
-  const id=++seq.current
-  show(null);status(t('正在识别…','Analyzing…'))
-  try{
-   const answer=await w.call('suggest',{draft:text,projects:w.projects,selected,automatic})
-   if(id===seq.current){show(answer);status('')}
-  }catch{if(id===seq.current)status(failed)}
+  timer.current=undefined
+  seq.current++
+  show(undefined);status('')
  }
- useEffect(()=>{
-  show(null);status('')
-  const edited=last.current!==text&&applied.current!==text
-  applied.current=''
+ async function request(automatic:boolean){
+  clear()
+  const id=seq.current
+  status('pending')
+  try{
+   const answer=await w.call('suggest',{version:2,draft:text,projects:w.projects,selected,automatic,memory,rev:w.rev})
+   if(id!==seq.current)return
+   if(answer.items.map((i:Part)=>i.raw).join('')!==text)throw Error('Source mismatch')
+   show(answer.items);status('')
+  }catch{if(id===seq.current)status('failed')}
+ }
+ useLayoutEffect(()=>{
+  clear()
+  if(last.current!==text&&text.trim()&&auto&&text.length<=14000)timer.current=window.setTimeout(()=>request(true),1400)
   last.current=text
-  timer.current=edited&&text.trim()&&auto&&text.length<=14000?window.setTimeout(()=>request(true),1400):undefined
-  return ()=>{clearTimeout(timer.current);seq.current++}
- },[text,selected,w.day,auto])
+  return ()=>{seq.current++;clearTimeout(timer.current)}
+ },[text,selected,w.day,auto,memory])
+ useLayoutEffect(()=>{
+  w.bindReview(()=>{
+   if(timer.current!==undefined){request(true);return false}
+   if(state==='pending')return false
+   return items?.map(item=>({...item,project:item.new?'':item.project}))
+  })
+  return ()=>w.bindReview(undefined)
+ })
  if(!text.trim())return null
  if(!w.here)return <button className="link" onClick={w.settings}>{t('本机版可用 AI 识别项目和模板','AI suggestions require the local server')}</button>
- const kind=result?.template
- const label=kind==='meeting'?t('会议','Meeting'):kind==='choice'?t('决策','Decision'):t('复盘','Retro')
- const project=!selected&&result?.project
+ function change(i:number,patch:Partial<Part>){
+  show(items!.map((item,n)=>i===n?{...item,...patch,corrected:true}:item))
+ }
  return <div className="entryAI" aria-live="polite">
- <div className="bar">
- {w.model?<button className="line" disabled={text.length>14000} onClick={()=>request(false)}>{t('AI 识别','AI suggestions')}</button>:<button className="link" onClick={w.settings}>{t('配置模型以识别项目和模板','Set up AI project and template suggestions')}</button>}
- <small>{state||(w.model&&(text.length>14000?t('草稿超过 14000 字，请分段。','Split drafts over 14,000 characters.'):auto?t('自动识别已开启','Automatic suggestions on'):t('点按发送草稿和项目名','Send draft and project names on click')))}</small>
+  <div className="bar">
+   {w.model?<button className="line" disabled={text.length>14000||state==='pending'} onClick={()=>request(false)}>{t('AI 识别','AI suggestions')}</button>:<button className="link" onClick={w.settings}>{t('配置模型以识别项目和模板','Set up AI project and template suggestions')}</button>}
+   <small>{state==='pending'?t('正在识别…','Analyzing…'):state==='failed'?t('识别失败，草稿未变。可重试或直接保存。','No suggestion. Retry or save the original.'):items?t('保存时按下方预览归档，原文不变。','Save the preview and original together.'):w.model&&(text.length>14000?t('草稿超过 14000 字，请分段。','Split drafts over 14,000 characters.'):auto?t('自动识别已开启','Automatic suggestions on'):t('点按发送草稿和项目名','Send draft and project names on click'))}</small>
+   {(items||state==='pending')&&<button className="link" onClick={clear}>{t('忽略，仅保留原文','Dismiss and keep original')}</button>}
+  </div>
+  {items?.map((item,i)=><section className="suggestion" key={i}>
+   {items.length>1&&<p><b>{i+1} / {items.length}</b>　{item.raw}</p>}
+   <div className="bar">
+    <label>{t('归入项目','File under')}
+     <select value={item.new?'':item.project} onChange={e=>change(i,{project:e.target.value,new:false})}>
+      <option value="">{t('未分类','Unassigned')}</option>
+      {[...new Set<string>([...w.projects,item.project].filter(Boolean))].map(name=><option key={name}>{name}</option>)}
+     </select>
+    </label>
+    <label>{t('模板名称','Template name')}
+     <input value={item.template} maxLength={48} placeholder={t('普通记录','Plain note')} onChange={e=>change(i,{template:e.target.value})}/>
+    </label>
+   </div>
+   {item.new&&<button className="line" onClick={()=>change(i,{new:false})}>{t('使用新项目','Use new project')} · {item.project}</button>}
+   {Object.entries(item.fields).map(([key,value])=><div className="bar" key={key}>
+    <small>{key}</small><span className="grow">{value}</span>
+    <button className="link" onClick={()=>change(i,{fields:Object.fromEntries(Object.entries(item.fields).filter(([k])=>k!==key))})}>{t('移除','Remove')}</button>
+   </div>)}
+   {item.facts.map((f,j)=><div className="bar" key={j}>
+    <select aria-label={t('事项分类','Fact type')} value={f.kind} onChange={e=>change(i,{facts:item.facts.map((v,n)=>n===j?{...v,kind:e.target.value}:v).filter(v=>v.kind)})}>
+     {['todo','decision','risk','insight'].map(k=><option key={k} value={k}>{w.allKinds[k]}</option>)}
+     <option value="">{t('忽略','Dismiss')}</option>
+    </select><span>{f.quote}</span>
+   </div>)}
+   {item.evidence&&<small>{t('依据','Evidence')} · {item.evidence}</small>}
+   {item.sources.map(s=><details key={s.ref}><summary>{s.corrected?t('参考纠正','Correction'):t('参考历史','History')} · {s.project} · {s.day}</summary>{s.excerpt}</details>)}
+  </section>)}
  </div>
- {result&&<><div className="bar">
- {project&&kind!=='none'&&<button className="primary" onClick={()=>{append();w.choose(project)}}>{t('同时采用','Apply both')}</button>}
- {project&&<button className="soft" onClick={()=>w.choose(project)}>{w.projects.includes(project)?t('采用项目','Use project'):t('使用新项目','Use new project')} · {project}</button>}
- {kind!=='none'&&<button className="soft" onClick={append}>{t('追加模板','Append template')} · {label}</button>}
- {!project&&kind==='none'&&<small>{t('未发现明确建议','No clear suggestion')}</small>}
- <button className="link" onClick={()=>show(null)}>{t('忽略','Dismiss')}</button></div>
- {kind!=='none'&&result.fields&&<div>{Object.entries(result.fields).map(([i,x])=><small key={i} style={{display:'block'}}>{t(({meeting:['参与人','议题','决定','待办'],choice:['备选','依据','决定','风险'],retro:['预期','结果','经验','下一步']} as any)[kind][i],({meeting:['Participants','Topic','Decision','TODO'],choice:['Options','Evidence','Decision','Risk'],retro:['Goal','Outcome','Lesson','Next step']} as any)[kind][i])} · {String(x)}</small>)}</div>}
- {result.evidence&&<small>{t('依据','Evidence')} · {result.evidence}</small>}</>}
- </div>
+}
+
+export function SavedOrganisation({x,t}:{x:any,t:any}){
+ const m=x.organised
+ if(!m)return null
+ return <details className="suggestion">
+  <summary>{m.template||t('工作记录','Work entry')} {m.count>1&&(' · '+(m.index+1)+'/'+m.count)} {m.corrected&&t(' · 已纠正',' · Corrected')}</summary>
+  {Object.entries(m.fields).map(([k,v])=><div key={k}><small>{k}</small>　{String(v)}</div>)}
+  <small>{t('原文依据','Evidence')} · {m.evidence}</small>
+  {m.sources.map((s:any,i:number)=><div key={i}>{s.project} · {s.day}</div>)}
+ </details>
 }

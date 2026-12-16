@@ -6,7 +6,7 @@ import re
 import sys
 from playwright.sync_api import expect, sync_playwright
 from tests.coverage_map import entries, read
-from tests.upgrade_browser import visual_reference
+from tests.upgrade_browser import expected_edit_actions, visual_reference
 from tests.browser_qa import compare_pixels
 
 BASE='47b0181d85d7abdf84878ac308f0f63b4cb53bea'
@@ -88,7 +88,7 @@ def load(browser,lang,theme,content,errors):
     return p
 
 
-def snapshot(p,kind,key):
+def snapshot(p,kind,key,reference=False):
     if kind=='page':
         p.evaluate('n=>nav(n)',int(key))
         expect(p.locator('body')).to_have_attribute('data-page',key)
@@ -108,6 +108,8 @@ def snapshot(p,kind,key):
                 modal.querySelector('button').focus()
             }""")
             expect(p.locator('#modal .audit')).to_be_visible()
+    if reference:
+        expected_edit_actions(p)
     p.evaluate("document.fonts.ready.then(()=>true)")
     p.mouse.move(1,1)
     shot=p.screenshot(animations='disabled',caret='hide')
@@ -128,7 +130,7 @@ def compare(browser,lang,theme,baseline,candidate):
                     p.evaluate('nav(0)')
             for key in entries()[kind]:
                 label=f'{lang}-{theme}-{kind}-{key}'
-                shots=[snapshot(p,kind,key) for p in pages]
+                shots=[snapshot(p,kind,key,reference=i==0) for i,p in enumerate(pages)]
                 assert not errors,(label,errors)
                 if shots[0]!=shots[1]:
                     for side,shot in zip(('base','candidate'),shots):
