@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import threading
+from . import grounding
 from urllib.parse import urlsplit
 
 LOCK = threading.Lock()
@@ -93,7 +94,7 @@ def suggest(s,d):
             or d.get('automatic') and not s.intel.enabled(s,'DRAFT_SUGGEST')):
         raise ValueError('Invalid draft')
     data = dict(draft=raw,projects=names,selected=selected)
-    if d.get('version') == 2:
+    if d.get('version') in (2, 3):
         history = []
         if d.get('memory'):
             if not s.intel.enabled(s,'DRAFT_MEMORY'):
@@ -103,7 +104,8 @@ def suggest(s,d):
             if d.get('rev') != snapshot['rev']:
                 raise ValueError('Workspace changed')
             history = recall(snapshot['rows'] or [], raw, names, selected)
-        return classify(s, data, history)
+        engine = s.opt('DRAFT_ENGINE','light') if d['version']==3 else 'legacy'
+        return classify(s, data, history, engine)
     obj = s.task_judgment.response(s.chat(PROMPT,s.dump(data)))
     project, template, quote = obj['project'], obj['template'], obj['evidence']
     if (not isinstance(project,str) or len(project)>160 or project!=project.strip()
@@ -205,8 +207,14 @@ def recall(rows, draft, names, selected):
             terms.update(grams(label))
         overlap = len(query & terms)
         rank = (overlap > 0, corrected, overlap, row['day'], row.get('time',''))
-        candidates.append((rank,dict(project=row['p'], excerpt=sample, day=row['day'],
-                                     template=template, corrected=corrected, labels=labels)))
+        candidate = dict(project=row['p'], excerpt=sample, day=row['day'],
+                         template=template, corrected=corrected, labels=labels)
+        event = meta.get('event')
+        if isinstance(event,dict):
+            pair = str(event.get('type'))+'.'+str(event.get('stage'))
+            if pair in grounding.LABELS:
+                candidate['event'] = pair
+        candidates.append((rank,candidate))
     examples = []
     for _, item in sorted(candidates,key=lambda x:x[0],reverse=True):
         if len(examples) == 10:
@@ -244,7 +252,17 @@ def journal_object(s, raw):
         return s.task_judgment.response(raw[:error.pos]+suffix)
 
 
-def classify(s, data, history):
+def classify(s, data, history, engine='legacy'):
+    if engine!='legacy':
+        for attempt in range(2):
+            try:
+                parts = grounding.propose(s, data, history, engine)
+                if not isinstance(parts,list) or not 1 <= len(parts) <= 12:
+                    raise ValueError('Invalid segments')
+                return validate(data, history, parts, engine)
+            except ValueError:
+                if attempt:
+                    raise
     payload = dict(data, history=history)
     encoded = s.dump(payload)
     for attempt in range(2):
@@ -261,10 +279,14 @@ def classify(s, data, history):
         except ValueError:
             if attempt:
                 raise
+    return validate(data, history, parts, engine)
+
+
+def validate(data, history, parts, engine):
     draft, selected = data['draft'], data['selected']
     items, end = [], 0
     for item in parts:
-        text = item.get('text',draft if len(parts)==1 else '') if isinstance(item,dict) else ''
+        text = item.get('text',draft if len(parts)==1 and engine=='legacy' else '') if isinstance(item,dict) else ''
         if not isinstance(text,str) or not text.strip():
             raise ValueError('Missing source')
         start = draft.find(text,end)
@@ -273,6 +295,8 @@ def classify(s, data, history):
         raw = draft[end:start+len(text)]
         end = start+len(text)
         project = selected or item.get('project','')
+        if engine!='legacy':
+            item, event = grounding.prepare(item, text, raw, history, project)
         template, proof = item.get('template',''), item.get('evidence','')
         fields, refs, facts = item.get('fields',{}), item.get('refs',[]), item.get('facts',[])
         def label(v,n):
@@ -293,13 +317,16 @@ def classify(s, data, history):
                     or not quote(fact.get('quote'),400) or any(f['quote']==fact['quote'] for f in checked)):
                 raise ValueError('Invalid fact')
             checked.append(dict(quote=fact['quote'],kind=fact['kind']))
-        template = local_template(template, text, history)
+        if engine=='legacy':
+            template = local_template(template, text, history)
         sources = [history[i-1] for i in dict.fromkeys(refs)]
         supported = project.casefold() in text.casefold() or any(r['project']==project for r in sources)
         if not selected and (not supported or project not in data['projects'] and project not in text):
             project = ''
         items.append(dict(raw=raw,project=project,template=template,fields=fields,evidence=proof,
                           facts=checked,sources=sources,new=bool(project and not selected and project not in data['projects'])))
+        if engine!='legacy':
+            items[-1]['event'] = event
     if draft[end:].strip():
         raise ValueError('Incomplete source')
     items[-1]['raw'] += draft[end:]

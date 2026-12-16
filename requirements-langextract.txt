@@ -1,0 +1,2 @@
+# Optional journal adapter for Python environments only.
+langextract==1.7.2

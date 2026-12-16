@@ -56,6 +56,8 @@ def draft_assistance(browser, app, collect):
             parts=raw.splitlines(keepends=True)
             items=[dict(raw=v,project='审图' if not i else '云雀',new=bool(i),template='需求调研',
                         fields={'议题':'范围'},facts=[dict(kind='todo',quote='确定范围')],
+                        event=dict(type='meeting',stage='held',span=[2,6],
+                                   fields=[dict(name='议题',value='讨论范围',span=[4,6])],facts=[[2,6]]),
                         evidence='确定范围',sources=[dict(project='审图',day='2026-01-01',
                         excerpt='图纸',ref=1,corrected=True)]) for i,v in enumerate(parts)]
             return route.fulfill(json=dict(items=items))
@@ -84,11 +86,14 @@ def draft_assistance(browser, app, collect):
     note.fill('会议确定范围\n云雀确定范围')
     expect(p.locator('.entryAI section')).to_have_count(2)
     assert len(requests)==2 and requests[-1]['automatic'] and requests[-1]['memory']
-    assert requests[-1]['version']==2 and requests[-1]['rev']==1
+    assert requests[-1]['version']==3 and requests[-1]['rev']==1
     expect(note).to_have_value('会议确定范围\n云雀确定范围')
     expect(p.get_by_label('归入项目').first).to_have_value('审图')
     expect(p.get_by_label('归入项目').last).to_have_value('')
     p.get_by_text('使用新项目',exact=False).click()
+    p.locator('.entryAI .eventEvidence summary').first.click()
+    expect(p.locator('.entryAI .eventEvidence mark').first).to_have_text('确定范围')
+    expect(p.locator('.entryAI .eventEvidence').first).to_contain_text('讨论范围')
     p.get_by_label('模板名称').first.fill('技术对接')
     p.get_by_label('事项分类').first.select_option('decision')
     p.get_by_label('归入项目').last.select_option('云雀')
@@ -101,6 +106,9 @@ def draft_assistance(browser, app, collect):
     assert a['batch']==b['batch'] and a['raw']+b['raw']=='会议确定范围\n云雀确定范围'
     assert a['template']=='技术对接' and a['corrected'] and not b['fields']
     assert a['facts'][0]['kind']=='decision'
+    assert a['event']['facts']==[[2,6]] and b['event']['fields']==[]
+    assert p.evaluate('validOrganisation(data[0])')
+    assert p.evaluate("!validJournalEvent({...data[0].organised,event:{...data[0].organised.event,span:[2,500]}})")
     assert '图纸' not in json.dumps(rows,ensure_ascii=False)
     assert p.evaluate("capture(data[0]).items[0].k")== 'decision'
     assert p.evaluate("""()=>{
@@ -128,6 +136,7 @@ def draft_assistance(browser, app, collect):
     revised=saved[-1][0]['organised']
     assert revised['raw']=='会议确定范围\n核对后改为手动记录'
     assert revised['facts']==a['facts'] and revised['fields']==a['fields']
+    assert 'event' not in revised
     assert saved[-1][0]['versions'][-1]['organised']['raw']==a['raw']
     note.fill('讨论确定范围')
     p.locator('.entryAI button').first.click()
@@ -172,7 +181,7 @@ def draft_assistance(browser, app, collect):
       nav(0)
     }""")
     row=p.locator('.entry').first
-    row.locator('details.suggestion summary').click()
+    row.locator('details.suggestion > summary').click()
     expect(row.locator('details.suggestion')).to_contain_text('确定范围')
     for target in [row.locator('h3'),row.get_by_text('原文与依据'),row.get_by_text('补充后续'),row.get_by_text('归档文档')]:
         target.click()

@@ -64,10 +64,10 @@ The React editor preserves your text. Local rules recognize explicit markers suc
 | The design workshop ended. We recorded the feedback. | Meeting minutes | The meeting took place and produced notes. |
 
 1. **Choose the context.** Clicking the suggestion button sends the draft, project names and current selection. Optional automatic suggestions do this after a typing pause. A separate history setting adds up to ten excerpts with project and template metadata.
-2. **Extract and verify.** A single model response can split independent events and suggest a template for each. Python checks segment order, literal quotes and history references. These checks catch invented quotes but cannot prove the model chose the right stage.
+2. **Identify the event and its stage.** The default lightweight extractor asks the model for a pair such as `meeting.scheduled`. Workstrand picks a localized template and checks each quote against the source. Expand **Show source** to compare highlighted evidence with suggested field values. A faithful quote can still support the wrong interpretation.
 3. **Review and save.** Correct a project or template, remove an unwanted suggestion, or keep just the original. Saving an organized entry keeps the source text with its fields and facts. The local service saves to SQLite. Project memory links facts back to their source.
 
-[Extraction design and limits](docs/ARCHITECTURE.md#journal-extraction) · [Model evaluation and replay](docs/EVALUATION.md#template-selection-across-event-stages)
+The default service needs only the Python standard library. You can [switch to Google LangExtract or the original classifier](docs/ARCHITECTURE.md#journal-extraction) and [compare all three on the same fictional drafts](docs/EVALUATION.md#compare-journal-extractors).
 
 ## Where your notes live
 

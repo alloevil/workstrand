@@ -22,57 +22,54 @@
 
 ## 日志提取
 
-在本机服务中，保存前的项目与模板建议走 `/suggest` 的版本 2 接口。保存后的后台提取、Wiki 生成和问答分别有自己的开关和请求流程。这里以「云雀完成导出。松塔明天检查管道。」为例。
+本机编辑器通过 `/suggest` 版本 3 请求保存前的整理建议。保存后的后台提取、Wiki 生成和问答各自独立。浏览器单文件版仍可离线使用规则。
 
-| 环节 | 系统如何处理 | 如何核查 |
-| --- | --- | --- |
-| 草稿 | 把原文、项目名列表和已选项目传给本机服务。启用自动识别后，输入停顿约 1.4 秒触发。 | [EntryAI.tsx](../src/EntryAI.tsx) 会丢弃过期回答，并检查各段拼接后是否与草稿完全相同。 |
-| 历史 | 仅在启用历史参考时检索。已选项目会限制候选范围。按相邻字符对的重叠、用户纠正和日期排序，最多 10 段，每项目最多 3 段，每段最多 240 个字符。 | [entry.py](../backend/entry.py) 的 `recall` 排除 Wiki 和演示项。历史上下文包括摘录、日期、项目、模板、字段名和纠正标记。 |
-| 生成 | [server.py](../server.py) 将消息发给配置的模型。提示词要求保留原文，区分已完成和未来动作，逐段给出项目、引用、证据、字段、事实和模板名。 | 示例中第一段可归入「工作进展」，第二段可归入「检查计划」，并将「明天检查管道」列作待办建议。 |
-| 校验 | `classify` 接受 1 到 12 段，逐段检查顺序、引用编号、字段和事实的原文依据。模型复制了完整的双语示例名时，对仅含汉字或仅含英文字母的段落选取对应名称。历史里已有的名称保持原样。 | 字段值必须是当前段的连续原文。「已于凌晨正式发布」可作证据，「已正式发布」省略中间文字，不能直接引用。 |
-| 保存 | [bridge.js](../src/bridge.js) 保存核对后的分段、项目及整理信息。[ontology.js](../src/ontology.js) 将事实关联到原文，支持后续纠正。 | 当前记录可编辑。修改原文若使证据失效，可到旧版本核查。 |
+| 环节 | 实现和边界 |
+| --- | --- |
+| 草稿 | [编辑器](../src/EntryAI.tsx)发送草稿、项目名列表和已选项目。手动触发或开启自动识别后停顿约 1.4 秒触发。过期回复会丢弃，各段拼接后必须与输入完全一致。 |
+| 历史 | 另行开启后，[检索](../backend/entry.py)按相邻字符对重叠、用户纠正和日期排序，排除 Wiki 和演示项。已选项目限制范围。最多 10 段，每项目最多 3 段，每段最多 240 字符。随附日期、项目、模板、字段名、纠正标记和已有的事件类型与阶段。 |
+| 生成 | 模型拆出 1 到 12 个连续事件。每个事件返回类型、阶段、项目、原文依据、字段、事实和引用编号。例如「样件已签收，尚未验收」对应 `delivery.received`，通过验收后才用 `delivery.accepted`。 |
+| 校验 | [原文定位](../backend/grounding.py)检查类型与阶段组合并逐字定位引文。重复引文必须指定第几次出现，从 1 开始。预订会议不得附带决策。结构化引擎对无效建议最多再请求一次，仍无效则整批拒绝，草稿保留。 |
+| 展示与保存 | 根据段落语言给出默认模板名。引用同一项目下的纠正时，已记录的阶段必须匹配。旧记录可能没有阶段信息。其他类型可用 `other.recorded` 自定义名称，信息不足时 `note.unspecified` 留空。用户仍可修改项目和模板、移除字段和待办。 |
 
-下面是第二段建议的示例。原文中的“明天”可以直接引用。若要展示具体日期，应另外计算并保留原文供核对。
+以「松塔明天检查管道。」为例，轻量引擎收到的模型回复可以是下面的形式。
 
 ```json
 {
-  "text": "松塔明天检查管道。",
-  "project": "松塔",
-  "refs": [],
-  "evidence": "明天检查管道",
-  "fields": {"时间": "明天", "事项": "检查管道"},
-  "facts": [{"kind": "todo", "quote": "明天检查管道"}],
-  "template": "检查计划"
+  "items": [{
+    "text": "松塔明天检查管道。",
+    "event_type": "inspection",
+    "stage": "planned",
+    "project": "松塔",
+    "refs": [],
+    "evidence": "明天检查管道",
+    "fields": [{"name": "时间", "quote": "明天"}],
+    "facts": [{"kind": "todo", "quote": "明天检查管道"}]
+  }]
 }
 ```
 
-这是模型响应中 `items` 数组的一项。模型返回的是建议。把“已检查管道”标成待办，即使引文完全匹配也属于语义错误。[评测与重放](EVALUATION.md#template-selection-across-event-stages)分别记录模板命中、语义复核、输出拒绝和成对通过率。
+本机服务返回「检查计划」，`event.span` 为 `[2,8]`，时间字段的位置为 `[2,4]`。可选的 `value` 仅作为模型建议值展示。原文和字段摘录均保留。位置相对于当前段的 `raw`，用 JavaScript 的 UTF-16 码元计数，含起点、不含终点。重复的事件依据用 `evidence_occurrence` 指定次序，字段和事实用 `occurrence`。编辑原文或字段后清除旧事件定位，旧版本仍可回看。定位只能验证引文，不能证明结论或归属正确。
 
-当前模板是自由文本。模型根据事件状态选名，程序没有独立的事件阶段枚举。格式或顶层分段列表不合格时，分类器可再请求一次。字段摘录、事实或分段边界校验失败会拒绝整批建议。用户仍可保留草稿。对日志建议的检查不包含第二个模型裁判。
+### 引擎选择
 
-### 可选改进
-
-下面列出可以独立验证的改进。当前基础版无需安装下面提到的库。
-
-- **结构。** 对明确支持 [JSON Schema 约束输出](https://developers.openai.com/api/docs/guides/structured-outputs) 的接口，分别约束事件类型和阶段，界面根据二者显示本地化名称，同时允许用户自定义。继续支持普通 Chat Completions。先用预约与纪要、报价与下单等成对案例验证。
-- **证据。** 参考 [LangExtract](https://github.com/google/langextract) 的原文定位方法，为字段保存可核对的起止位置。区分展示用的标准化值与逐字证据。用重复文字、否定和跨句输入验证定位。
-- **失败处理。** 参考 [Instructor](https://python.useinstructor.com/concepts/retrying/) 对校验重试和网络重试的区分，单独报告无效字段、超时和语义错误，并限制总请求数。保留原始响应以便在虚构样本上离线重放。
+启动本机服务前设置环境变量 `DRAFT_ENGINE`，也可在本地服务配置中设置同名键。`light` 为默认值，`legacy` 沿用旧版自由命名，`langextract` 使用可选的 Google LangExtract。版本 2 客户端始终走旧版。基础版和便携包均无需安装额外库。可选库需单独安装到运行服务的 Python 环境中，缺少依赖时不会自动联网安装或改用其他模型。安装与离线验证命令见[三种引擎对照](EVALUATION.md#compare-journal-extractors)。
 
 ## Journal extraction
 
-The local Python service handles draft suggestions through version 2 of `/suggest`. Background extraction after saving, Wiki generation and question answering use separate requests. The browser preview works without a model.
+The editor calls version 3 of `/suggest`. On demand, or after a 1.4-second pause when enabled, it sends the draft, project names and selection to the local service. An independent history setting adds at most ten excerpts of up to 240 characters, at most three per project. Retrieval uses character pairs, corrections and recency within the selection. It excludes Wiki and demo entries. Background extraction after saving, Wiki generation and Q&A run separately.
 
-| Step | Data and checks |
+Set `DRAFT_ENGINE` in the service environment or local configuration before startup.
+
+| Value | Behaviour |
 | --- | --- |
-| Context | [EntryAI.tsx](../src/EntryAI.tsx) sends the draft, project list and current selection on demand or after a 1.4-second pause when enabled. Optional history adds at most ten excerpts of up to 240 characters, at most three per project. The selection restricts the history search. |
-| Retrieval | [entry.py](../backend/entry.py) ranks candidates by overlapping character pairs, corrections and recency. Excerpts include project, date, template, field names and correction status. Demo and Wiki entries are excluded. |
-| Generation | [server.py](../server.py) sends messages to the configured Chat Completions endpoint. The model returns up to 12 ordered segments with projects, evidence, fields, facts, history references and free-form template names. It infers stage from the text. There is no separate stage enum. |
-| Validation | Python checks references and requires field values and fact quotes to occur verbatim within their segment. A malformed response or invalid top-level item list can trigger one retry. An invalid field or boundary can reject the batch. The editor ignores stale replies and checks that the segments reconstruct the draft. |
-| Review | [bridge.js](../src/bridge.js) saves the reviewed suggestions with the source. [ontology.js](../src/ontology.js) links facts to the text. Users can edit entries and inspect prior versions. |
+| `light` (default) | [Native extractor](../backend/grounding.py) requests JSON through the existing Chat Completions client. It validates each event type and stage locally, then selects a label in the segment language. |
+| `langextract` | The [optional adapter](../backend/langextract_adapter.py) calls [LangExtract](https://github.com/google/langextract) with one example and a custom model backed by the same client. It checks each `event` and `event_attributes` pair against the library's character interval. URL fetching and fuzzy matching are off. One chunk and one pass are allowed per attempt. Install the library separately. |
+| `legacy` | Use the earlier free-form template classifier. Version 2 clients always take this path. Old entries remain readable without event metadata. |
 
-The current classifier asks for JSON and validates the reply locally. Future experiments include [schema-constrained generation](https://developers.openai.com/api/docs/guides/structured-outputs) for event types and stages, [source offsets](https://github.com/google/langextract) for individual fields and [bounded validation retries](https://python.useinstructor.com/concepts/retrying/). These are design references. The basic Python installation requires none of those libraries.
+Both structured paths use [the same checks](../backend/entry.py). Up to 12 segments must reconstruct the draft. A validation failure permits one retry before the batch is rejected. A cited correction can keep its exact name within the same project, subject to a matching event pair when available. Use `other.recorded` for custom forms and `note.unspecified` for abstentions. These are suggestions. The user can revise the project and template or decline the entire batch.
 
-See [evaluation and replay](EVALUATION.md#template-selection-across-event-stages) to compare automatic matches, reviewed names, rejected outputs and pairs where both stages pass.
+Each accepted item retains literal fields and facts. The optional `event` object stores type, stage, evidence span, field spans with suggested values and fact spans in order. All offsets are half-open UTF-16 intervals relative to that item's `raw` string, including leading whitespace. Repeated quotes need a one-based occurrence. [Saving](../src/bridge.js) preserves the evidence and drops stale event metadata after text or field edits. [Validation](../src/ontology.js) checks that the saved spans reproduce the quotes. Exact matches cannot establish whether the stage or interpretation is correct. See [evaluation and replay](EVALUATION.md#compare-journal-extractors).
 
 ## 数据契约
 
