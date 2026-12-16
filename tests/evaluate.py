@@ -3,6 +3,8 @@ import argparse
 import json
 import os
 import time
+import threading
+from contextlib import contextmanager
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -38,17 +40,28 @@ class Remote:
         self.budget = budget
         self.interval = 60/rpm
         self.next_at = 0
+        self.lock = threading.Lock()
+
+    @contextmanager
+    def session(self):
+        # One isolated CLI process, one provider. Install the test transport once
+        # around all workers so overlapping requests never restore each other's mocks.
+        with patch.object(server, 'opt', self.options.get), patch.object(urllib.request, 'urlopen', self.opener.open):
+            yield self._send
 
     def __call__(self, instruction, payload):
-        if self.calls >= self.budget:
-            raise RuntimeError('Request budget exhausted')
-        time.sleep(max(0, self.next_at-time.monotonic()))
-        self.calls += 1
-        self.next_at = time.monotonic()+self.interval
+        with self.session() as send:
+            return send(instruction, payload)
+
+    def _send(self, instruction, payload):
+        with self.lock:
+            if self.calls >= self.budget:
+                raise RuntimeError('Request budget exhausted')
+            time.sleep(max(0, self.next_at-time.monotonic()))
+            self.calls += 1
+            self.next_at = time.monotonic()+self.interval
         try:
-            with patch.object(server, 'opt', self.options.get), \
-                    patch.object(urllib.request, 'urlopen', self.opener.open):
-                return request_chat(instruction, payload)
+            return request_chat(instruction, payload)
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f'HTTP {exc.code}') from None
         except Exception as exc:

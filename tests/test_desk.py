@@ -2,6 +2,7 @@
 import json, tempfile, threading, time, unittest
 from tests.review_fixture import scripted
 from tests.test_journal_eval import JournalEvaluation
+from tests.test_template_eval import TemplateEvaluation
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch, Mock

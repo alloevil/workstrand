@@ -96,3 +96,33 @@ python -m tests.journal_eval --live --judge labels.json
 Use a UTF-8 file. Configure `WS_JUDGE_URL`, `WS_JUDGE_MODEL` and `WS_JUDGE_KEY` explicitly. Choose a different model from the generator. One request compares the reviewer with all eight human labels, withheld from the reviewer. All eight must agree before scoring. One additional batch may resolve unfamiliar template wording on otherwise correct examples. It receives only synthetic segments, intents, labels and identifiers. Missing, duplicated or non-boolean verdicts invalidate the entire batch. The reviewer cannot waive missing templates, wrong assignments, unsupported claims or broken source links.
 
 The offline controls include 22 expected successes and 29 deliberately flawed outputs, including five splits with the right count but wrong boundaries. They test the evaluator. Report a live model's accuracy separately, with the model version, sample count and unresolved cases. A pass on this small fixture set cannot establish accuracy on personal records.
+
+## Template selection across event stages
+
+The journal classifier extracts the event, its timing and literal evidence before naming the template in the same model response. With history enabled it can reuse relevant corrected template and field names. Similar topics can have different stages. The model can create a name when the previous template would imply an unsupported outcome.
+
+The original 12 drafts and scoring rules stay separate. The additional suite uses 100 fictional single entries in 50 matched pairs, half in Chinese and half in English. Each entry gets its own production classification request. Four pairs test whether a corrected historical template is reused with its source for the right stage and avoided in the opposite stage. The generator never sees expected aliases or the paired entry.
+
+Use the HTTPS model settings described above. The first live command samples ten additional entries. The second runs all 112 drafts once, with up to 13 retries shared across the run. The third is a separate optional stability test. Running all three commands consumes separate quotas. Only choose the run you intend to pay for or cover with available credits.
+
+~~~sh
+python -m tests.template_eval --live
+python -m tests.template_eval --live --full --budget 125 --workers 4
+python -m tests.template_eval --live --full --repeat 3 --budget 360 --workers 4
+~~~
+
+The runner reserves one attempt per input, limits request starts to 12 per minute across workers and keeps traces under the Git-ignored `dist/journal-evaluations/` folder. Each round has two JSONL traces. The original suite runs sequentially. Additional entries use one to four workers. A timeout, malformed response, missing record or split error never earns credit. The cap covers generation and retries together.
+
+### Understanding template results
+
+- `confirmed` counts accepted templates over the entire selected set, including expected empty labels. `target_met` requires the complete expanded set and at least 95% confirmed. A small sample cannot meet the target.
+- `pairs` requires both stages to pass. `passed_all_rounds` measures repeated correctness. `same_label_across_rounds` measures repeatability even when a prediction is wrong. Language and history results are reported separately.
+- The fixed names in `tests/template_cases.py` are evaluation anchors. A missing required template, an incorrect pinned name or the opposite stage's name fails. Unknown names remain pending. Review them against the original draft and stage before making a semantic accuracy claim. Template scores alone do not measure field completeness or project and fact accuracy.
+- Copy `review.json` to a new file and replace only the null `accept` values with true or false. Accept an equivalent name in the input language only when it preserves timing and purpose without adding a claim. A review cannot override explicit errors or modify automatic scores. Run offline replay with the actual run folder and optional review file.
+
+~~~sh
+python -m tests.template_eval --replay RUN_FOLDER
+python -m tests.template_eval --replay RUN_FOLDER --review LABELLED_COPY.json
+~~~
+
+Replay reclassifies the final recorded responses locally. A request with no reply remains missing. Replay does not measure API retries. The original report and both traces stay unchanged. The command exit code reflects the additional template suite. Inspect the separate original journal scores for regressions.
