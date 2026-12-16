@@ -76,6 +76,8 @@ Choose **Edit entry** on the daily feed, a week, a month, a date range or a Hist
 
 Reassigning a project keeps the source text and the reviewed template and marks the assignment as corrected. Changing the title or body retires the old model suggestions. Earlier versions remain attached to the same entry. Other entries from the same draft stay in their original projects.
 
+If the model labels past work as a task, open **Evidence** and expand **Adjust labels**. Find the quoted text, choose **No category**, then select **Save labels**. You can also change the label to Risk, Decision or Lesson. The original text and other tasks in the same sentence stay intact.
+
 ## Period reviews
 
 Use Day, Week or Month in Work log. Arrows move one period. Click the date to choose a day, a full month or an inclusive date range. Weeks start on Monday. Reports follow the selected dates and project. Open tasks come from notes in that period. Select a date to return to all entries on that day. Colored dots represent up to three projects per day.

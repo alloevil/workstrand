@@ -29,7 +29,14 @@ function follow(id){
 function trace(id,n=-1){
  const x=get(id)
  if(!x)return
- const f=extract(x),item=f.items[n],text=x.organised?.raw??x.sourceRaw??(x.title+'\n'+x.body),start=item?text.indexOf(item.v):-1
+ const f={...extract(x)},item=f.items[n],text=x.organised?.raw??x.sourceRaw??(x.title+'\n'+x.body),start=item?text.indexOf(item.v):-1
+ if(x.captureMode==='semantic'){
+  // Edit the exact quotes used by capture, without changing the cached lines used by the graph.
+  const quotes=new Set(f.items.map(o=>o.v))
+  for(const c of x.corrections||[])if(!c.kind&&c.text&&text.includes(c.text))quotes.add(c.text)
+  const spans=[...quotes]
+  f.parts=[...spans,...f.parts.filter(line=>!spans.some(q=>line.includes(q)||q.includes(line)))]
+ }
  const parent=get(x.parent),children=logs().filter(y=>y.parent===id)
  openDialog('source','原文与依据',{x,n,f,text,start,item,parent,children,links:connections(x),history:[...(x.decisions||[])].reverse(),timeline:()=>{modal.close();book(x.p,'timeline')},onSave:async()=>{
   const corrections=[...(x.corrections||[])]

@@ -392,8 +392,49 @@ def demo(p,url,rng,log,expected,pages):
     assert not requests and p.evaluate(snapshot)==before
 
 
+def edit_saved_labels(p,app,before_reload=None):
+    """Two model suggestions share a line. Correct each quote independently."""
+    url='http://127.0.0.1:8898/'
+    p.route(url,lambda r:r.fulfill(content_type='text/html; charset=utf-8',body=app.read_bytes()))
+    p.goto(url)
+    expect(p.locator('#note')).to_be_visible()
+    title='松塔今天排查管道漏水，明天检查阀门。'
+    assert p.evaluate("""title=>{
+        const raw=title+'\\n保留这条说明'
+        const facts=['排查管道漏水','检查阀门'].map(quote=>({quote,kind:'todo'}))
+        return save([{id:'span-note',p:'松塔',title,body:'保留这条说明',day:today,time:'09:00',
+            wiki:false,captureMode:'semantic',organised:{raw,template:'巡检',fields:{},facts,
+            evidence:'排查管道漏水',sources:[],batch:'sample',index:0,count:1}}])
+    }""",title)
+    original=p.evaluate("get('span-note').organised")
+
+    def label(quote):
+        return p.locator('#trace div.audit').filter(has=p.get_by_text(quote,exact=True)).locator('select')
+
+    for previous,choice in [('todo',''),('','risk')]:
+        click(p.locator('.entry'),'原文与依据')
+        p.locator('#trace summary').filter(has_text='校正分类').click()
+        target=label('排查管道漏水')
+        expect(target).to_have_value(previous)
+        expect(label('检查阀门')).to_have_value('todo')
+        expect(label('保留这条说明')).to_have_value('')
+        target.select_option(choice)
+        click(p.locator('#trace'),'保存分类')
+        expect(p.locator('#modal')).to_be_hidden()
+        if before_reload:
+            before_reload(p)
+        p.reload()
+        expect(p.locator('.entry h3')).to_have_text(title)
+        assert p.evaluate("get('span-note').organised")==original
+        actual=p.evaluate("extract(get('span-note')).items.map(o=>[o.v,o.k])")
+        assert actual==([['排查管道漏水',choice]] if choice else [])+[['检查阀门','todo']]
+    if before_reload:
+        before_reload(p)
+
+
 def edit_saved_entries(p,app,before_reload=None):
     """Exercise real storage in a separate origin, including history and period views."""
+    edit_saved_labels(p,app,before_reload)
     url='http://127.0.0.1:8897/'
     p.route(url,lambda r:r.fulfill(content_type='text/html; charset=utf-8',body=app.read_bytes()))
     p.goto(url)
