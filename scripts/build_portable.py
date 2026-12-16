@@ -21,6 +21,8 @@ files = [
     'backend/capture.py',
     'backend/events.py',
     'backend/entry.py',
+    'backend/grounding.py',
+    'backend/langextract_adapter.py',
     'backend/deepfusion.py',
     'backend/fusion.py',
     'backend/intelligence.py',

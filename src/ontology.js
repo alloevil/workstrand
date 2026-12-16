@@ -63,6 +63,17 @@ function explicitProject(text){
  const projects=new Set([...tags,...named])
  return projects.size===1?[...projects][0]:''
 }
+function validJournalEvent(m){
+ const e=m.event
+ if(e===undefined)return true
+ const anchored=(span,q)=>Array.isArray(span)&&span.length===2&&span.every(Number.isInteger)&&
+  span[0]>=0&&span[0]<span[1]&&span[1]<=m.raw.length&&m.raw.slice(...span)===q
+ return !!e&&typeof e.type==='string'&&typeof e.stage==='string'&&/^[a-z]{1,32}$/.test(e.type)&&/^[a-z]{1,32}$/.test(e.stage)&&
+  (m.evidence?anchored(e.span,m.evidence):e.span===undefined&&e.type==='note')&&
+  Array.isArray(e.fields)&&e.fields.length===Object.keys(m.fields).length&&new Set(e.fields.map(f=>f?.name)).size===e.fields.length&&
+  e.fields.every(f=>f&&typeof f.name==='string'&&Object.hasOwn(m.fields,f.name)&&typeof f.value==='string'&&f.value.length<=500&&anchored(f.span,m.fields[f.name]))&&
+  Array.isArray(e.facts)&&e.facts.length===m.facts.length&&e.facts.every((span,i)=>anchored(span,m.facts[i].quote))
+}
 function validOrganisation(x){
  const m=x.organised
  const exact=v=>typeof v==='string'&&m.raw.includes(v)
@@ -72,7 +83,7 @@ function validOrganisation(x){
   m.fields&&typeof m.fields==='object'&&!Array.isArray(m.fields)&&Object.keys(m.fields).length<=8&&Object.values(m.fields).every(exact)&&
   Array.isArray(m.facts)&&m.facts.length<=12&&m.facts.every(f=>f&&Object.hasOwn(captureLabels,f.kind)&&exact(f.quote))&&
   Array.isArray(m.sources)&&m.sources.every(s=>s&&typeof s.project==='string'&&typeof s.day==='string')&&
-  typeof m.batch==='string'&&Number.isInteger(m.index)&&Number.isInteger(m.count)&&m.index>=0&&m.index<m.count&&m.count<=12
+  typeof m.batch==='string'&&Number.isInteger(m.index)&&Number.isInteger(m.count)&&m.index>=0&&m.index<m.count&&m.count<=12&&validJournalEvent(m)
 }
 function matchProject(text,known){
  const tag=text.match(/(?:^|\s)#([^\s，。；：,;:]+)/u)?.[1]

@@ -99,7 +99,7 @@ The offline controls include 22 expected successes and 29 deliberately flawed ou
 
 ## Template selection across event stages
 
-The journal classifier extracts the event, its timing and literal evidence before naming the template in the same model response. With history enabled it can reuse relevant corrected template and field names. Similar topics can have different stages. The model can create a name when the previous template would imply an unsupported outcome.
+The legacy journal classifier extracts the event, its timing and literal evidence before naming the template in the same model response. The commands in this section retain that baseline. With history enabled it can reuse relevant corrected template and field names. Similar topics can have different stages. The model can create a name when the previous template would imply an unsupported outcome.
 
 If the model echoes a complete bilingual example from the journal prompt, the classifier keeps the matching half for a segment with only Chinese or only ASCII letters. It preserves existing history names, custom labels and mixed scripts. Traces retain the raw model reply. Replaying an older trace with this classifier measures the effect of formatting on those same replies. Keep the original live score separate.
 
@@ -128,3 +128,36 @@ python -m tests.template_eval --replay RUN_FOLDER --review LABELLED_COPY.json
 ~~~
 
 Replay reclassifies the final recorded responses locally. A request with no reply remains missing. Replay does not measure API retries. The original report and both traces stay unchanged. The command exit code reflects the additional template suite. Inspect the separate original journal scores for regressions.
+
+## Compare journal extractors
+
+The fixed comparison in [extraction_cases.py](../tests/extraction_cases.py) uses 36 fictional drafts. It includes the original 12, eight matched pairs from the 100 template cases, and eight delivery cases in Chinese and English. The full corpus adds the remaining 84 contrasts and 24 lifecycle examples for a total of 144. Labels and scoring stay outside the model prompt.
+
+Run the first command with the standard library. For the second test, install the optional dependency in a separate Python environment, or use `python -m pip install --no-index --find-links WHEELHOUSE -r requirements-langextract.txt` with preapproved wheels for the target platform. The source ZIP contains the requirements file. The portable app does not bundle this library.
+
+```sh
+python -m unittest tests.test_grounding
+python -m pip install -r requirements-langextract.txt
+python -m unittest tests.langextract_integration
+```
+
+The integration test exercises all 144 drafts on three paths with scripted replies. It checks real LangExtract prompt generation, parsing, alignment and history handling. No model accuracy can be inferred from these controls.
+
+For an optional live run, configure [the evaluation endpoint](#optional-api-evaluation) and use a new directory. The same model sees the same drafts and eligible history through each path. Prompts and output formats differ. The runner rotates engine order, allows up to four concurrent jobs and paces the shared transport at twelve requests per minute. The sample reserves 108 initial calls plus at most 17 retries. A single job can retry once. The optional `--full` comparison needs a separate budget of at least 432 calls.
+
+```sh
+python -m tests.extraction_eval --live dist/journal-evaluations/comparison --budget 125
+python -m tests.extraction_eval --replay dist/journal-evaluations/comparison
+```
+
+`settings.json` identifies the model, engines and fixed case list. `trace.jsonl` contains synthetic drafts, replies, parsed items, timings and verdicts. `report.json` summarizes the live run. Keep traces local. Replay revalidates saved replies with the selected adapters, requires the optional library for LangExtract and issues zero requests. Use the live report for request and transport counts.
+
+| Metric | Reading the report |
+| --- | --- |
+| `valid`, `errors`, `missing` | Accepted drafts, recorded failures by category, and jobs without a trace row. All expected drafts remain in the denominator. |
+| `template_hits`, `pending` | Automatic matches including expected abstentions, and unresolved names requiring review. Structured engines use a local label map, which can improve name matching without improving semantics. |
+| `type`, `stage`, `joint` | All predicted events in the draft must match the annotated sequence in order. Joint success requires both parts. Legacy has no such fields and reports `null`. |
+| `grounding` | The evidence, fields and fact spans that were returned reproduce their literal quotes. Abstentions may have no spans. This does not measure missing fields, normalized value accuracy or entailment. |
+| `original_e2e`, `agenda_decisions` | Number passing all original checks out of 12, and cases where the corresponding scheduled meeting acquired a decision. Inspect rejected outputs alongside this list. |
+
+A small comparison can reveal concrete regressions. It cannot establish the 95% target for the full template suite. Keep the original 112-draft replay separate because its saved answers lack the new event fields.

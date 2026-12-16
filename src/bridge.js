@@ -633,7 +633,8 @@ function edit(id,w=false,body=''){
      const corrected=!!(m?.corrected||metadata.edited||next.p!==x.p)
      const sources=r.anchored&&m?m.sources:[]
      if(!m||metadata.edited||r.changed||next.p!==x.p)next.organised={...(m||{batch:x.id,index:0,count:1}),raw:r.raw,template:metadata.template,
-      fields:metadata.fields,facts:r.facts,evidence:r.evidence,sources,corrected}
+      fields:metadata.fields,facts:r.facts,evidence:r.evidence,sources,corrected,
+      event:r.changed||JSON.stringify(metadata.fields)!==JSON.stringify(m?.fields)?undefined:m?.event}
     }else if(r.changed)delete next.organised
    }
    return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
@@ -655,7 +656,7 @@ function composeEntries(preview){
   if(preview){
    const {raw,template,fields,evidence,facts,corrected}=part
    row.organised={raw,batch,index:i,count:parts.length,template,fields,evidence,facts,corrected:!!corrected,
-    sources:part.sources.map(s=>({project:s.project,day:s.day,ref:s.ref}))}
+    event:part.event,sources:part.sources.map(s=>({project:s.project,day:s.day,ref:s.ref}))}
   }
   return row
  })
