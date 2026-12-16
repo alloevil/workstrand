@@ -6,9 +6,11 @@
 
 Start the local service. Open **AI & Agent settings** in the sidebar or Agent view. Enter the approved Chat Completions URL, model ID and optional key. Choose a runtime, default role and whether to use the model by default for questions. Changes apply immediately. Preferences persist in config.json. Keys entered here last only until the server stops. Environment overrides take priority. For endpoints locked by startup credentials or background processing, change the startup configuration and restart.
 
-In the daily editor, click **AI suggestions** to send the draft (up to 14,000 characters) and project names (up to 300) to the configured model. Automatic suggestions after typing pauses are opt-in. Project history is excluded. The standalone browser preview and public demo never call a model.
+Click **AI suggestions** or enable suggestions after typing pauses. The local server sends the draft (up to 14,000 characters), the project list (up to 300 names) and the current selection. Browser-only and public demos stay offline.
 
-Review the project, evidence and extracted fields before applying either suggestion or both. Meeting, decision and retrospective templates append editable text to the original. Manual project selection and linked Wiki projects take precedence. Ignoring a suggestion or encountering a model error still permits manual saves. Post-save extraction and background Wiki jobs use separate startup options and data scopes.
+**Use history and my corrections** is off by default. Enabling it sends up to ten 240-character excerpts with dates, project names, template labels and correction flags on manual and automatic requests. At most three examples come from each project. Selecting a project restricts history to it. Corrections influence retrieval without retraining the model. Wiki and demo rows are excluded.
+
+Review up to 12 suggested segments. Existing projects can be preselected. Confirm new names, edit the template name, reclassify facts or remove fields before saving the entire batch. Each entry stores the source separately from the template. Dismiss suggestions to save the original. A failed or incomplete response leaves the draft intact. Explicit project selections, linked Wiki pages, #tags and marked fields such as TODO: remain available offline. Historical notes keep their original interpretation. Background extraction has separate settings.
 
 ## Languages and impact
 

@@ -171,6 +171,7 @@ entries = [
     'tests/test_curation.mjs',
     'tests/test_desk.py',
     'tests/task_eval.py',
+    'tests/journal_eval.py',
     'tests/test_graph.js',
     'tests/test_capture.py',
     'tests/test_reliability.py',

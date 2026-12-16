@@ -590,5 +590,51 @@ class DraftAssistance(unittest.TestCase):
             chat.assert_not_called()
 
 
+    def test_journal_plan(self):
+        from backend import entry, capture
+        from tests.journal_eval import HISTORY, PROJECTS, run
+        from contextlib import nullcontext
+        raw='星桥转换\n云雀复验'
+        d=dict(version=2,draft=raw,projects=PROJECTS,selected='',memory=True,rev=5)
+        part=dict(text='星桥转换',project='云雀',template='调研',fields={'工作':'转换'},
+                  refs=[1],evidence='星桥',facts=[dict(kind='decision',quote='转换')])
+        last=dict(text='云雀复验',project='云雀',evidence='复验')
+        history=HISTORY+[dict(HISTORY[0],demo=True),dict(HISTORY[0],wiki=True)]+[HISTORY[0]]*4
+        self.assertEqual(len(entry.recall(history,'星桥',PROJECTS,'云雀')),3)
+        self.assertEqual(entry.recall(history,'Marble',PROJECTS,'')[0]['project'],'Orchid')
+        self.assertEqual(len(entry.recall([dict(HISTORY[0],p=str(i)) for i in range(12)],
+                                          '星桥',list(map(str,range(12))),'')),10)
+        with patch.object(s,'db',return_value=nullcontext(None)), \
+                patch.object(s,'state',return_value=dict(rows=history,rev=5)), \
+                patch.object(s,'chat') as chat,patch.object(s,'cfg',{'DRAFT_MEMORY':True}), \
+                patch.dict(s.os.environ,{},clear=True):
+            chat.return_value=s.dump(dict(items=[part,last]))
+            answer=s.dispatch('/suggest',d)['items']
+            self.assertEqual(''.join(x['raw'] for x in answer),raw)
+            self.assertEqual(answer[0]['project'],'云雀')
+            self.assertEqual(answer[0]['sources'][0]['project'],'云雀')
+            self.assertEqual(s.dispatch('/suggest',dict(d,selected='松塔'))['items'][0]['project'],'松塔')
+            with self.assertRaises(ValueError):
+                s.dispatch('/suggest',dict(d,rev=4))
+            chat.return_value=s.dump(dict(items=[dict(part,refs=[]),last]))
+            self.assertEqual(s.dispatch('/suggest',dict(d,memory=False))['items'][0]['project'],'')
+            self.assertEqual(json.loads(chat.call_args.args[1])['history'],[])
+            for bad in [[],[part],[last],[part,part],[dict(part,text='')],[dict(part,refs=[False]),last],
+                        [dict(part,fields={'来源':'杜撰'}),last],[dict(part,facts=[dict(kind='todo',quote='复验')]),last]]:
+                chat.return_value=s.dump(dict(items=bad))
+                with self.assertRaises(ValueError):
+                    s.dispatch('/suggest',d)
+            s.cfg.clear()
+            with self.assertRaises(ValueError):
+                s.dispatch('/suggest',d)
+        row=dict(title='明天确认',body='',captureMode='semantic')
+        self.assertEqual(list(capture.evidence(row)),[])
+        row.update(body='待办：复验',organised=part,knowledge=dict(todo=['复验']))
+        self.assertEqual(list(capture.evidence(row)),[('待办：复验','todo','user')])
+        with patch('builtins.print'):
+            report=run(lambda _,data:s.dump(dict(items=[{}])))
+        self.assertEqual(report['lossless'],[12,12])
+        self.assertLess(report['project'][0],12)
+
 if __name__=='__main__':
     unittest.main()
