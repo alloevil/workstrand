@@ -154,7 +154,7 @@ class GroundedJournal(unittest.TestCase):
             folder=Path(tmp)/'run'
             report=bench.run(folder,Invalid())
             self.assertEqual(report['requests'],125)
-            rows=[json.loads(x) for x in (folder/'trace.jsonl').read_text().splitlines()]
+            rows=[json.loads(x) for x in (folder/'trace.jsonl').read_text(encoding='utf-8').splitlines()]
             self.assertEqual(len({(r['key'],r['engine']) for r in rows}),108)
             self.assertEqual(sum(r['calls']==2 for r in rows),17)
             self.assertEqual(bench.replay(folder)['light']['valid'],0)
