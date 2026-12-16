@@ -115,3 +115,10 @@
 .aiSettings .primary {justify-self:end}
 .entryAI {padding:10px 0;overflow-wrap:anywhere}
 .entryAI .bar {flex-wrap:wrap;margin:4px 0}
+
+.journal .suggestion{border:1px solid var(--edge);background:var(--rail);border-radius:8px;padding:12px 14px;margin:8px 0;overflow-wrap:anywhere;font-size:14px}
+.suggestion label{display:flex;flex:1;min-width:min(180px,100%);flex-direction:column;font-size:13px;color:var(--sub);gap:4px}
+.suggestion :is(select,input){width:100%;min-width:0;color:var(--ink)}
+.suggestion .bar>select{width:auto}
+.suggestion summary{cursor:pointer;color:var(--sub)}
+.suggestion small{color:var(--sub)}

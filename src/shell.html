@@ -112,7 +112,7 @@ const dayObj=s=>new Date(s+'T12:00:00'),shift=(s,n)=>date(n,dayObj(s)),weekday=s
 const nameOf=p=>p||'未分类'
 const sectionNames=()=>[...new Set(logs().map(x=>x.p||'').concat(projects()))]
 function guess(t){
- return matchProject(t,projects())
+ return explicitProject(t)
 }
 function pendingTasks(x){return extract(x).items.filter(y=>y.k==='todo'&&!y.done)}
 async function flip(id,n){
@@ -151,6 +151,7 @@ function exportBook(){
 function normalize(rows){
  return rows.map(x=>{
  if(!x||typeof x.id!=='string'||!/^[a-z0-9-]+$/i.test(x.id)||typeof x.day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(x.day)||![x.title,x.body,x.p,x.time??''].every(v=>typeof v==='string'))throw Error()
+ if(x.organised!=null&&!validOrganisation(x))throw Error()
  const k=x.knowledge
  if(x.checks!=null&&(!Array.isArray(x.checks)||x.checks.some(r=>!r||typeof r.quote!=='string'||typeof r.done!=='boolean'||!/^\d{4}-\d\d-\d\d$/.test(r.day)||!Number.isFinite(Date.parse(r.at)))))throw Error()
  if(x.activation!=null&&(!x.parent||![x.activation.version,x.activation.offset,x.activation.length].every(Number.isSafeInteger)||x.activation.version<1||x.activation.offset<0||x.activation.length<1))throw Error()
@@ -174,7 +175,7 @@ function normalize(rows){
 }
 function statusText(){return practice?'示例 · 仅本次有效':local?'SQLite · '+backend+(autoAI?' · 模型判断待办（含同项目任务原文）':' · 手动更新待办')+(pending?' · '+pending+' 条整理中':'')+(aiFailed?' · '+aiFailed+' 条失败':''):'本机浏览器 · 手动更新待办'}
 function readState(v){
- modelReady=!!v.modelReady;runtimeState={agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
+ modelReady=!!v.modelReady;runtimeState={draftMemory:v.draftMemory,agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
 }
 async function call(path,obj){
  let r=await fetch('/'+path,obj?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}:{cache:'no-store'})
@@ -239,15 +240,17 @@ function help(){
 async function add(){
  if(!draft.trim())return tip('请先填写记录')
  const key=stateKey(),submitted=JSON.stringify({draft,project,linked})
- let t=draft.trim(),p=project||get(linked)?.p||guess(t),id=uid(),title=t.split('\n')[0]
- if(await save([{id,day,time:clock(),demo:practice,title,body:t.slice(title.length).trim(),p,link:linked,wiki:false},...data])){
+ const preview=draftReview?.()
+ if(preview===false)return
+ const entries=composeEntries(preview)
+ if(await save([...entries,...data])){
  if(stateKey()===key){
   if(JSON.stringify({draft,project,linked})===submitted){draft=linked=project='';remember()}
  }else try{
   if(practice){if(sampleDraft.get(key)===submitted)sampleDraft.delete(key)}
   else if(sessionStorage.getItem(key)===submitted)sessionStorage.removeItem(key)
  }catch{}
- render();tip('已归入「'+nameOf(p)+'」'+(autoAI?'，正在整理':''))
+ render();tip(entries.length>1?splitMessage():'已归入「'+nameOf(entries[0].p)+'」'+(autoAI?'，正在整理':''))
  }
 }
 /* WORKSPACE */
