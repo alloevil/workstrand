@@ -133,7 +133,12 @@ For instruction-only drafts leave project and template empty and facts empty. Ne
 mention. Leave project empty when ambiguous. New names must appear literally.
 Choose a concise localized template name by intent, e.g. 会议纪要, 方案评审, 项目复盘,
 需求调研, 研发进展, 供应商交流, or design one for this scenario. Use the draft language.
-For ordinary or undecided notes leave template empty. Fields are up to 8 useful labels mapped to
+Assign a template to any concrete work update even if only one sentence long.
+For example a completed experiment is a test report; a release is a development
+update. Use the same language as the draft. For a choice between alternatives
+use a decision review, for lessons learned a retrospective. Use the empty template
+only for generic notes with no identifiable scenario, hypothetical plans or negated events.
+Fields are up to 8 useful labels mapped to
 verbatim excerpts of this segment. Omit unknowns. Never copy a fact out of history.
 Every project or template suggestion requires short verbatim evidence from its segment.
 facts is a list of {"kind":"todo|decision|risk|insight","quote":"verbatim excerpt"}.
