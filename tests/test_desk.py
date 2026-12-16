@@ -1,6 +1,7 @@
 """Offline smoke test. No user data, model access or SAG installation required."""
 import json, tempfile, threading, time, unittest
 from tests.review_fixture import scripted
+from tests.test_journal_eval import JournalEvaluation
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch, Mock

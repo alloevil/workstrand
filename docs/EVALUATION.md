@@ -39,6 +39,47 @@ Task cases use one extraction request and a blind review for each populated task
 
 ## Journal capture
 
-Run `python -m tests.journal_eval --live` from a checkout with the same HTTPS evaluation variables as above. This makes at most 24 requests across 12 cases including one allowed syntax retry per case, all with fictional records. The runner measures exact ordered project assignment, segment count, template labels on annotated cases, lossless reconstruction and abstention on ambiguous, negative and instruction-like inputs. The output shows pass counts and denominators. Errors count as failures. A nonzero exit signals a mismatch. Template scoring accepts the listed synonyms only. This small suite does not measure accuracy on personal records.
+Each run uses the 12 fictional Chinese and English drafts in [journal_rubric.py](../tests/journal_rubric.py). No workspace is loaded. The production classifier receives the draft and ranked synthetic history. It never sees the scoring annotations.
 
-The offline tests in `tests.test_desk.DraftAssistance` use fixed model responses to verify history isolation, manual overrides and rejection of unsupported output.
+```sh
+python -m tests.unit_gate tests.test_journal_eval
+python -m tests.journal_eval --replay replies.jsonl
+python -m tests.journal_eval --live
+```
+
+The first two commands run offline. The live command uses the HTTPS settings above, with at most 24 generator calls including one JSON retry per draft. A zero exit from replay or live mode requires all 12 cases to pass. A partial replay can still diagnose individual cases.
+
+### Reading the report
+
+| Field | Interpretation |
+| --- | --- |
+| `total`, `attempted`, `valid`, `missing` | Fixed case count, evaluated cases, accepted responses and absent inputs |
+| `end_to_end` | Fully correct cases out of all 12. Missing, malformed, unavailable and unresolved cases earn no credit |
+| `metrics` | Pass count and eligible case count for each check. Only valid responses enter these denominators. A zero denominator means no observation |
+| `errors` | Timeouts, rate limits, other transport failures, invalid JSON and rejected schema or grounding. Reviewer errors have a separate prefix |
+| `semantic_failures`, `needs_review` | Failed checks by case, and otherwise valid cases whose template labels still need adjudication |
+
+Each case must match the ordered projects and segment boundaries, reconstruct the original text verbatim, and supply only the annotated historical sources. Separators may belong to either adjacent segment. Required decisions and open actions must appear with the right type and literal evidence. Extra claims fail, including a decision inferred from a project kickoff. A retrospective may include the supported lesson. Ambiguous, negative and instruction-only notes must abstain.
+
+Every concrete segment needs its own template. Full labels are compared after case, spacing and Unicode normalization. Unknown wording remains unresolved. A corrected historical label must match the user's preferred wording. The suite checks literal field grounding through the classifier and does not measure the completeness of arbitrary generated fields.
+
+A replay file is UTF-8 JSON Lines with one unique case key and raw generator reply per line, for example
+
+```json
+{"case":"ambiguity","reply":{"items":[{}]}}
+```
+
+A string reply preserves malformed JSON for diagnosis. The optional draft must exactly match the fixture. Keep evaluation files local. Reports contain case identifiers and outcomes without response bodies, history or credentials.
+
+### Optional independent template review
+
+Generate a human labeling sheet and set only each `accept` field to a boolean. Keep the eight bilingual controls separate from the twelve benchmark drafts.
+
+```sh
+python -m tests.journal_eval --calibration-sheet > labels.json
+python -m tests.journal_eval --live --judge labels.json
+```
+
+Use a UTF-8 file. Configure `WS_JUDGE_URL`, `WS_JUDGE_MODEL` and `WS_JUDGE_KEY` explicitly. Choose a different model from the generator. One request compares the reviewer with all eight human labels, withheld from the reviewer. All eight must agree before scoring. One additional batch may resolve unfamiliar template wording on otherwise correct examples. It receives only synthetic segments, intents, labels and identifiers. Missing, duplicated or non-boolean verdicts invalidate the entire batch. The reviewer cannot waive missing templates, wrong assignments, unsupported claims or broken source links.
+
+The offline controls include 22 expected successes and 29 deliberately flawed outputs, including five splits with the right count but wrong boundaries. They test the evaluator. Report a live model's accuracy separately, with the model version, sample count and unresolved cases. A pass on this small fixture set cannot establish accuracy on personal records.
