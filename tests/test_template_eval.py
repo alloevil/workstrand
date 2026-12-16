@@ -54,6 +54,28 @@ class TemplateEvaluation(unittest.TestCase):
                 ('zh-24-b','会议纪要','fail'), ('zh-05-a','决策记录','fail')]:
             self.assertEqual(suite.verdict(suite.ALL[case],name),expected)
 
+    def test_exact_bilingual_prompt_echo(self):
+        # Reuse one bilingual example across segments. Preserve the supplied evidence.
+        from types import SimpleNamespace
+        sample = '会议安排 / Meeting scheduled'
+        zh, en = '已经约好周二的碰头会。', 'The review is set for Friday.'
+        response = json.dumps({'items': [dict(text=s, template=sample, evidence=s) for s in (zh, en)]})
+        model = SimpleNamespace(chat=lambda *_: response, dump=json.dumps, task_judgment=suite.task_judgment)
+        result = entry.classify(model, dict(draft=zh+en, selected='', projects=[]), [])
+        self.assertEqual([v['template'] for v in result['items']], ['会议安排', 'Meeting scheduled'])
+        self.assertEqual([v['evidence'] for v in result['items']], [zh, en])
+        for name, pair in entry._TEMPLATE_EXAMPLES.items():
+            self.assertEqual(entry.local_template(name,zh,[]),pair[0])
+            self.assertEqual(entry.local_template(name,en,[]),pair[1])
+            # An existing form can itself be intentionally bilingual.
+            for corrected in (True,False):
+                history = [dict(template=name,corrected=corrected)]
+                self.assertEqual(entry.local_template(name,zh,history),name)
+        for text in ('2026-03-07', 'River 明天开会。', '会議を予約した。', 'Réunion demain.'):
+            self.assertEqual(entry.local_template(sample,text,[]),sample)
+        for other in ('', '会议安排 / Meeting', '交接 / Handoff', 'A / B', '会议安排 / Meeting minutes'):
+            self.assertEqual(entry.local_template(other,zh,[]),other)
+
     def test_history_and_payload(self):
         old = dict(p='Bay',title='Sample',body='',day='2026-01-01',
                    organised=dict(template='交接日志',corrected=True,fields={'复核班组':'private'}))

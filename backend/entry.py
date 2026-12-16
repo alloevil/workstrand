@@ -159,6 +159,27 @@ For instruction-only drafts leave project, template, refs, fields and facts empt
 Return no explanation or Markdown. Close every JSON array and object."""
 
 
+# A model may copy a complete bilingual example from JOURNAL. Only remove the
+# extra translation for an exact example, never choose a different intent.
+_TEMPLATE_EXAMPLES = {
+    m[0]: m.groups() for m in re.finditer(r'([\u4e00-\u9fff]+) / ([A-Za-z]+(?: [A-Za-z]+)*)', JOURNAL)
+}
+
+
+def local_template(name, segment, history):
+    pair = _TEMPLATE_EXAMPLES.get(name)
+    if not pair or any(h.get('template') == name for h in history):
+        return name
+    letters = [c for c in segment if c.isalpha()]
+    if not letters:
+        return name
+    if all('\u4e00' <= c <= '\u9fff' for c in letters):
+        return pair[0]
+    if all(c.isascii() for c in letters):
+        return pair[1]
+    return name
+
+
 def recall(rows, draft, names, selected):
     """Rank bounded excerpts for retrieval only. No local intent classification."""
     def grams(text):
@@ -272,6 +293,7 @@ def classify(s, data, history):
                     or not quote(fact.get('quote'),400) or any(f['quote']==fact['quote'] for f in checked)):
                 raise ValueError('Invalid fact')
             checked.append(dict(quote=fact['quote'],kind=fact['kind']))
+        template = local_template(template, text, history)
         sources = [history[i-1] for i in dict.fromkeys(refs)]
         supported = project.casefold() in text.casefold() or any(r['project']==project for r in sources)
         if not selected and (not supported or project not in data['projects'] and project not in text):

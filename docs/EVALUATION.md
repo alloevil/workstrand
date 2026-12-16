@@ -101,6 +101,8 @@ The offline controls include 22 expected successes and 29 deliberately flawed ou
 
 The journal classifier extracts the event, its timing and literal evidence before naming the template in the same model response. With history enabled it can reuse relevant corrected template and field names. Similar topics can have different stages. The model can create a name when the previous template would imply an unsupported outcome.
 
+If the model echoes a complete bilingual example from the journal prompt, the classifier keeps the matching half for a segment with only Chinese or only ASCII letters. It preserves existing history names, custom labels and mixed scripts. Traces retain the raw model reply. Replaying an older trace with this classifier measures the effect of formatting on those same replies. Keep the original live score separate.
+
 The original 12 drafts and scoring rules stay separate. The additional suite uses 100 fictional single entries in 50 matched pairs, half in Chinese and half in English. Each entry gets its own production classification request. Four pairs test whether a corrected historical template is reused with its source for the right stage and avoided in the opposite stage. The generator never sees expected aliases or the paired entry.
 
 Use the HTTPS model settings described above. The first live command samples ten additional entries. The second runs all 112 drafts once, with up to 13 retries shared across the run. The third is a separate optional stability test. Running all three commands consumes separate quotas. Only choose the run you intend to pay for or cover with available credits.
