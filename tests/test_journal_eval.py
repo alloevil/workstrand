@@ -79,6 +79,25 @@ class JournalEvaluation(unittest.TestCase):
             result = bench.evaluate(None, {key: reply(key, parts)})
             self.assertEqual(result['end_to_end'], [1, 12], result)
 
+    def test_negated_metadata_preserves_uncertainty(self):
+        for fields, accept in [
+                ({'状态': '还没决定'}, True),
+                ({'状态': '还没决定', '议题': '召开复盘会'}, True),
+                ({'decision_status': '还没决定', 'topic': '召开复盘会'}, True),
+                ({'议题': '召开复盘会'}, False),
+                ({'状态': '决定', '议题': '召开复盘会'}, False),
+                ({'状态': '还没决定', '决策': '召开复盘会'}, False)]:
+            parts = fixtures()['negative']
+            parts[0]['fields'] = fields
+            result = bench.evaluate(None, {'negative': reply('negative', parts)})
+            self.assertIs(result['cases']['negative']['abstain'], accept, result)
+            self.assertEqual(result['end_to_end'][0], int(accept))
+        parts = fixtures()['negative']
+        parts[0].update(fields={'状态': '还没决定'}, facts=[dict(kind='decision', quote='召开复盘会')])
+        row = bench.evaluate(None, {'negative': reply('negative', parts)})['cases']['negative']
+        self.assertFalse(row['abstain'])
+        self.assertFalse(row['facts'])
+
     def test_mutations(self):
         rejected = []
 
@@ -199,6 +218,30 @@ class JournalEvaluation(unittest.TestCase):
         self.assertEqual(result['errors'], {'review_invalid_response': 1})
         self.assertEqual(result['needs_review'], ['new'])
         self.assertEqual(result['end_to_end'], [0, 12])
+
+    def test_legacy_recordings(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, 'Remote') as remote:
+            path = Path(tmp)/'run.jsonl'
+            records = {k: reply(k, v) for k, v in fixtures().items()}
+            for by_draft in (False, True):
+                lines = [json.dumps([bench.DRAFTS[k] if by_draft else k, v])
+                         for k, v in records.items()]
+                path.write_text('\n'.join(lines), encoding='utf-8-sig')
+                self.assertEqual(bench.recordings(path), records)
+            # Truncated raw model output is an observable JSON failure, never repaired.
+            path.write_text(json.dumps(['negative', '{"items":[']), encoding='utf8')
+            result = bench.evaluate(None, bench.recordings(path))
+            self.assertEqual(result['errors'], {'invalid_json': 1})
+            for bad in [
+                    [['unknown', '{}']], [[bench.DRAFTS['two'] + ' ', '{}']],
+                    [['two']], [['two', '{}', 'extra']], [['two', {}]], [[1, '{}']],
+                    [['two', '{}'], [bench.DRAFTS['two'], '{}']],
+                    [['two', '{}'], {'case': 'two', 'reply': '{}'}],
+                    [{'case': 'two', 'draft': bench.DRAFTS['same'], 'reply': '{}'}]]:
+                path.write_text('\n'.join(json.dumps(r) for r in bad), encoding='utf8')
+                with self.assertRaises(ValueError):
+                    bench.recordings(path)
+            remote.assert_not_called()
 
     def test_replay(self):
         data = [json.dumps(dict(case=k, reply=reply(k, v))) for k, v in fixtures().items()]

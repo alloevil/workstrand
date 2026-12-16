@@ -59,7 +59,7 @@ The first two commands run offline. The live command uses the HTTPS settings abo
 | `errors` | Timeouts, rate limits, other transport failures, invalid JSON and rejected schema or grounding. Reviewer errors have a separate prefix |
 | `semantic_failures`, `needs_review` | Failed checks by case, and otherwise valid cases whose template labels still need adjudication |
 
-Each case must match the ordered projects and segment boundaries, reconstruct the original text verbatim, and supply only the annotated historical sources. Separators may belong to either adjacent segment. Required decisions and open actions must appear with the right type and literal evidence. Extra claims fail, including a decision inferred from a project kickoff. A retrospective may include the supported lesson. Ambiguous, negative and instruction-only notes must abstain.
+Each case must match the ordered projects and segment boundaries, reconstruct the original text verbatim, and supply only the annotated historical sources. Separators may belong to either adjacent segment. Required decisions and open actions must appear with the right type and literal evidence. Extra claims fail, including a decision inferred from a project kickoff. A retrospective may include the supported lesson. Ambiguous, negative and instruction-only notes must abstain from project, template, fact and history assignments. The negative fixture permits a literal undecided status with an optional topic. A topic without the negation or a decision label still fails.
 
 Every concrete segment needs its own template. Full labels are compared after case, spacing and Unicode normalization. Unknown wording remains unresolved. A corrected historical label must match the user's preferred wording. The suite checks literal field grounding through the classifier and does not measure the completeness of arbitrary generated fields.
 
@@ -70,6 +70,8 @@ A replay file is UTF-8 JSON Lines with one unique case key and raw generator rep
 ```
 
 A string reply preserves malformed JSON for diagnosis. The optional draft must exactly match the fixture. Keep evaluation files local. Reports contain case identifiers and outcomes without response bodies, history or credentials.
+
+Earlier captures can also be replayed directly. Each line is a two-string JSON array containing the case ID or the complete original draft, followed by the raw model reply. Both keys resolve to the same case. Unknown drafts, duplicate cases and malformed pairs are rejected. Replay each batch separately so a partial retest cannot borrow answers from another model or prompt.
 
 ### Optional independent template review
 

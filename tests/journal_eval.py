@@ -102,14 +102,25 @@ def run(chat):
 
 def recordings(path):
     replies = {}
+    by_draft = {text: label for label, text in DRAFTS.items()}
     for line in Path(path).read_text(encoding='utf-8-sig').splitlines():
         if not line.strip():
             continue
-        row = task_judgment.response(line)
-        label = row.get('case', row.get('label'))
-        raw = row.get('reply', row.get('response', row.get('raw')))
+        if line.lstrip().startswith('['):
+            # The first two capture tools keyed pairs by case ID and exact draft, respectively.
+            pair = json.loads(line)
+            if len(pair) != 2 or not all(isinstance(s, str) for s in pair):
+                raise ValueError('Expected a case or exact draft paired with a raw reply string')
+            key, raw = pair
+            label = by_draft.get(key, key)
+        else:
+            row = task_judgment.response(line)
+            label = row.get('case', row.get('label'))
+            raw = row.get('reply', row.get('response', row.get('raw')))
+            if 'draft' in row and (not isinstance(label, str) or row['draft'] != DRAFTS.get(label)):
+                raise ValueError('Recorded draft differs from the fixture')
         if (not isinstance(label, str) or label not in DRAFTS or label in replies
-                or not isinstance(raw, (str, dict)) or row.get('draft', DRAFTS[label]) != DRAFTS[label]):
+                or not isinstance(raw, (str, dict))):
             raise ValueError('Expected a unique known case and an unmodified response')
         replies[label] = raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False)
     return replies

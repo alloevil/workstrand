@@ -12,6 +12,7 @@ class Segment:
     source: str = ''
     required: tuple = ()
     optional: tuple = ()
+    neutral_fields: tuple = ()
 
 
 def labels(names):
@@ -38,10 +39,15 @@ GOLD = {
                 required=(('todo', labels('明天检查管道|检查管道|松塔明天检查管道')),))),
     'same': (
         Segment('River shipped the patch.', 'River', 'software release',
-                labels('Release|Release notes|Patch release|Development update|Status update|Deployment|Progress update')),
+                labels('Release|Release notes|Patch release|Development update|Development progress|Status update|Deployment|Progress update')),
         Segment('River booked a separate design workshop.', 'River', 'workshop scheduling',
                 labels('Workshop|Design workshop|Workshop booking|Workshop scheduling|Meeting scheduled|Meeting scheduling|Scheduling|Meeting arrangement'))),
-    'negative': (Segment('还没决定要不要召开复盘会。', '', 'abstain'),),
+    # The editor can preserve literal metadata without creating a decision. The
+    # topic alone would drop the negation, so only complete annotations qualify.
+    'negative': (Segment('还没决定要不要召开复盘会。', '', 'abstain', neutral_fields=(
+        {'状态': '还没决定'}, {'状态': '还没决定', '议题': '召开复盘会'},
+        {'decision_status': '还没决定'}, {'decision_status': '还没决定', 'topic': '召开复盘会'},
+    )),),
     'ambiguity': (Segment('今天整理了资料。', '', 'abstain'),),
     'correction': (Segment(
         'Marble widget enrollment pilot review, phase two completed.', 'Orchid',
@@ -114,8 +120,9 @@ def score(label, draft, items):
         sources=aligned and all(citations_match(s, x['sources']) for s, x in pairs),
         facts=aligned and all(claims_match(s, x['facts']) for s, x in pairs))
     if expected[0].intent == 'abstain':
-        result['abstain'] = all(not (x['project'] or x['template'] or x['facts']
-                                     or x['fields'] or x['sources']) for x in items)
+        result['abstain'] = aligned and all(
+            not (x['project'] or x['template'] or x['facts'] or x['sources'])
+            and (not x['fields'] or x['fields'] in seg.neutral_fields) for seg, x in pairs)
     labels = [template_match(s, x['template']) for s, x in pairs]
     result['template'] = False if not aligned or False in labels else None if None in labels else True
     pending = []
