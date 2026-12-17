@@ -49,6 +49,40 @@ _action = _compile(r'^(<verb>)(?![a-z])\s*(?:的)?(.{2,80})$')
 _date = _compile('<date>')
 
 
+_delivery_guard = _compile(spec['deliveryGuard'])
+
+
+def delivery_event(x):
+    """Require both grounded metadata and an independently readable, single delivery."""
+    m = x.get('organised') or {}
+    event = m.get('event') or {}
+    if (x.get('captureMode') != 'semantic' or not x.get('p') or x.get('wiki') or x.get('taskAction')
+            or not isinstance(event, dict) or event.get('type') != 'delivery'):
+        return None
+    raw, excerpt, span = m.get('raw'), m.get('evidence'), event.get('span')
+    if (not isinstance(raw, str) or raw.strip() != (x['title']+'\n'+x['body']).strip()
+            or not isinstance(excerpt, str) or not excerpt.strip() or not isinstance(span, list)
+            or len(span) != 2 or not all(type(i) is int for i in span)):
+        return None
+    encoded = raw.encode('utf-16-le')
+    a, b = span
+    q = raw.strip().rstrip('。.！!').strip()
+    if (not 0 <= a < b <= len(encoded)//2 or encoded[2*a:2*b] != excerpt.encode('utf-16-le')
+            or not q or _delivery_guard.search(q) or _guard.search(q) or caveat.search(q)
+            or conditional.search(q) or qualifier(q) or x.get('corrections') or x.get('decisions')):
+        return None
+    stage = event.get('stage')
+    if stage in ('promised', 'requested'):
+        track = flow(q)
+        if track and track['mode'] == ('promise' if stage == 'promised' else 'waiting'):
+            return q
+    elif stage in ('received', 'accepted', 'rejected'):
+        change = parse(q)
+        if change and change[0] == stage and change[2].startswith('@'):
+            return q
+    return None
+
+
 def _clean(text):
     return _prefix.sub('', text.strip().lower().rstrip('。.！!')).strip()
 
@@ -244,6 +278,9 @@ def replay(scoped, evidence, ref):
     index, suffix = defaultdict(list), defaultdict(list)
     states, facts, events = {}, {}, []
     targets = {}
+    def tracked(c):
+        return c[0].get('taskMode') == 'legacy' or grounded[c[0]['id']] == c[1]
+
     def instant(x):
         return x['day'], x.get('time') or '00:00', x.get('createdAt') or ''
 
@@ -309,6 +346,7 @@ def replay(scoped, evidence, ref):
         pending.clear()
 
     ordered = sorted(scoped, key=lambda row: (instant(row), row['id']))
+    grounded = {x['id']: delivery_event(x) for x in ordered}
     for _, batch in groupby(ordered, key=instant):
         inputs = []
         for x in batch:
@@ -316,12 +354,13 @@ def replay(scoped, evidence, ref):
             facts[x['id']] = []
             for quote, kind, origin in dict.fromkeys(evidence(x, updates)):
                 track = (flow(quote) or confirmed_flow(x, quote)) if kind == 'todo' else None
-                if (x.get('taskMode') == 'legacy' and track and track['mode'] == 'promise' and origin == 'rule' and x.get('p')
+                if ((x.get('taskMode') == 'legacy' and origin == 'rule' or grounded[x['id']] == quote)
+                        and track and track['mode'] == 'promise' and x.get('p')
                         and quote not in (x.get('closed') or []) and quote not in (x.get('ignoredEvents') or [])
                         and _due(track['date'], x['day'])):
                     obj, verb = track['topic'].lower(), '@' + track['actor'].lower()
                     who = actor_key(verb)
-                    matches = [c for c in index[False, obj] if c[0].get('taskMode') == 'legacy' and who and actor_key(c[2]) == who
+                    matches = [c for c in index[False, obj] if tracked(c) and who and actor_key(c[2]) == who
                                and c[4].get('flow', {}).get('actor')
                                and not c[4]['done'] and c[4].get('state') != 'received'
                                and (not x.get('parent') or x['parent'] == c[0]['id'])]
@@ -381,7 +420,7 @@ def replay(scoped, evidence, ref):
                 contenders[prior['id'], quote].append((event, kind, when))
                 pending.append((event, prior, quote, manual, when, kind, x, item))
             for text, (kind, obj, verb, token, *reason) in updates.items():
-                if x.get('taskMode') != 'legacy' and kind not in ('conditional','unverified','resolved','supplied','missing'):
+                if x.get('taskMode') != 'legacy' and grounded[x['id']] != text and kind not in ('conditional','unverified','resolved','supplied','missing'):
                     continue
                 event = dict(type=kind, source=ref(x, text), status='unmatched')
                 if reason:
@@ -420,7 +459,9 @@ def replay(scoped, evidence, ref):
                     event['status'] = 'conflict'
                     continue
                 def eligible(c):
-                    return ((risk or kind in ('supplied','missing') or c[0].get('taskMode') == 'legacy')
+                    return ((risk or kind in ('supplied','missing') or c[0].get('taskMode') == 'legacy'
+                             or grounded[x['id']] == text and tracked(c))
+                            and (grounded[x['id']] != text or c[5] == obj)
                             and (not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or who == actor_key(c[2]))
                             and (kind != 'started' or not c[4].get('flow'))
                             and (kind != 'resumed' or c[4].get('flow', {}).get('dependency'))

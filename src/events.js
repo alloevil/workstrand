@@ -50,6 +50,23 @@ function makeEventEngine(spec){
  const receiptCorrection=compile(spec.receiptCorrection)
  const corrections=[spec.correction,spec.retraction].map(compile)
  const caveat=compile(spec.caveat)
+ const deliveryGuard=compile(spec.deliveryGuard)
+ function deliveryEvent(x){
+  const m=x.organised,e=m?.event
+  if(x.captureMode!=='semantic'||!x.p||x.wiki||x.taskAction||e?.type!=='delivery')return
+  const {raw,evidence}=m,{span,stage}=e
+  if(typeof raw!=='string'||raw.trim()!==(x.title+'\n'+x.body).trim()||
+     typeof evidence!=='string'||!evidence.trim()||!Array.isArray(span)||span.length!==2||!span.every(Number.isSafeInteger))return
+  const [a,b]=span,q=raw.trim().replace(/[。.！!]+$/,'').trim()
+  if(a<0||a>=b||b>raw.length||raw.slice(a,b)!==evidence||!q||deliveryGuard.test(q)||guard.test(q)||
+     caveat.test(q)||conditional.test(q)||qualifier(q)||x.corrections?.length||x.decisions?.length)return
+  if(['promised','requested'].includes(stage)){
+   if(flow(q)?.mode===(stage==='promised'?'promise':'waiting'))return q
+  }else if(['received','accepted','rejected'].includes(stage)){
+   const change=parse(q)
+   if(change?.type===stage&&change.verb?.startsWith('@'))return q
+  }
+ }
  function correction(text){
   const receipt=receiptCorrection.exec(clean(text))
   if(receipt)return {type:'rejected',object:(receipt[1]||receipt[2]).trim(),verb:''}
@@ -225,14 +242,16 @@ function makeEventEngine(spec){
     // A later explicit promise for the same open delivery can revise its date.
     // Keep simultaneous, manually checked and ambiguous occurrences separate.
     const updates=[...raw.updates]
+    const delivery=deliveryEvent(x)
     const retained=raw.items.filter(o=>{
-     if(!(x.demo||x.taskMode==='legacy')||!x.p||o.k!=='todo'||closed.has(o.v)||x.ignoredEvents?.includes(o.v)||o.origin!=='rule')return true
+     if(!x.p||o.k!=='todo'||closed.has(o.v)||x.ignoredEvents?.includes(o.v)||
+        (o.v!==delivery&&(!(x.demo||x.taskMode==='legacy')||o.origin!=='rule')))return true
      const next=flow(o.v)
      if(next?.mode!=='promise'||!dueDate(next.date,x.day))return true
      const object=next.topic.toLowerCase(), verb='@'+next.actor.toLowerCase()
      const who=actorKey(x,verb)
      if(!who)return true
-     const matches=(index.get(key(x,false,object))||[]).filter(c=>(c.source.x.demo||c.source.x.taskMode==='legacy')&&actorKey(x,c.verb)===who&&c.item.flow?.actor&&
+     const matches=(index.get(key(x,false,object))||[]).filter(c=>(c.source.x.demo||c.source.x.taskMode==='legacy'||c.grounded)&&actorKey(x,c.verb)===who&&c.item.flow?.actor&&
       !c.item.done&&c.item.state!=='received'&&(!x.parent||x.parent===c.source.x.id))
      if(matches.length!==1||instant(matches[0].source.x)===stamp)return true
      updates.push({v:o.v,update:{type:'rescheduled',object,verb,date:next.date}})
@@ -250,7 +269,7 @@ function makeEventEngine(spec){
       if(track.date)o.when=dueDate(track.date,x.day)
      }
      const manual=o.done||(!risk&&x.checks?.some(c=>c.quote===o.v&&c.day<=day))
-     const entry={source:ref(x,o.v,n),item:o,verb,manual,object}
+     const entry={source:ref(x,o.v,n),item:o,verb,manual,object,grounded:delivery===o.v}
      if(!risk)targets.set(o.workId,entry)
      if(object.length<2)continue
      const k=key(x,risk,object)
@@ -305,7 +324,9 @@ function makeEventEngine(spec){
      const implicit=type==='rescheduled'&&!object
      const who=actorKey(x,verb)
      if(who===null){event.status='conflict';continue}
-     const eligible=c=>(risk||['supplied','missing'].includes(type)||c.source.x.demo||c.source.x.taskMode==='legacy')
+     const grounded=deliveryEvent(x)===v
+     const eligible=c=>(risk||['supplied','missing'].includes(type)||c.source.x.demo||c.source.x.taskMode==='legacy'||grounded&&c.grounded)
+      &&(!grounded||c.object===object)
       &&(!x.parent||x.parent===c.source.x.id)&&(!verb||who===actorKey(x,c.verb))
       &&(type!=='started'||!c.item.flow)
       &&(type!=='resumed'||c.item.flow?.dependency)
@@ -397,6 +418,6 @@ function makeEventEngine(spec){
   }
   return {events,extract:x=>facts.get(x)||capture(x)}
  }
- return {proposal,confirmed,flow,conditional,qualifier,qualification,parse,replay,caveat,correction}
+ return {proposal,confirmed,flow,deliveryEvent,conditional,qualifier,qualification,parse,replay,caveat,correction}
 }
 if(typeof module!=='undefined')module.exports={makeEventEngine,workId,checkedAt}

@@ -73,6 +73,8 @@ The default service needs only the Python standard library. You can [switch to G
 
 In Agent answers, summaries and AI editions, **Checked against records** means Workstrand built a statement from structured records within the selected scope. The model can cite an item and propose a status. The local verifier rejects a claim of acceptance when the item was only received. Expand a checked statement to see its record, source position and snapshot fingerprint.
 
+With a project selected, a supported delivery suggestion can start a tracking item or update an earlier one. For example, save “Kelm promised to send the packing list by Friday.” and “We received the packing list from Kelm.” The item stays pending acceptance until an explicit acceptance arrives. Use **Skip event tracking** in the draft preview to keep the template without linking the event.
+
 Free-form conclusions remain marked for review. A matching quote in a draft only establishes where the words came from. [Claim verification and limits](docs/ARCHITECTURE.md#claim-verification) · [Offline checks](docs/EVALUATION.md#record-bound-claims)
 
 ## Where your notes live

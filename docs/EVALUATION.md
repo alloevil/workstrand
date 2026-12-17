@@ -167,3 +167,11 @@ A small comparison can reveal concrete regressions. It cannot establish the 95% 
 Run `python -m unittest tests.test_desk.ProofCarryingClaims` without credentials. The tests cross each of the 14 supported work states with all 14 proposed states. All 14 matching combinations must pass and all 182 mismatches must fail. The suite also checks dates, projects, swapped references, repeated quotes, spoofed verification fields, modified fragments, historical reports, filtered evidence and mixed structured and free-form responses.
 
 The 36-draft comparison only tests journal extraction. It does not measure how often a live model chooses a claim frame. The separate `tests.claim_eval` suite still measures review of free-form prose. Neither result estimates the truth of the underlying records.
+
+### Delivery workflows
+
+Run `python -m tests.pcc_eval` for 12 scripted, synthetic workflows without network access. Run `python -m unittest tests.test_capture` for the cross-language replay, evidence, ambiguity and editing checks. Each three-entry workflow uses the light extractor with a preselected project, a fresh in-memory database, scoped search and the Agent answer path. Field offsets and event detection still go through the production validators.
+
+For a separate opt-in live run, pass a bounded `tests.evaluate.Remote` and a new directory to `tests.pcc_eval.run`. Only repository fixtures are sent. Each workflow reserves three extraction calls and one answer, with at most one extraction retry across the workflow and one prose review. The transport enforces the aggregate limit. Output contains synthetic model replies. Keep it local. Scripted responses test the contract only.
+
+Count an exact answer only when the sole returned claim matches the expected source and state. Report event labels out of 36, exact answers out of 12, checked items out of returned items and fallbacks separately. Independently propose the gold state and both wrong alternatives per flow. Missing evidence counts against the 12 positive probes, while an accepted alternative counts against the 24 negative probes. These are controlled cases with explicit wording, known projects and one event per draft.

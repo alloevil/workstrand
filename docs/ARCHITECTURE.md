@@ -86,6 +86,10 @@ Workstrand 借鉴 [Proof-Carrying Claims](https://arxiv.org/abs/2612.18116) 的�
 
 ## Claim verification
 
+A saved v3 delivery can enter the same scoped replay as historical work. Python and JavaScript check the raw segment, its UTF-16 evidence span and an independent reading of the complete sentence under the shared grammar. Only an explicit request or promise with a named party and object starts tracking. A later date can revise a unique open promise. Receipt must precede acceptance or return. A return allows another receipt. Project, party (including explicit aliases) and object must match. Conflicting or ambiguous transitions stay unapplied.
+
+The replay uses literal wording, never a model-normalized field. Unsupported wording can leave the projection incomplete. The preview lets users skip the delivery event. Corrections and edited source text suppress stale associations. Scoped replay recomputes status before proof verification, so changing a receipt's project can invalidate a later acceptance.
+
 For Agent answers and summaries, [intelligence.py](../backend/intelligence.py) accepts a restricted item inside the usual `items` array.
 
 ```json

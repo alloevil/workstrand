@@ -30,6 +30,14 @@ def evidence(row, updates=None):
         facts = {} if row.get('organised') else {q:(k,'model') for q,k in model}
         for f in (row.get('organised') or {}).get('facts',[]):
             facts[f['quote']] = (f['kind'],'model')
+        delivery = events.delivery_event(row)
+        if delivery:
+            # A delivery tracks the external party. Never duplicate it as a personal task.
+            facts = {q:v for q,v in facts.items() if v[0] != 'todo'}
+            if events.flow(delivery):
+                facts[delivery] = ('todo','model')
+            elif updates is not None:
+                updates[delivery] = events.parse(delivery)
         for q in map(str.strip,content.splitlines()):
             kind = _kind(_labels,q)
             if kind and ''.join(re.split('[:：]',q)[1:]).strip():

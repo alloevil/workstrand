@@ -160,6 +160,7 @@ entries = [
     'tests/benchmark/work.tsv',
     'tests/benchmark/reopen.tsv',
     'tests/claim_eval.py',
+    'tests/pcc_eval.py',
     'tests/evaluate.py',
     'tests/longitudinal.py',
     'tests/diff_gate.py',

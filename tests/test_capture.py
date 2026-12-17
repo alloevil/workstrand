@@ -349,6 +349,85 @@ class CaptureTest(unittest.TestCase):
                     self.assertEqual(event['source']['note'][:-1], event['target']['note'][:-1])
                     self.assertNotIn(event['source']['note'][-1], '45')
 
+        # The same timeline using grounded v3 suggestions, with NO personal todo facts.
+        from backend import claims, memory_engine as mem
+        for row in rows:
+            step = int(row['id'].split('-')[-1])
+            raw = row.pop('body')
+            row.pop('taskMode')
+            row.update(captureMode='semantic', title=raw, body='')
+            stage = {1:'promised',2:'promised',5:'received',6:'received',7:'rejected',
+                     8:'received',9:'accepted' if raw.startswith('已验收') else None}.get(step)
+            if stage:
+                row['organised'] = dict(raw=raw, evidence=raw, facts=[], fields={}, sources=[],
+                    event=dict(type='delivery',stage=stage,span=[0,len(raw)],fields=[],facts=[]))
+        results = json.loads(subprocess.check_output(['node','-e',web],input=json.dumps(rows[::-1]).encode(),
+                                                      cwd=Path(__file__).resolve().parents[1]))
+        self.assertEqual(len(results),len(gold))
+        self.assertEqual({key:value for key,*value in results},gold)
+        records = mem.projected(rows[::-1], today='2026-12-30')
+        self.assertEqual(sum(len(r.get('workStates',{})) for r in records.values()),100)
+        for key, (_,stage) in gold.items():
+            quote = records[key]['title'].rstrip('。')
+            for test in ('received','accepted'):
+                claim = dict(frame=dict(op='work',state=test),refs=[dict(id=key,quote=quote)])
+                self.assertEqual(bool(claims.render(claim,list(records.values()),'zh')),stage==test)
+            for step in '2678':
+                self.assertEqual(list(records[key[:-1]+step]['eventStates'].values()),['applied'])
+
+    def test_delivery_agent(self):
+        from tests import pcc_eval as suite
+        rows = [suite.scripted(i) for i in range(len(suite.CASES))]
+        report = suite.summary(rows)
+        self.assertEqual(report['correct_answers'],12)
+        self.assertEqual(report['requests'],48)
+        self.assertEqual(report['false_accepted'],0)
+        self.assertEqual(report['true_rejected'],0)
+        def bad(*_):
+            raise ValueError()
+        error = suite.measure(0,bad)
+        self.assertEqual(len(error['calls']),5)
+        self.assertEqual(len(error['errors']),3)
+        self.assertFalse(error['correct'])
+        self.assertTrue(error['result']['fallback'])
+
+    def test_semantic_delivery_boundaries(self):
+        from backend import claims, memory_engine as mem
+        from tests.pcc_eval import frame, note
+        def record(i,raw,stage):
+            return note(dict(raw=raw,project='Oak',template='交付',fields={},evidence=raw,facts=[],sources=[],
+                       event=dict(type='delivery',stage=stage,span=[0,len(raw.encode('utf-16-le'))//2])),i)
+        first = record(1,'青屿🚚承诺周五提供接口清单。','promised')
+        received = record(2,'已收到青屿🚚的接口清单。','received')
+        accepted = record(3,'已验收通过青屿🚚的接口清单。','accepted')
+        q = first['title'][:-1]
+        def project(*rows):
+            return list(mem.projected(rows,today='2025-12-31').values())
+        claim = frame(q,'accepted')
+        checked = claims.render(claim,project(first,received,accepted),'zh')
+        self.assertTrue(checked)
+        meta = received['organised']
+        for bad in [dict(received,p='Pine'),dict(received,wiki=True),dict(received,title='实际未收到'),
+                    dict(received,ignoredEvents=[received['title'][:-1]]),
+                    dict(received,corrections=[dict(text=received['title'],kind='')]),
+                    dict(received,organised=dict(meta,evidence='已签收')),
+                    dict(received,organised=dict(meta,event=dict(meta['event'],stage='accepted'))),
+                    dict(received,organised=dict(meta,event=dict(meta['event'],span=[0,500]))),
+                    dict(received,organised=dict(meta,event=dict(meta['event'],span=[False,12]))),
+                    record(2,'听说，已收到青屿🚚的接口清单。','received'),
+                    record(2,'如果已收到青屿🚚的接口清单。','received'),
+                    record(2,'已收到青屿🚚的接口清单。上句仅为示例。','received')]:
+            records = project(first,bad,accepted)
+            self.assertFalse(claims.matches(checked,records,'zh'))
+            self.assertIsNone(claims.render(claim,records,'zh'))
+        self.assertIsNone(claims.render(claim,project(first,accepted),'zh'))
+        self.assertIsNone(claims.render(claim,project(first,dict(first,id='duplicate'),received,accepted),'zh'))
+        self.assertIsNone(claims.render(claim,project(dict(first,closed=[q]),received,accepted),'zh'))
+        self.assertIsNone(claims.render(claim,project(first,received,accepted,
+            dict(record(3,'已退回青屿🚚的接口清单。','rejected'),id='reject')),'zh'))
+        self.assertFalse(list(evidence(record(1,'青屿未承诺周五提供接口清单。','promised'))))
+        self.assertFalse(list(evidence(record(1,'青屿承诺周五提供接口清单。','requested'))))
+
     def test_report(self):
         case = dict(id='e', p='Pilot', day='2026-12-01', time='10:00', title='Review',
                     body='暂时放弃工艺生成，优先推进智能审图，下周约示例科技交流。')
