@@ -59,6 +59,15 @@ def render(item, records, lang):
         if not project or not day(row.get('day')):
             return None
         title, body = row['title'], row['body']
+        # A full source sentence may include punctuation absent from the work
+        # key. Resolve only a literal, unique citation and keep a canonical proof.
+        if op == 'work' and quote not in row.get('workStates', {}):
+            canonical = quote.rstrip('。.！!')
+            if (quote not in (title, body) or canonical not in row.get('workStates', {})
+                    or title.count(quote)+body.count(quote) != 1):
+                return None
+            quote = canonical
+            refs = [dict(id=key, quote=quote)]
         if title.count(quote) + body.count(quote) != 1:
             return None
         field = 'title' if quote in title else 'body'

@@ -391,6 +391,38 @@ class CaptureTest(unittest.TestCase):
         self.assertFalse(error['correct'])
         self.assertTrue(error['result']['fallback'])
 
+    def test_delivery_label_and_quote_disagreements(self):
+        from backend import grounding, claims, memory_engine as mem
+        from tests.pcc_eval import frame, note
+        def entry(i, text, label, excerpt=None):
+            kind, stage = label.split('.')
+            item = dict(event_type=kind,stage=stage,evidence=excerpt or text)
+            prepared, event = grounding.prepare(item,text,text,[],'Bay')
+            return note(dict(prepared,project='Bay',raw=text,event=event,facts=[],sources=[]),i)
+        a = entry(1,'等待墨川团队提交验证报告。','delivery.promised')
+        b = entry(2,'已收到墨川团队的验证报告。','delivery.received')
+        c = entry(3,'已退回墨川团队的验证报告。','other.recorded')
+        self.assertEqual(a['organised']['event']['stage'],'requested')
+        self.assertEqual(c['organised']['event']['stage'],'rejected')
+        records = list(mem.projected([a,b,c]).values())
+        q = a['title']
+        self.assertIsNone(claims.render(frame(q,'received'),records,'zh'))
+        proof = claims.render(frame(q,'rejected'),records,'zh')
+        self.assertTrue(proof and claims.matches(proof,records,'zh'))
+        self.assertEqual(proof['refs'][0]['quote'],q[:-1])
+        stale = entry(3,'已退回墨川团队的验证报告。','other.recorded','验证报告')
+        uncertain = list(mem.projected([a,b,stale]).values())
+        self.assertIsNone(claims.render(frame(q,'received'),uncertain,'zh'))
+        self.assertIsNone(claims.render(frame(q,'rejected'),uncertain,'zh'))
+        fixed = entry(4,'已验收通过墨川团队的验证报告。','delivery.accepted')
+        self.assertIsNotNone(claims.render(frame(q,'accepted'),list(mem.projected([a,b,stale,fixed]).values()),'zh'))
+        for bad in [q+'。',q[:-1]+'.','验证报告。']:
+            self.assertIsNone(claims.render(frame(bad,'rejected'),records,'zh'))
+        for item in [entry(3,'已验收通过墨川团队的验证报告。','other.recorded'),
+                     entry(3,'已退回墨川团队的验证报告。','other.recorded','验证报告'),
+                     entry(3,'假设已退回墨川团队的验证报告。','other.recorded')]:
+            self.assertEqual(item['organised']['event']['type'],'other')
+
     def test_semantic_delivery_boundaries(self):
         from backend import claims, memory_engine as mem
         from tests.pcc_eval import frame, note

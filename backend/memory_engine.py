@@ -76,7 +76,7 @@ def projected(rows, review_pool=None, today=None):
                 if kind not in ('todo', 'risk'):
                     continue
                 item = state[key, quote]
-                if 'update' not in item and ('flow' not in item or item['done']):
+                if item.get('disputed') or ('update' not in item and ('flow' not in item or item['done'])):
                     continue
                 origin = item.get('update', row)
                 value = dict(state=item.get('state', 'open'), workId=item['workId'],

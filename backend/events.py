@@ -317,6 +317,7 @@ def replay(scoped, evidence, ref):
                 event['status'] = 'conflict' if disputed else 'blocked'
                 continue
             event['status'] = 'applied'
+            item.pop('disputed', None)
             previous = '' if item.get('state') in ('reopened', 'returned') else item.get('when') or _due(quote, target['day'])
             if kind in ('reopened', 'returned'):
                 item.pop('when', None)
@@ -511,6 +512,24 @@ def replay(scoped, evidence, ref):
                 event['workId'] = item['workId']
                 pending.append((event, target, quote, manual, when, kind, x, item))
         flush()
+        # Withhold proofs when a saved classification missed an explicit later
+        # transition. Do not rewrite the source, apply a guessed change or undo
+        # an explicit opt-out. A later applied event can resolve the dispute.
+        for x, _ in inputs:
+            if (grounded[x['id']] or x.get('captureMode') != 'semantic' or x.get('taskAction')
+                    or not (x.get('organised') or {}).get('event') or x.get('corrections')):
+                continue
+            q = (x['title']+'\n'+x['body']).strip().rstrip('。.！!').strip()
+            change = parse(q)
+            if (not change or change[0] not in ('received','accepted','rejected')
+                    or not change[2].startswith('@') or q in (x.get('ignoredEvents') or [])):
+                continue
+            kind, obj, verb, _ = change
+            who = actor_key(verb)
+            for target, _, actor, manual, item, _ in index[False,obj]:
+                if (who and who == actor_key(actor) and not manual and instant(target) < instant(x)
+                        and (not x.get('parent') or x['parent'] == target['id']) and item.get('state') != kind):
+                    item['disputed'] = True
         for x, _ in inputs:
             for line in (x['title'] + '\n' + x['body']).splitlines():
                 m = _alias.match(line.strip().lower())
