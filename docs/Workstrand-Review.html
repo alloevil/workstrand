@@ -35,14 +35,14 @@ header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid 
 {
   "docs": [
     "# Workstrand 个人工作记忆 · 产品需求\n\n适用于本地 Python 版。关联 [技术设计](WORK_MEMORY_DESIGN.zh-CN.md) 与 [操作指南](GUIDE.zh-CN.md)。本文将本轮验收范围和后续实验分开。所有示例均为虚构。\n\n## 用户要完成什么\n\n用户只写一次自然语言日志。工作台应能整理今天做过的事、自己的下一步、他人的承诺和相关项目。几周后用户仍能沿着原文理解一项决定如何变化。记录优先，任何智能服务失败都不影响手工保存。\n\n### 一次贯穿记录、检索和回顾的使用过程\n\n| 时间 | 记录或操作 | 预期结果 |\n| --- | --- | --- |\n| 4 月 1 日 | 星桥项目已确定试用远岚，等他们给环境 | 保存选择和外部等待事项，不创建“我提供环境”的待办 |\n| 4 月 3 日 | 环境拿到了，我明天跑装配体测试 | 查前文，建议归入星桥。展示收件和个人测试待办，验收仍未确定 |\n| 4 月 8 日 | 补录一条日期为 4 月 5 日的决定，暂停远岚试点 | 当前项目页保留两次决定及各自出处，前一条仍能回看 |\n| 之后 | 回看 4 月 6 日 | 允许选择“当时已录入的材料”或“含后续补录的材料”，两次回答应展示不同的证据范围 |\n\n同名项目、晚到记录和不明确的代词会使推断出错。预览应让用户改项目、删待办、放弃识别或保留原文。不能从“准备再看看”推导出正式采购决定。\n\n## 产品原则\n\n1. 模型判断业务语义。项目、行动和事实由模型提出，原文、权限、引用、版本及写入事务由程序保护。\n2. 重要结论可以回到原始记录。模型解读、人工确认与程序核验的状态分别展示。检索命中不代表已经证实。\n3. 用户修改优先。保留原文和旧版本，历史回顾仅供阅读。外部索引、参考历史、自动提取与 Wiki 草稿允许单独关闭。\n4. 以内网 Windows、Python、SQLite 和兼容 Chat Completions 的接口为基线。浏览器单文件版继续支持离线手写和本地检索。基础功能不依赖向量库、JEV 或独立图数据库。\n\n## 本轮用户故事及验收\n\n| 编号 | 场景 | 可观察的验收条件 |\n| --- | --- | --- |\n| R1 | 智能记录 | 轻量引擎允许直接返回工作摘录、项目、事项和依据，无需先猜固定事件标签。多段拼回原文完全一致。用户手选项目优先，隐含归属需要同项目历史引用。无依据时留空 |\n| R2 | 参考个人历史 | 开启历史参考后模型可主动换词再检索，参考纠正过的记录。历史关闭、限定项目、草稿过期和演示数据均有隔离。预览不写数据库 |\n| R3 | 追问与查证 | 基础 Agent 能搜索、打开范围内原文、查工作事项或沿项目 Wiki 找来源。显示执行步骤，引用必须来自实际提供的材料。模型连续调用有上限，失败返回可读来源 |\n| R4 | 跨时间复盘 | 分开选择记录有效日和系统知悉时间，限定项目后仍有效。补录、更正、删除、手工勾选不能从未来泄露到旧视图。历史证据直接呈现当时文本 |\n| R5 | Living Wiki | 已开启自动整理时，按受影响的项目生成可对比、有出处的版本。Agent 可通过当前专题定位原文。旧版、外部摘要和 AI 生成的段落不能冒充原始证据。手写页不被后台覆盖 |\n| R6 | 外部知识 | 用户可沿用单独显示 SAG 结果的方式，或逐次明确允许将外部摘录加入模型上下文。限定项目、日期、记录集合或历史回看时，独立索引保持禁用。失败时本地记录仍可用 |\n| R7 | 可恢复与可部署 | 无模型可保存、检索和回看。兼容旧草稿、已有日志和历史版本。离线测试覆盖模型错误、注入式工具请求、引用错误、范围越界、重启读取与可交付包 |\n\n## 如何知道改动有效\n\n用同一批未参与提示词调试的匿名或合成场景，对比单次模型、SQLite 检索加 Agent、可选 SAG 增强。记录项目准确率、个人待办精确率和召回率、误关闭数、错误引用数、正确回答数、拒答数、用户纠正次数、模型调用数与 P95 延迟。按项目和时间切分样本，单列冷启动、同名对象、否定、突然改期、补录和撤回。\n\n发布前必须通过确定性隔离与可恢复性测试。实测时只要出现越界、凭空引用或静默覆盖手写内容就暂停推广。对比质量和成本后才决定是否默认打开额外检索。脚本回复和历史回放只验证机制，不作为真实模型的准确率。\n\n## 后续产品实验\n\n- 经用户确认的事实级起止时间、撤销和替代链，支持日期不同于日志日的多个独立事实。\n- 保留跨项目的人物指代纠正，提供可查看、删除的个人偏好。避免把一次选择变成永久规则。\n- 基于证据的每日主动建议、跨项目机会发现、可审阅的 Markdown 增量发布。先验证效益，再决定是否引入图数据库或 SAG Deep。\n\n本轮不自动向他人发送信息、不在后台下载模型、不默认同步工作目录，也不改写用户现有数据的业务含义。\n",
-    "# Workstrand 工作记忆技术设计\n\n对应 [产品需求 R1–R7](WORK_MEMORY_PRD.zh-CN.md)。基于本地 Python 服务、React 工作台和 SQLite 变更日志。兼容现有桌面包，复用增量摘要、证据检查和任务变更复核。\n\n## 设计选择\n\n| 关注点 | 本轮决定 | 理由 |\n| --- | --- | --- |\n| 理解日志 | 模型直接给出可审阅的工作片段和事项，保留可选结构化事件 | 增加业务类别无需再加关键词分支 |\n| 工具调用 | 一个 Agent 在受控 JSON 协议内按需查找，最多两轮补查 | 兼容仅支持 Chat Completions 的服务，成本可观测 |\n| 持久数据 | SQLite 中的原始记录、变更序列、人工操作和 Wiki 版本 | 单机可部署，索引丢失可以重建 |\n| 时态复盘 | 先按系统知悉时间重放，再按日志有效日筛选并重建状态 | 同一日期可以从不同知悉视角审视 |\n| 外部资料 | 独立 SAG 目录默认仅展示，逐次允许后才交给模型 | 该目录与项目、日期及记录 ID 没有可靠的权限映射 |\n| 写入 | 草稿预览、用户保存、版本校验、后台派生分离 | 模型不能直接修改任务、确认决策或覆盖 Wiki |\n\n## 数据流与责任\n\n~~~mermaid\nflowchart TD\n  A[\"原文和用户选择\"] --> B[\"日志理解或问答\"]\n  B --> C{\"需要补充材料\"}\n  C -->|是| D[\"范围内搜索和原文工具\"]\n  D --> B\n  C -->|否| E[\"引文、版本与结构检查\"]\n  E --> F[\"只读回答\"]\n  E --> G[\"可编辑的保存预览\"]\n  G --> H[\"SQLite 记录与变更日志\"]\n  H --> I[\"按项目生成 Wiki 版本\"]\n  H --> J[\"重放历史状态\"]\n  I --> D\n  J --> D\n~~~\n\n- 工作记忆是本次允许使用的记录和工具结果。历史事件取自 journal，任务与决策来自原文及人工操作。专题知识通过 editions 和手写 Wiki 维护。用户纠正作为有出处的样例，暂不做模型训练。\n- 指令与记录分离。模型只返回候选事件、引文或只读工具请求。程序限制参数、过滤作用域、检查精确引文，禁止任意 SQL、文件路径、命令和写工具。模型判定仍可能出错，界面保留原文与人工更正入口。\n\n## 接口契约\n\n### 记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"明天复测\",\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。\n\n### 问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。\n\n### 时态 R4\n\n`POST /agent` 新增两个可选参数。validOn 为 YYYY-MM-DD，表示截至哪一天的业务记录。knownAt 为带时区偏移的 ISO 时间戳，表示当时数据库已经收到的版本。日历输入按浏览器本地时间转换为 UTC。start、end 与有效日取交集，project 与 ids 继续收窄范围。\n\n例如 4 月 8 日补录 4 月 5 日的决定。validOn 取 4 月 6 日，knownAt 取 4 月 6 日晚时不可见，改为 4 月 9 日晚后可见。重放前校验日志摘要链及现表，完整性失败则拒绝回看。升级前未入日志的旧版本无法凭空恢复。时间戳只代表本机入库顺序，摘要链不能提供防篡改认证。\n\n业务时间采用日志日及已保存的手工操作日期。变更历史排除异步 knowledge 缓存。这里提供记录粒度的双时间查询，未实现任意实体关系的有效区间推理。\n\n### 项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。\n\n## 验收与回退 R7\n\n在仓库根目录运行以下离线命令，测试只使用虚构记录。\n\n~~~sh\npython -m unittest tests.test_desk.WorkMemory\npython -m tests.unit_gate tests.test_desk tests.test_capture tests.test_upgrade\npython -m tests.pcc_eval\nnpm run check\nnpm run build\npython -m scripts.package_app\npython -m scripts.release_check dist/Workstrand.zip\npython -m tests.test_service dist/Workstrand.zip\n~~~\n\n需要本地模型时在设置中指定获准的接口。未提供模型配置仍返回本机来源。参考历史、自动提取、自动 Wiki、SAG 与向量检索各自单独控制。回退时可关闭智能入口或使用上版服务和匹配的前端。新设计复用原表及可选字段，不迁移原始日志。不要回滚用户数据库来回退代码。\n\n## 参考\n\n- [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 的持续维护与原始材料分离。\n- [Utopia](https://github.com/deeplethe/utopia) 和 [Graphiti](https://github.com/getzep/graphiti) 的时态与来源设计。\n- [SAG-Wiki CLI](https://sag-wiki.zleap.com/zh/docs/cli) 的索引、匹配与目录约束。\n"
+    "# Workstrand 工作记忆技术设计\n\n对应 [产品需求 R1–R7](WORK_MEMORY_PRD.zh-CN.md)。基于本地 Python 服务、React 工作台和 SQLite 变更日志。兼容现有桌面包，复用增量摘要、证据检查和任务变更复核。\n\n## 设计选择\n\n| 关注点 | 本轮决定 | 理由 |\n| --- | --- | --- |\n| 理解日志 | 模型直接给出可审阅的工作片段和事项，保留可选结构化事件 | 增加业务类别无需再加关键词分支 |\n| 工具调用 | 一个 Agent 在受控 JSON 协议内按需查找，最多两轮补查 | 兼容仅支持 Chat Completions 的服务，成本可观测 |\n| 持久数据 | SQLite 中的原始记录、变更序列、人工操作和 Wiki 版本 | 单机可部署，索引丢失可以重建 |\n| 时态复盘 | 先按系统知悉时间重放，再按日志有效日筛选并重建状态 | 同一日期可以从不同知悉视角审视 |\n| 外部资料 | 独立 SAG 目录默认仅展示，逐次允许后才交给模型 | 该目录与项目、日期及记录 ID 没有可靠的权限映射 |\n| 写入 | 草稿预览、用户保存、版本校验、后台派生分离 | 模型不能直接修改任务、确认决策或覆盖 Wiki |\n\n## 数据流与责任\n\n~~~mermaid\nflowchart TD\n  A[\"原文和用户选择\"] --> B[\"日志理解或问答\"]\n  B --> C{\"需要补充材料\"}\n  C -->|是| D[\"范围内搜索和原文工具\"]\n  D --> B\n  C -->|否| E[\"引文、版本与结构检查\"]\n  E --> F[\"只读回答\"]\n  E --> G[\"可编辑的保存预览\"]\n  G --> H[\"SQLite 记录与变更日志\"]\n  H --> I[\"按项目生成 Wiki 版本\"]\n  H --> J[\"重放历史状态\"]\n  I --> D\n  J --> D\n~~~\n\n- 工作记忆是本次允许使用的记录和工具结果。历史事件取自 journal，任务与决策来自原文及人工操作。专题知识通过 editions 和手写 Wiki 维护。用户纠正作为有出处的样例，暂不做模型训练。\n- 指令与记录分离。模型只返回候选事件、引文或只读工具请求。程序限制参数、过滤作用域、检查精确引文，禁止任意 SQL、文件路径、命令和写工具。模型判定仍可能出错，界面保留原文与人工更正入口。\n\n## 接口契约\n\n### 记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。\n\n### 问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。\n\n### 时态 R4\n\n`POST /agent` 新增两个可选参数。validOn 为 YYYY-MM-DD，表示截至哪一天的业务记录。knownAt 为带时区偏移的 ISO 时间戳，表示当时数据库已经收到的版本。日历输入按浏览器本地时间转换为 UTC。start、end 与有效日取交集，project 与 ids 继续收窄范围。\n\n例如 4 月 8 日补录 4 月 5 日的决定。validOn 取 4 月 6 日，knownAt 取 4 月 6 日晚时不可见，改为 4 月 9 日晚后可见。重放前校验日志摘要链及现表，完整性失败则拒绝回看。升级前未入日志的旧版本无法凭空恢复。时间戳只代表本机入库顺序，摘要链不能提供防篡改认证。\n\n业务时间采用日志日及已保存的手工操作日期。变更历史排除异步 knowledge 缓存。这里提供记录粒度的双时间查询，未实现任意实体关系的有效区间推理。\n\n### 项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再核对项目和逐字引文，取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。\n\n## 验收与回退 R7\n\n在仓库根目录运行以下离线命令，测试只使用虚构记录。\n\n~~~sh\npython -m unittest tests.test_desk.WorkMemory\npython -m tests.unit_gate tests.test_desk tests.test_capture tests.test_upgrade\npython -m tests.pcc_eval\nnpm run check\nnpm run build\npython -m scripts.package_app\npython -m scripts.release_check dist/Workstrand.zip\npython -m tests.test_service dist/Workstrand.zip\n~~~\n\n需要本地模型时在设置中指定获准的接口。未提供模型配置仍返回本机来源。参考历史、自动提取、自动 Wiki、SAG 与向量检索各自单独控制。回退时可关闭智能入口或使用上版服务和匹配的前端。新设计复用原表及可选字段，不迁移原始日志。不要回滚用户数据库来回退代码。\n\n## 参考\n\n- [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 的持续维护与原始材料分离。\n- [Utopia](https://github.com/deeplethe/utopia) 和 [Graphiti](https://github.com/getzep/graphiti) 的时态与来源设计。\n- [SAG-Wiki CLI](https://sag-wiki.zleap.com/zh/docs/cli) 的索引、匹配与目录约束。\n"
   ],
   "items": [
     {
       "id": "R1",
       "title": "智能记录",
       "acceptance": "轻量引擎允许直接返回工作摘录、项目、事项和依据，无需先猜固定事件标签。多段拼回原文完全一致。用户手选项目优先，隐含归属需要同项目历史引用。无依据时留空",
-      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"明天复测\",\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。",
+      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。",
       "code": [
         [
           "backend/entry.py",
@@ -58,15 +58,20 @@ header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid 
         ]
       ],
       "checks": [
-        "python -m unittest tests.test_desk.WorkMemory.test_work_preview"
+        "python -m unittest tests.test_desk.WorkMemory.test_work_preview",
+        "python -m unittest tests.test_desk.WorkMemory.test_daily_roles_survive_save_and_review"
       ]
     },
     {
       "id": "R2",
       "title": "参考个人历史",
       "acceptance": "开启历史参考后模型可主动换词再检索，参考纠正过的记录。历史关闭、限定项目、草稿过期和演示数据均有隔离。预览不写数据库",
-      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"明天复测\",\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。",
+      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。",
       "code": [
+        [
+          "backend/entry.py",
+          "draft_history"
+        ],
         [
           "backend/entry.py",
           "recall"
@@ -85,7 +90,7 @@ header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid 
       "id": "R3",
       "title": "追问与查证",
       "acceptance": "基础 Agent 能搜索、打开范围内原文、查工作事项或沿项目 Wiki 找来源。显示执行步骤，引用必须来自实际提供的材料。模型连续调用有上限，失败返回可读来源",
-      "section": "问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
+      "section": "问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
       "code": [
         [
           "backend/intelligence.py",
@@ -98,11 +103,22 @@ header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid 
         [
           "backend/work_memory.py",
           "run"
+        ],
+        [
+          "backend/work_memory.py",
+          "excerpt"
+        ],
+        [
+          "backend/claims.py",
+          "render"
         ]
       ],
       "checks": [
         "python -m unittest tests.test_desk.WorkMemory.test_read_only_tools",
-        "python -m unittest tests.test_desk.WorkMemory.test_journal_to_answer"
+        "python -m unittest tests.test_desk.WorkMemory.test_journal_to_answer",
+        "python -m unittest tests.test_desk.WorkMemory.test_open_expands_without_promoting_unseen_text",
+        "python -m unittest tests.test_desk.WorkMemory.test_reader_adapters_share_evidence_and_fallback",
+        "python -m unittest tests.test_desk.WorkMemory.test_delivery_hint_preserves_proof"
       ]
     },
     {
@@ -125,14 +141,15 @@ header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid 
         ]
       ],
       "checks": [
-        "python -m unittest tests.test_desk.WorkMemory.test_two_clocks"
+        "python -m unittest tests.test_desk.WorkMemory.test_two_clocks",
+        "python -m unittest tests.test_desk.WorkMemory.test_scope_intersection_and_fail_closed_inputs"
       ]
     },
     {
       "id": "R5",
       "title": "Living Wiki",
       "acceptance": "已开启自动整理时，按受影响的项目生成可对比、有出处的版本。Agent 可通过当前专题定位原文。旧版、外部摘要和 AI 生成的段落不能冒充原始证据。手写页不被后台覆盖",
-      "section": "项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。",
+      "section": "项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再核对项目和逐字引文，取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。",
       "code": [
         [
           "backend/intelligence.py",
@@ -156,19 +173,19 @@ header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid 
       "id": "R6",
       "title": "外部知识",
       "acceptance": "用户可沿用单独显示 SAG 结果的方式，或逐次明确允许将外部摘录加入模型上下文。限定项目、日期、记录集合或历史回看时，独立索引保持禁用。失败时本地记录仍可用",
-      "section": "问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
+      "section": "问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
       "code": [
         [
           "backend/intelligence.py",
           "sag_allowed"
         ],
         [
-          "server.py",
-          "sag"
+          "backend/intelligence.py",
+          "external_context"
         ],
         [
-          "backend/intelligence.py",
-          "agent"
+          "server.py",
+          "sag"
         ]
       ],
       "checks": [
@@ -198,7 +215,7 @@ header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid 
       ]
     }
   ],
-  "version": "4dc554b2f845"
+  "version": "9c063d75342b"
 }
 </script>
 <script>

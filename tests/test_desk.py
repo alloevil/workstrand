@@ -703,6 +703,130 @@ class WorkMemory(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.dispatch('/suggest',self.draft)
 
+    def test_daily_roles_survive_save_and_review(self):
+        from backend.capture import evidence
+        text = '星桥📎已拿到环境，等远岚发清单，我明天跑装配体测试。'
+        fields = [dict(name='activity', quote='已拿到环境'), dict(name='waiting', quote='等远岚发清单')]
+        task = dict(kind='todo', quote='我明天跑装配体测试')
+        one = dict(text=text, project='星桥', evidence='已拿到环境', fields=fields, facts=[task])
+        request = dict(self.draft, draft=text, memory=False, rev=0)
+        self.reply(dict(items=[one]))
+        item = s.dispatch('/suggest', request)['items'][0]
+        self.assertEqual(item['raw'], text)
+        self.assertEqual(item['fields'], {'activity':'已拿到环境', 'waiting':'等远岚发清单'})
+        self.assertEqual(item['event']['fields'][0]['span'], [4,9])
+        self.assertEqual(item['project'], '星桥')
+        for conflict in ('等远岚发清单', '拿到环境'):
+            self.reply(dict(items=[dict(one, facts=[dict(kind='todo',quote=conflict)])]))
+            with self.assertRaisesRegex(ValueError, 'Conflicting ownership'):
+                s.dispatch('/suggest', request)
+        row = dict(self.a, title=text, body='', organised=item)
+        self.assertEqual(list(evidence(row)), [(task['quote'], 'todo', 'model')])
+        from backend.work_memory import journal_fields
+        corrected = dict(row, corrections=[dict(text='等远岚发清单', kind='risk'),
+                                           dict(text=task['quote'], kind='decision')])
+        self.assertEqual(journal_fields(corrected), {'已拿到环境':'activity'})
+        s.update(dict(rev=0, rows=[row, self.b]))
+        self.reply(dict(tool='tasks'), self.empty)
+        result = s.dispatch('/agent', self.ask)
+        self.assertEqual(result['records'][0]['journalFields'], {
+            '已拿到环境':'activity', '等远岚发清单':'waiting', '我明天跑装配体测试':'todo'})
+        self.assertEqual(json.loads(self.chat.call_args.args[1])['records'], result['records'])
+        self.assertNotIn('other-private', str(self.chat.call_args_list))
+
+    def test_delivery_hint_preserves_proof(self):
+        from backend import claims
+        from tests.pcc_eval import scripted
+        result = scripted(0)['result']
+        row = next(r for r in result['records'] if r['id']=='n1')
+        item = result['items'][0]
+        quote = item['refs'][0]['quote']
+        self.assertEqual(row['journalFields'][quote], 'waiting')
+        self.assertTrue(claims.matches(item, [row], 'zh'))
+        row.pop('journalFields')
+        self.assertTrue(claims.matches(item, [row], 'zh'))
+        row['body'] = '修改了证据'
+        self.assertFalse(claims.matches(item, [row], 'zh'))
+
+    def test_open_expands_without_promoting_unseen_text(self):
+        quote = '完成装配准备'
+        title = '远岚进展'
+        row = dict(self.a, title=title, body='a'*1600+quote, closed=[quote],
+                   organised=dict(fields=dict(activity=quote)))
+        s.update(dict(rev=0, rows=[row, self.b]))
+        claim = dict(text=quote, refs=[dict(id='a', quote=quote)])
+        self.reply(dict(items=[claim]))
+        answer = s.dispatch('/agent', self.ask)
+        self.assertEqual(answer['omitted'], 1)
+        self.assertTrue(answer['records'][0]['truncated'])
+        self.assertNotIn(quote, str(answer))
+        self.reply(dict(tool='open', id='a'), dict(tool='search', query='远岚'),
+                   dict(items=[claim]), dict(verdicts=[dict(index=0, verdict='supported')]))
+        answer = s.dispatch('/agent', self.ask)
+        self.assertEqual(answer['items'], [claim])
+        self.assertEqual(len(answer['records']), 1)
+        self.assertEqual(answer['records'][0]['closed'], [quote])
+        self.assertEqual(answer['records'][0]['journalFields'], {quote:'activity'})
+        self.assertNotIn(quote, self.chat.call_args_list[0].args[1])
+        self.assertNotIn('other-private', str(self.chat.call_args_list))
+        self.assertIn(quote, self.chat.call_args_list[1].args[1])
+
+    def test_scope_intersection_and_fail_closed_inputs(self):
+        from backend import work_memory as wm
+        s.update(dict(rev=0, rows=[self.a, self.b, dict(self.a, id='old', day='2025-03-28')]))
+        for filters in (dict(ids='a'), dict(ids=[False]), dict(ids=None), dict(project=1),
+                        dict(start='invalid'), dict(end=False), dict(knownAt=True), dict(rev=0)):
+            with self.subTest(filters=filters), self.assertRaises(ValueError):
+                s.dispatch('/agent', {**self.ask, **filters})
+        self.chat.assert_not_called()
+        self.assertEqual([x['id'] for x in s.intel.scoped(s, dict(project='星桥', ids=['a','b']))], ['a'])
+        with self.assertRaises(ValueError):
+            s.dispatch('/agent',dict(self.ask,q='  '))
+        with patch.object(s, 'sag') as sag:
+            s.dispatch('/agent',dict(self.ask,project=None,use=False,sag=True))
+            sag.assert_not_called()
+        with patch.object(s, 'sag') as sag, patch.object(s, 'MODE', 'sag-fast'):
+            result = s.dispatch('/agent',dict(self.ask, project=None, ids=[], sag=True, sagContext=True))
+            self.assertEqual(result['records'], [])
+            self.assertEqual(result['steps'][-1]['count'], 0)
+            sag.assert_not_called()
+        filters = dict(self.ask, ids=['a','b','old'], start='2025-04-01', validOn='2025-04-01')
+        with patch.object(s, 'state', side_effect=AssertionError('live state accessed')):
+            reader = wm.EvidenceSession(s, wm.Scope.parse(filters), 1)
+        self.assertEqual(list(reader.allowed), ['a'])
+        self.assertEqual(json.loads(reader.open_record('b')), [])
+        self.assertEqual(json.loads(reader.look_up('远岚'))[0]['id'], 'a')
+        self.assertEqual(json.loads(reader.decisions()), [])
+        with self.assertRaises(ValueError):
+            reader.read('write', 'a')
+        for _ in range(5):
+            reader.open('a')
+        self.assertEqual(reader.open('a'), [])
+        self.assertEqual(len(reader.steps), 8)
+
+    def test_reader_adapters_share_evidence_and_fallback(self):
+        from backend import runtime_agent, intelligence as intel
+        s.update(dict(rev=0, rows=[self.a, self.b]))
+        async def framework(server, instruction, payload, lookup, open_record, decisions):
+            self.assertEqual(json.loads(open_record('b')), [])
+            self.assertEqual(json.loads(lookup('远岚'))[0]['id'], 'a')
+            self.assertEqual(json.loads(decisions()), [])
+            return server.dump(self.empty)
+        s.cfg.update(AGENT_RUNTIME='microsoft')
+        with patch.object(intel, 'framework', framework):
+            result = s.dispatch('/agent',dict(self.ask,role='decision',q='nohit'))
+            self.assertEqual(result['runtime'], 'Microsoft Agent Framework')
+        s.cfg.update(AGENT_RUNTIME='pi')
+        with patch.object(runtime_agent, 'run', return_value=(s.dump(self.empty), [1])) as run:
+            result = s.dispatch('/agent',self.ask)
+            self.assertEqual(result['runtime'], 'Pi Agent Core')
+            self.assertNotIn('other-private', str(run.call_args.args[2:]))
+        with patch.object(runtime_agent, 'run', side_effect=RuntimeError()):
+            self.reply(self.empty)
+            result = s.dispatch('/agent',self.ask)
+            self.assertTrue(result['fallback'])
+            self.assertEqual(result['runtime'], 'Chat Completions')
+
     def test_read_only_tools(self):
         s.update(dict(rows=[self.a,self.b],rev=0))
         self.reply(dict(tool='search',query='远岚'),dict(tool='open',id='b'),self.empty)
@@ -806,6 +930,14 @@ class WorkMemory(unittest.TestCase):
             self.assertIn('outside',self.chat.call_args.args[1])
             external=result['records'][-1]
             self.assertEqual((external['id'],len(external['body'])),('external:sag',1500))
+            # Opt-in context is never an openable journal source or a verified claim.
+            bogus = dict(text='验收已通过',refs=[dict(id='external:sag',quote='outside')])
+            self.reply(dict(tool='open',id='external:sag'),dict(items=[bogus]))
+            result = s.dispatch('/agent',dict(request,sagContext=True))
+            self.assertEqual(result['items'],[])
+            self.assertEqual(result['omitted'],1)
+            self.assertEqual(result['steps'][-1]['count'],0)
+            self.assertEqual(self.chat.call_count,2)
             self.reply(self.empty)
             cli.side_effect=RuntimeError()
             result=s.dispatch('/agent',dict(request,sagContext=True))
@@ -827,6 +959,9 @@ class WorkMemory(unittest.TestCase):
             return json.loads(self.chat.call_args.args[1])['lookups'][0]['records']
         self.assertEqual([x['id'] for x in wiki()],['a'])
         self.assertEqual(wiki(ids=['a']),[])
+        with s.db() as c:
+            c.execute("UPDATE editions SET payload=replace(payload,'远岚','未出现的原文')")
+        self.assertEqual(wiki(),[])
         s.update(dict(rev=1,rows=[dict(self.a,title='星桥更新'),doc]))
         self.assertEqual(wiki(rev=2),[])
         self.reply(dict(tool='wiki',query='手记'),self.empty)

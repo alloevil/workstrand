@@ -10,13 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / 'docs/Workstrand-Review.html'
 # The user requirement ID is the join key for both documents and runnable checks.
 TRACE = {
-    'R1': ('entry.suggest work_memory.propose entry.validate', 'work_preview'),
-    'R2': ('entry.recall work_memory.propose', 'work_preview journal_to_answer'),
-    'R3': ('intelligence.agent work_memory.answer work_memory.run', 'read_only_tools journal_to_answer'),
-    'R4': ('work_memory.dated_rows memory_engine.snapshot memory_engine.projected', 'two_clocks'),
+    'R1': ('entry.suggest work_memory.propose entry.validate', 'work_preview daily_roles_survive_save_and_review'),
+    'R2': ('entry.draft_history entry.recall work_memory.propose', 'work_preview journal_to_answer'),
+    'R3': ('intelligence.agent work_memory.answer work_memory.run work_memory.excerpt claims.render',
+           'read_only_tools journal_to_answer open_expands_without_promoting_unseen_text reader_adapters_share_evidence_and_fallback delivery_hint_preserves_proof'),
+    'R4': ('work_memory.dated_rows memory_engine.snapshot memory_engine.projected', 'two_clocks scope_intersection_and_fail_closed_inputs'),
     'R5': ('intelligence.queue intelligence.wiki_once work_memory.wiki_sources',
            'wiki_resolves_to_originals worker_refreshes_wiki_after_extraction'),
-    'R6': ('intelligence.sag_allowed server.sag intelligence.agent', 'external_consent'),
+    'R6': ('intelligence.sag_allowed intelligence.external_context server.sag', 'external_consent'),
     'R7': ('memory_engine.snapshot server.setup', 'two_clocks'),
 }
 START = '<script type="application/json" id="source">'

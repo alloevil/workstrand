@@ -53,6 +53,11 @@ def draft_assistance(browser, app, collect):
             if len(requests)==1:
                 return route.fulfill(status=400)
             raw=requests[-1]['draft']
+            if raw == '环境拿到了，等远岚发清单，我明天测试。':
+                return route.fulfill(json=dict(steps=[dict(tool='search',count=1),dict(tool='search',count=2)],
+                    items=[dict(raw=raw, project='审图', new=False, template='进展', evidence='环境拿到了',
+                                fields=dict(activity='环境拿到了', waiting='等远岚发清单'),
+                                facts=[dict(kind='todo',quote='我明天测试')], sources=[])]))
             if raw in ('青屿承诺周五提供图纸','青屿承诺周五提供清单'):
                 return route.fulfill(json=dict(items=[dict(raw=raw,project='审图',new=False,
                     template='交付承诺',fields={},facts=[dict(kind='todo',quote=raw)],evidence=raw,sources=[],
@@ -143,6 +148,18 @@ def draft_assistance(browser, app, collect):
     assert revised['facts']==a['facts'] and revised['fields']==a['fields']
     assert 'event' not in revised
     assert saved[-1][0]['versions'][-1]['organised']['raw']==a['raw']
+    note.fill('环境拿到了，等远岚发清单，我明天测试。')
+    p.locator('.entryAI button').first.click()
+    expect(p.locator('.entryAI')).to_contain_text('本次工作')
+    expect(p.locator('.entryAI')).to_contain_text('等待对方')
+    expect(p.locator('.entryAI select[aria-label="事项分类"]')).to_have_count(1)
+    p.locator('.draftLookups summary').click()
+    expect(p.locator('.draftLookups')).to_contain_text('补查 · 2')
+    note.press('Control+Enter')
+    expect(note).to_have_value('')
+    expect(p.locator('.entry').first).to_contain_text('等待对方')
+    expect(p.locator('.entry').first).to_contain_text('本次工作')
+    assert p.evaluate("capture(data[0]).items.map(f=>f.v)")==['我明天测试']
     note.fill('青屿承诺周五提供清单')
     p.locator('.entryAI button').first.click()
     p.get_by_label('事项分类').first.select_option('')
@@ -185,13 +202,13 @@ def draft_assistance(browser, app, collect):
     p.wait_for_function('!!window.finishDraft')
     note.press('Control+Enter')
     expect(note).to_have_value('稍后修改')
-    assert len(saved)==3
+    assert len(saved)==4
     note.fill('修改后的内容')
     p.evaluate("window.finishDraft({project:'错误',template:'retro',evidence:'稍后'})")
     expect(note).to_have_value('修改后的内容')
     expect(p.locator('.entryAI section')).to_have_count(0)
     p.evaluate("""()=>{
-      const refs=[{id:data[0].id,quote:'确定范围'}]
+      const refs=[{id:data.find(x=>x.p==='改正').id,quote:'确定范围'}]
       const proof={frame:{op:'decision'},sources:[{...refs[0],project:'改正',day:today,field:'title',span:[2,6],digest:'1234567890abcdef'}]}
       const items=[{text:'决策已人工确认',refs,proof},{text:'解读',refs}]
       activeThread=[{items,role:'research',scope:JSON.stringify(['*','','']),q:'核对决定',steps:[],records:[],runtime:'test'}]
@@ -212,7 +229,7 @@ def draft_assistance(browser, app, collect):
         if(path!=='agent')return send(path,payload)
         memoryCalls.push(payload)
         return Promise.resolve({...activeThread[0],historical:!!payload.validOn,
-          records:[{id:data[0].id,day:'2025-04-06',title:'快照原文',body:'当时材料',p:'改正'}]})
+          records:[{id:data.find(x=>x.p==='改正').id,day:'2025-04-06',title:'快照原文',body:'当时材料',p:'改正'}]})
       }
       goDesk(3,{use:true})
     }""")

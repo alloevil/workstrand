@@ -86,6 +86,27 @@ def settings(s, d):
         return preferences(s)
 
 
+def draft_history(s, d, names, selected):
+    """Never put unselected projects, demos, Wiki or withdrawn decisions in a draft prompt."""
+    if not d.get('memory'):
+        return []
+    if d['memory'] is not True or not s.intel.enabled(s, 'DRAFT_MEMORY'):
+        raise ValueError('History disabled')
+    with s.db() as c:
+        snapshot = s.state(c)
+    if d.get('rev') != snapshot['rev']:
+        raise ValueError('Workspace changed')
+    permitted = {selected} if selected else set(names)
+    pool = {x.get('id', i): x for i,x in enumerate(snapshot['rows'] or [])
+            if not x.get('demo') and not x.get('wiki') and x.get('p') in permitted}
+    rows = []
+    for row in pool.values():
+        safe = mem.record(row, pool)
+        if '[excluded]' not in safe['title'] + safe['body']:
+            rows.append(row)
+    return rows
+
+
 def suggest(s,d):
     raw, names, selected = d['draft'], d['projects'], d.get('selected','')
     if (not isinstance(raw,str) or not raw.strip() or len(raw)>14000
@@ -95,34 +116,19 @@ def suggest(s,d):
         raise ValueError('Invalid draft')
     data = dict(draft=raw,projects=names,selected=selected)
     if d.get('version') in (2, 3):
-        history = []
-        rows = []
-        engine = s.opt('DRAFT_ENGINE','light') if d['version']==3 else 'legacy'
-        assisted = d.get('agent') is True and engine == 'light'
-        if d.get('memory'):
-            if not s.intel.enabled(s,'DRAFT_MEMORY'):
-                raise ValueError('History disabled')
-            with s.db() as c:
-                snapshot = s.state(c)
-            if d.get('rev') != snapshot['rev']:
-                raise ValueError('Workspace changed')
-            pool = {x.get('id',i):x for i,x in enumerate(snapshot['rows'] or []) if not x.get('demo') and not x.get('wiki')
-                    and x.get('p') in names and (not selected or x.get('p') == selected)}
-            for x in pool.values():
-                safe = mem.record(x, pool)
-                if '[excluded]' not in safe['title']+safe['body']:
-                    rows.append(x)
-            if not assisted:
-                history = recall(rows, raw, names, selected)
-        if assisted:
+        engine = s.opt('DRAFT_ENGINE', 'light') if d['version'] == 3 else 'legacy'
+        rows = draft_history(s, d, names, selected)
+        if d.get('agent') is True and engine == 'light':
             parts, history, steps = work_memory.propose(s, data, rows, recall)
-            result = validate(data, history, parts, 'agent')
-            if d.get('memory'):
-                with s.db() as c:
-                    if s.state(c)['rev'] != d['rev']:
-                        raise ValueError('Workspace changed')
-            return dict(result, steps=steps)
-        return classify(s, data, history, engine)
+            result = dict(validate(data, history, parts, 'agent'), steps=steps)
+        else:
+            history = recall(rows, raw, names, selected) if rows else []
+            result = classify(s, data, history, engine)
+        if d.get('memory'):
+            with s.db() as c:
+                if s.state(c)['rev'] != d['rev']:
+                    raise ValueError('Workspace changed')
+        return result
     obj = s.task_judgment.response(s.chat(PROMPT,s.dump(data)))
     project, template, quote = obj['project'], obj['template'], obj['evidence']
     if (not isinstance(project,str) or len(project)>160 or project!=project.strip()
@@ -334,6 +340,14 @@ def validate(data, history, parts, engine):
                     or not quote(fact.get('quote'),400) or any(f['quote']==fact['quote'] for f in checked)):
                 raise ValueError('Invalid fact')
             checked.append(dict(quote=fact['quote'],kind=fact['kind']))
+        if engine == 'agent':
+            # Check source spans, not keywords. Conflicting ownership requires correction.
+            for f in event['fields']:
+                if f['name'] in ('activity', 'waiting'):
+                    a, b = f['span']
+                    if any(t['kind'] == 'todo' and a < end_pos and b > start_pos
+                           for t, (start_pos, end_pos) in zip(checked, event['facts'])):
+                        raise ValueError('Conflicting ownership of task evidence')
         if engine=='legacy':
             template = local_template(template, text, history)
         sources = [history[i-1] for i in dict.fromkeys(refs)]
