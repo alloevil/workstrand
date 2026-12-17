@@ -90,7 +90,7 @@ def draft_assistance(browser, app, collect):
     note.fill('会议确定范围\n云雀确定范围')
     expect(p.locator('.entryAI section')).to_have_count(2)
     assert len(requests)==2 and requests[-1]['automatic'] and requests[-1]['memory']
-    assert requests[-1]['version']==3 and requests[-1]['rev']==1
+    assert requests[-1]['version']==3 and requests[-1]['agent'] and requests[-1]['rev']==1
     expect(note).to_have_value('会议确定范围\n云雀确定范围')
     expect(p.get_by_label('归入项目').first).to_have_value('审图')
     expect(p.get_by_label('归入项目').last).to_have_value('')
@@ -203,6 +203,45 @@ def draft_assistance(browser, app, collect):
     p.get_by_text('另存为 Wiki',exact=True).click()
     expect(p.locator('#modal')).to_be_visible()
     p.keyboard.press('Escape')
+    p.evaluate("""()=>{
+      runtimeState.mode='sag-fast'
+      runtimeState.semantic=true
+      const send=call
+      window.memoryCalls=[]
+      call=(path,payload)=>{
+        if(path!=='agent')return send(path,payload)
+        memoryCalls.push(payload)
+        return Promise.resolve({...activeThread[0],historical:!!payload.validOn,
+          records:[{id:data[0].id,day:'2025-04-06',title:'快照原文',body:'当时材料',p:'改正'}]})
+      }
+      goDesk(3,{use:true})
+    }""")
+    query=p.locator('.workQuery')
+    query.get_by_label('向量检索').check()
+    query.get_by_label('SAG',exact=True).check()
+    share=query.get_by_label('仅本次允许',exact=False)
+    share.check()
+    query.get_by_text('开始分析').click()
+    expect(share).not_to_be_checked()
+    assert p.evaluate('memoryCalls[0].sagContext && memoryCalls[0].semantic')
+    p.locator('.audit.proof button.cite').first.click()
+    expect(p.locator('#modal')).to_be_visible()
+    p.keyboard.press('Escape')
+    p.locator('details.audit').filter(has_text='快照原文').locator('summary').first.click()
+    p.locator('details.audit button.cite').filter(has_text='快照原文').first.click()
+    expect(p.locator('#modal')).to_be_visible()
+    p.keyboard.press('Escape')
+    query.locator('details summary').first.click()
+    query.get_by_label('记录截至').fill('2025-04-06')
+    query.get_by_label('当时已知').fill('2025-04-07T09:30')
+    expect(query.get_by_label('SAG',exact=True)).to_be_disabled()
+    query.get_by_text('开始分析').click()
+    expect(p.get_by_text('当时材料',exact=True)).to_be_visible()
+    sent=p.evaluate('memoryCalls[1]')
+    assert sent['validOn']=='2025-04-06' and sent['knownAt'].endswith('Z') and not sent['sagContext'] and not sent['semantic']
+    expect(p.locator('.audit.proof .cite').first).to_be_disabled()
+    query.get_by_text('回到现在').click()
+    expect(query.get_by_label('SAG',exact=True)).to_be_enabled()
     p.evaluate("""()=>{
       const send=call
       call=(path,payload)=>path==='editions'?Promise.resolve({status:'ready',pages:[{...activeThread[0],id:1,current:true,at:today}]}):send(path,payload)

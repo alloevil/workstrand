@@ -91,6 +91,12 @@ Keep the database, snapshots and ordinary JSON backups private. They are unencry
 
 Generated summaries, agent answers and Wiki proposals with valid citations undergo a separate model review before display. This can add a request per nonempty batch. Review can still miss errors. Check the cited sources before acting. See [Evaluation](docs/EVALUATION.md) for the offline tests, 90-day history replay and optional synthetic API benchmarks.
 
+## Work memory
+
+On the local server, draft suggestions can use a bounded follow-up search when history is enabled. In the basic Agent, use **Time travel** to separate a record's day from what the journal contained at an earlier instant. The Agent can look up scoped originals, tasks and Wiki sources before it answers. External SAG results stay separate unless you explicitly share the excerpt for one question.
+
+[Product requirements (中文)](docs/WORK_MEMORY_PRD.zh-CN.md) · [Technical design (中文)](docs/WORK_MEMORY_DESIGN.zh-CN.md)
+
 ## Explore further
 
 [Windows model setup](docs/GUIDE.md#windows-model-setup) · [Languages](docs/GUIDE.md#languages-and-impact) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) · [Report an issue](https://github.com/alloevil/workstrand/issues)

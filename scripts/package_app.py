@@ -51,6 +51,7 @@ entries = [
     'backend/enhanced.py',
     'backend/fusion.py',
     'backend/claims.py',
+    'backend/work_memory.py',
     'backend/intelligence.py',
     'backend/memory_engine.py',
     'backend/office.py',
@@ -63,6 +64,8 @@ entries = [
     'dist/index.html',
     # docs
     'docs/ARCHITECTURE.md',
+    'docs/WORK_MEMORY_PRD.zh-CN.md',
+    'docs/WORK_MEMORY_DESIGN.zh-CN.md',
     'docs/CONTRIBUTING.md',
     'docs/GUIDE.md',
     'docs/GUIDE.zh-CN.md',

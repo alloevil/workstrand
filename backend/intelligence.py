@@ -1,6 +1,6 @@
 """Evidence-bound agents and content-addressed, incremental wiki drafts."""
 import asyncio
-from backend import fusion, claims
+from backend import fusion, claims, work_memory
 from backend.task_judgment import response as parse_object
 import json
 import threading
@@ -364,9 +364,10 @@ def synthesize(s,d):
 def scoped(s,d):
     with s.db() as c:
         snapshot=s.state(c)
+        rows=work_memory.dated_rows(c,d) if work_memory.historical(d) else snapshot['rows'] or []
     if d.get('rev',snapshot['rev'])!=snapshot['rev']:
         raise ValueError('stale')
-    return [x for x in snapshot['rows'] or [] if not x.get('demo') and
+    return [x for x in rows if not x.get('demo') and
             (d.get('project') is None or x['p']==d['project']) and
             (d.get('start') or '')<=x['day']<=(d.get('end') or '9999-12-31')]
 
@@ -388,7 +389,7 @@ async def framework(s,instructions,message,look_up,open_record,decisions):
 
 def sag_allowed(d):
     # An independent CLI index cannot enforce journal filters.
-    return (d.get('sag') is True and d.get('project') is None and 'ids' not in d
+    return (d.get('sag') is True and not work_memory.historical(d) and d.get('project') is None and 'ids' not in d
             and not d.get('start') and not d.get('end'))
 
 
@@ -402,7 +403,8 @@ def agent(s,d):
     if 'ids' in d:
         scope=set(d['ids'])
         pool=[x for x in pool if x['id'] in scope]
-    allowed=mem.projected(pool)
+    historical=work_memory.historical(d)
+    allowed=mem.projected(pool,today=d.get('validOn') or None)
     used={}
     steps=[]
     fallback=False
@@ -423,9 +425,13 @@ def agent(s,d):
                 used[r['id']]=short
                 snippets.append(short)
             return mem.wire(snippets)
+    def search(query,semantic,limit):
+        if historical:
+            return work_memory.rank(allowed.values(),query,limit),['Journal snapshot']
+        return mem.search(s,query,pool,semantic,limit)
     def look_up(query:str)->str:
         """Find relevant records by keywords in the authorized scope."""
-        rows,methods=mem.search(s,query[:300],pool,False,5)
+        rows,methods=search(query[:300],False,5)
         return offer(rows,' + '.join(methods))
     def open_record(note_id:str)->str:
         """Read one record by authorized note ID."""
@@ -433,18 +439,34 @@ def agent(s,d):
     def decisions()->str:
         """List recently reviewed decisions within scope."""
         return offer(sorted([x for x in allowed.values() if x['decisionStates']],key=lambda x:x['day'],reverse=True)[:6],'decisions')
-    rows,methods=mem.search(s,q,pool,bool(d.get('semantic')),6)
+    rows,methods=search(q,bool(d.get('semantic')),6)
     if not rows and (role!='research' or d.get('project') is not None):
         rows=sorted(allowed.values(),key=lambda x:x['day'],reverse=True)[:6]
         methods.append('recent')
-    initial=offer(rows,' + '.join(methods))
+    offer(rows,' + '.join(methods))
     if role=='decision':
-        initial+=decisions()
+        decisions()
+    sagText=''
+    context=d.get('sagContext') is True and d.get('use') is True
+    if d.get('sag') and not sag_allowed(d):
+        steps.append(dict(tool='SAG skipped (limited scope)',count=0))
+    elif sag_allowed(d) and s.MODE in ('sag-text','sag-fast','sag-deep'):
+        try:
+            sagText=s.sag(q,content=True) if context else s.sag(q)
+            steps.append(dict(tool=s.MODE,count=1))
+        except Exception:
+            steps.append(dict(tool='SAG unavailable',count=0))
+        if context and sagText:
+            key='external:sag'
+            allowed[key]=dict(id=key,p='',day='',title='SAG',body=sagText[:1500],closed=[],decisionStates={})
+            offer([allowed[key]],'SAG excerpts')
+    initial=mem.wire(list(used.values()))
     result=dict(items=[],omitted=0)
     runtime='local'
     if d.get('use') and s.opt('MODEL_URL') and s.opt('MODEL_NAME'):
         instruction=prompt(role,lang)+claims.RULES
-        message=mem.wire(dict(question=q,previousQuestions=d.get('previous',[])[-4:],records=initial))
+        message=mem.wire(dict(question=q,previousQuestions=[] if historical else d.get('previous',[])[-4:],
+                              records=initial,validOn=d.get('validOn'),knownAt=d.get('knownAt')))
         mode=s.opt('AGENT_RUNTIME')
         if mode in ('pi','hermes') and used:
             try:
@@ -461,25 +483,18 @@ def agent(s,d):
                 runtime='Microsoft Agent Framework'
             except Exception:
                 fallback=True
-        if runtime=='local' and used:
+        if runtime=='local' and (used or pool):
             try:
-                result=review(s,s.chat(instruction,message),list(used.values()),lang)
+                result=work_memory.answer(s,instruction,message,used,offer,look_up,open_record,pool,allowed,d,review)
                 runtime='Chat Completions'
             except Exception:
                 fallback=True
     with s.db() as c:
         if 'rev' in d and c.execute('SELECT rev FROM app').fetchone()[0]!=d['rev']:
             return None
-    sagText=''
-    if d.get('sag') and not sag_allowed(d):
-        steps.append(dict(tool='SAG skipped (limited scope)',count=0))
-    elif sag_allowed(d) and s.MODE in ('sag-text','sag-fast','sag-deep'):
-        try:
-            sagText=s.sag(q)
-            steps.append(dict(tool=s.MODE,count=1))
-        except Exception:
-            steps.append(dict(tool='SAG unavailable',count=0))
-    return dict(**result,sagText=sagText,steps=steps,records=list(used.values()),runtime=runtime,fallback=fallback)
+    # The response carries the scoped snapshot, including historical excerpts.
+    return dict(**result,sagText=sagText,steps=steps,records=list(used.values()),runtime=runtime,
+                historical=historical,fallback=fallback)
 
 
 def run_digest(s):

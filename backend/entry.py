@@ -4,7 +4,7 @@ import os
 import re
 import tempfile
 import threading
-from . import grounding
+from . import grounding, memory_engine as mem, work_memory
 from urllib.parse import urlsplit
 
 LOCK = threading.Lock()
@@ -96,6 +96,9 @@ def suggest(s,d):
     data = dict(draft=raw,projects=names,selected=selected)
     if d.get('version') in (2, 3):
         history = []
+        rows = []
+        engine = s.opt('DRAFT_ENGINE','light') if d['version']==3 else 'legacy'
+        assisted = d.get('agent') is True and engine == 'light'
         if d.get('memory'):
             if not s.intel.enabled(s,'DRAFT_MEMORY'):
                 raise ValueError('History disabled')
@@ -103,8 +106,22 @@ def suggest(s,d):
                 snapshot = s.state(c)
             if d.get('rev') != snapshot['rev']:
                 raise ValueError('Workspace changed')
-            history = recall(snapshot['rows'] or [], raw, names, selected)
-        engine = s.opt('DRAFT_ENGINE','light') if d['version']==3 else 'legacy'
+            pool = {x.get('id',i):x for i,x in enumerate(snapshot['rows'] or []) if not x.get('demo') and not x.get('wiki')
+                    and x.get('p') in names and (not selected or x.get('p') == selected)}
+            for x in pool.values():
+                safe = mem.record(x, pool)
+                if '[excluded]' not in safe['title']+safe['body']:
+                    rows.append(x)
+            if not assisted:
+                history = recall(rows, raw, names, selected)
+        if assisted:
+            parts, history, steps = work_memory.propose(s, data, rows, recall)
+            result = validate(data, history, parts, 'agent')
+            if d.get('memory'):
+                with s.db() as c:
+                    if s.state(c)['rev'] != d['rev']:
+                        raise ValueError('Workspace changed')
+            return dict(result, steps=steps)
         return classify(s, data, history, engine)
     obj = s.task_judgment.response(s.chat(PROMPT,s.dump(data)))
     project, template, quote = obj['project'], obj['template'], obj['evidence']
@@ -296,7 +313,7 @@ def validate(data, history, parts, engine):
         end = start+len(text)
         project = selected or item.get('project','')
         if engine!='legacy':
-            item, event = grounding.prepare(item, text, raw, history, project)
+            item, event = grounding.prepare(item, text, raw, history, project, legacy_labels=engine!='agent')
         template, proof = item.get('template',''), item.get('evidence','')
         fields, refs, facts = item.get('fields',{}), item.get('refs',[]), item.get('facts',[])
         def label(v,n):

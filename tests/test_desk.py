@@ -647,6 +647,191 @@ class DraftAssistance(unittest.TestCase):
         self.assertEqual(report['lossless'],[12,12])
         self.assertLess(report['project'][0],12)
 
+class WorkMemory(unittest.TestCase):
+    """Scripted tools with real SQLite reads, saves, journal snapshots and Wiki jobs."""
+    def setUp(self):
+        import os
+        from contextlib import ExitStack
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ,{},clear=True))
+        stack.enter_context(patch.object(s,'DATA',Path(stack.enter_context(tempfile.TemporaryDirectory()))))
+        stack.enter_context(patch.object(s,'cfg',dict(MODEL_NAME='fixture',MODEL_URL='mock',DRAFT_MEMORY=True)))
+        stack.enter_context(patch.object(s,'AUTO',False))
+        stack.enter_context(patch.object(s,'MODE','sqlite'))
+        self.chat = stack.enter_context(patch.object(s,'chat'))
+        s.setup()
+        self.a = dict(id='a',day='2025-04-01',title='远岚提交星桥试用申请',p='星桥',body='待办：测试装配体',
+                      time='10:00',captureMode='semantic')
+        self.b = dict(self.a,id='b',p='海风',title='other-private',body='')
+        self.ask = dict(q='远岚',use=True,project='星桥',rev=1)
+        self.empty = dict(items=[])
+        self.draft = dict(version=3,agent=True,draft='安排复测。',projects=['星桥','海风'],memory=True,rev=1)
+        self.item = dict(text='安排复测。',project='星桥',evidence='复测',facts=[dict(kind='todo',quote='安排复测')])
+
+    def reply(self,*items):
+        self.chat.reset_mock()
+        self.chat.side_effect = [s.dump(i) for i in items]
+
+    def test_work_preview(self):
+        hidden = dict(self.a,id='hidden',title='禁止外传',decisions=[dict(quote='禁止外传',state='withdrawn',version=1)])
+        s.update(dict(rows=[self.a,self.b,hidden,dict(self.a,id='wiki',wiki=True,title='private-wiki')],rev=0))
+        self.reply(dict(tool='search',query='远岚'),dict(items=[dict(self.item,refs=[1])]))
+        preview = s.dispatch('/suggest',dict(self.draft,selected='星桥'))
+        self.assertEqual(len(preview['steps']),2)
+        item = preview['items'][0]
+        self.assertEqual(item['facts'],self.item['facts'])
+        self.assertEqual(item['sources'][0]['project'],'星桥')
+        for call in self.chat.call_args_list:
+            for forbidden in ('other-private','海风','禁止外传','private-wiki'):
+                self.assertNotIn(forbidden,call.args[1])
+        self.reply(dict(items=[self.item]))
+        self.assertEqual(s.dispatch('/suggest',dict(self.draft,memory=False))['items'][0]['project'],'')
+        self.assertEqual(json.loads(self.chat.call_args.args[1])['history'],[])
+        self.reply(dict(items=[dict(self.item,refs=[1])]))
+        self.assertEqual(s.dispatch('/suggest',self.draft)['items'][0]['project'],'星桥')
+        for bad in [dict(tool='open',id='a'),dict(items=[]),dict(items=[dict(self.item,evidence='invented')])]:
+            self.reply(bad)
+            with self.assertRaises(ValueError):
+                s.dispatch('/suggest',self.draft)
+        with s.db() as c:
+            self.assertEqual(s.state(c)['rev'],1)
+        def concurrent(*_):
+            s.update(dict(rows=[self.a],rev=1))
+            return s.dump(dict(items=[self.item]))
+        self.chat.side_effect=concurrent
+        with self.assertRaises(ValueError):
+            s.dispatch('/suggest',self.draft)
+
+    def test_read_only_tools(self):
+        s.update(dict(rows=[self.a,self.b],rev=0))
+        self.reply(dict(tool='search',query='远岚'),dict(tool='open',id='b'),self.empty)
+        result=s.dispatch('/agent',dict(self.ask,q='nohit',project=None,ids=['a']))
+        self.assertFalse(result['fallback'])
+        self.assertEqual(result['steps'][-1]['count'],0)
+        self.assertEqual([r['id'] for r in result['records']],['a'])
+        self.assertNotIn('other-private',str(self.chat.call_args_list))
+        self.reply(dict(tool='tasks'),self.empty)
+        self.assertEqual(s.dispatch('/agent',self.ask)['steps'][-1],dict(tool='tasks',count=1))
+        for invalid in (dict(tool='save'),dict(tool='tasks',extra=1),dict(tool='open',id=[]),
+                        dict(tool='search',query='x'*301)):
+            self.reply(invalid)
+            self.assertTrue(s.dispatch('/agent',self.ask)['fallback'])
+            self.assertEqual(self.chat.call_count,1)
+        self.reply(*[dict(tool='tasks')]*3)
+        self.assertTrue(s.dispatch('/agent',self.ask)['fallback'])
+        self.assertEqual(self.chat.call_count,3)
+
+    def test_two_clocks(self):
+        from backend import memory_engine as mem
+        later=dict(self.a,id='later',day='2025-04-12',title='later-secret')
+        backfill=dict(self.a,id='late',day='2025-04-05',title='远岚暂停')
+        with patch.object(mem,'now',return_value='2025-04-01T12:00:00.000000+00:00'):
+            s.update(dict(rows=[self.a,self.b,later],rev=0))
+        with patch.object(mem,'now',return_value='2025-04-08T12:00:00.000000+00:00'):
+            s.update(dict(rows=[dict(self.a,title='远岚更正'),self.b,backfill,later],rev=1))
+        with patch.object(mem,'now',return_value='2025-04-10T12:00:00.000000+00:00'):
+            s.update(dict(rows=[self.b,later],rev=2))
+        view=dict(self.ask,rev=3,validOn='2025-04-06',knownAt='2025-04-06T18:00:00+08:00',
+                  semantic=True,previous=['future-secret'],sag=True,sagContext=True)
+        self.reply(dict(tool='search',query='远岚'),dict(tool='wiki',query='暂停'),self.empty)
+        with patch.object(mem,'search',side_effect=AssertionError()),patch.object(s,'sag') as sag:
+            then=s.dispatch('/agent',view)
+            sag.assert_not_called()
+        self.assertTrue(then['historical'])
+        self.assertFalse(then['fallback'])
+        self.assertEqual([r['title'] for r in then['records']],[self.a['title']])
+        for forbidden in ('later-secret','future-secret','other-private','更正','远岚暂停'):
+            self.assertNotIn(forbidden,str(self.chat.call_args_list))
+        def titles(**limits):
+            return {r['title'] for r in s.dispatch('/agent',{**view,'use':False,**limits})['records']}
+        self.assertEqual(titles(knownAt='2025-04-08T20:00:00+08:00'),{'远岚暂停','远岚更正'})
+        self.assertEqual(titles(knownAt='2025-04-11T00:00:00Z'),set())
+        self.assertEqual(titles(knownAt='',validOn='2025-04-06'),set())
+        for limits in (dict(knownAt='2025-04-09'),dict(validOn='2025-02-31')):
+            with self.assertRaises(ValueError):
+                titles(**limits)
+        with s.db() as c:
+            c.execute("UPDATE journal SET hash='broken' WHERE seq=1")
+        with self.assertRaises(ValueError):
+            titles()
+
+    def test_journal_to_answer(self):
+        # One project with an older correction that only a follow-up search can find.
+        rows = [dict(self.a,id=str(i),title='例行事项'+str(i),day='2025-04-0'+str(i))
+                for i in range(2,6)] + [self.a,self.b]
+        s.update(dict(rows=rows,rev=0))
+        def identify(_,raw):
+            history=json.loads(raw)['history']
+            if not any('远岚' in x['excerpt'] for x in history):
+                return s.dump(dict(tool='search',query='远岚'))
+            ref=next(x['ref'] for x in history if '远岚' in x['excerpt'])
+            return s.dump(dict(items=[dict(self.item,refs=[ref])]))
+        self.chat.side_effect=identify
+        preview=s.dispatch('/suggest',dict(self.draft,projects=['星桥']))
+        self.assertEqual(self.chat.call_count,2)
+        self.assertEqual(preview['items'][0]['project'],'星桥')
+        part=preview['items'][0]
+        note=dict(self.a,id='follow',day='2025-04-07',title=part['raw'],body='',organised=part,p=part['project'])
+        s.update(dict(rows=rows+[note],rev=1))
+        reply=dict(text='安排复测',refs=[dict(id='follow',quote='安排复测')])
+        self.reply(dict(tool='tasks'),dict(items=[reply]),dict(verdicts=[dict(index=0,verdict='supported')]))
+        result=s.dispatch('/agent',dict(self.ask,q='我的待办',rev=2))
+        self.assertEqual(result['items'],[reply])
+        self.assertEqual(result['steps'][-1]['tool'],'tasks')
+        self.assertNotIn('other-private',str(self.chat.call_args_list))
+        self.assertEqual(self.chat.call_count,3)
+
+    def test_worker_refreshes_wiki_after_extraction(self):
+        s.cfg['AUTO_WIKI']=True
+        with patch.object(s,'AUTO',True),patch.object(s,'extract',return_value=dict(summary='复测')), \
+                patch.object(s.intel,'queue',wraps=s.intel.queue) as queue,extraction_worker():
+            s.update(dict(rev=0,rows=[self.a]))
+            self.assertEqual(wait_result()['failed'],0)
+            self.assertEqual(queue.call_args.args[2][0]['knowledge']['summary'],'复测')
+
+    def test_external_consent(self):
+        s.update(dict(rows=[self.a],rev=0))
+        request=dict(self.ask,project=None,sag=True)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s.shutil,'which',return_value='sag.exe'), \
+                patch.object(s.subprocess,'run',return_value=Mock(stdout='outside'*400,returncode=0)) as cli:
+            self.reply(self.empty)
+            self.assertTrue(s.dispatch('/agent',request)['sagText'])
+            self.assertNotIn('outside',self.chat.call_args.args[1])
+            self.reply(self.empty)
+            result=s.dispatch('/agent',dict(request,sagContext=True))
+            self.assertIn('-c',cli.call_args.args[0])
+            self.assertIn('outside',self.chat.call_args.args[1])
+            external=result['records'][-1]
+            self.assertEqual((external['id'],len(external['body'])),('external:sag',1500))
+            self.reply(self.empty)
+            cli.side_effect=RuntimeError()
+            result=s.dispatch('/agent',dict(request,sagContext=True))
+            self.assertEqual([x['id'] for x in result['records']],['a'])
+            self.assertIn('SAG unavailable',str(result['steps']))
+
+    def test_wiki_resolves_to_originals(self):
+        from backend import intelligence as intel
+        s.cfg['AUTO_WIKI']=True
+        doc=dict(self.a,id='manual',title='专题手记',wiki=True)
+        s.update(dict(rev=0,rows=[self.a,doc]))
+        claim=dict(text='topic-index',refs=[dict(id='a',quote='远岚')])
+        with patch.object(intel,'summarize',return_value=dict(items=[claim])):
+            self.assertTrue(intel.wiki_once(s))
+        def wiki(**limits):
+            self.reply(dict(tool='wiki',query='topic-index'),self.empty)
+            result=s.dispatch('/agent',dict(self.ask,**limits))
+            self.assertFalse(result['fallback'])
+            return json.loads(self.chat.call_args.args[1])['lookups'][0]['records']
+        self.assertEqual([x['id'] for x in wiki()],['a'])
+        self.assertEqual(wiki(ids=['a']),[])
+        s.update(dict(rev=1,rows=[dict(self.a,title='星桥更新'),doc]))
+        self.assertEqual(wiki(rev=2),[])
+        self.reply(dict(tool='wiki',query='手记'),self.empty)
+        s.dispatch('/agent',dict(self.ask,rev=2))
+        self.assertEqual(json.loads(self.chat.call_args.args[1])['lookups'][0]['records'][0]['id'],'manual')
+
+
 class ProofCarryingClaims(unittest.TestCase):
     def setUp(self):
         from backend import intelligence, claims, memory_engine

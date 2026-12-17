@@ -243,10 +243,14 @@ def worker(stop=None):
                 result,status=None,'failed'
             with db() as c:
                 # A manual action or a project edit during inference invalidates the context.
-                c.execute("""UPDATE notes SET ai=?,status=? WHERE id=? AND digest=? AND status='pending'
+                changed=c.execute("""UPDATE notes SET ai=?,status=? WHERE id=? AND digest=? AND status='pending'
                           AND (SELECT rev FROM app WHERE id=1)=?""",(result,status,key,h,snapshot['rev']))
+                if changed.rowcount and status=='ok' and intel.enabled(SELF,'AUTO_WIKI'):
+                    intel.queue(SELF,c,state(c)['rows'] or [])
+            if changed.rowcount and status=='ok':
+                WIKI.set()
 
-def sag(q):
+def sag(q, *, content=False):
     exe=shutil.which('sag') or shutil.which('sag.exe')
     if not exe:
         raise FileNotFoundError()
@@ -261,11 +265,13 @@ def sag(q):
         args+=['-F','-i','-c']
     elif MODE=='sag-fast':
         args+=['--fast']
+    if content and '-c' not in args:
+        args+=['-c']
     args+=['-m','5','--',q,str(ROOT)]
     r=subprocess.run(args,capture_output=True,encoding='utf8',errors='replace',timeout=75,cwd=ROOT)
     if r.returncode not in (0,1) or (r.returncode==1 and r.stderr and r.stderr.strip()):
         raise RuntimeError()
-    return r.stdout[:12000] or '未找到匹配结果'
+    return r.stdout[:12000] or ('' if content else '未找到匹配结果')
 
 def respond(d):
     q=d['q'].strip()[:1500]

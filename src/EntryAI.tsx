@@ -96,7 +96,7 @@ export function EntryAI({w,text}:{w:any,text:string}){
   const id=seq.current
   status('pending')
   try{
-   const answer=await w.call('suggest',{version:3,draft:text,projects:w.projects,selected,automatic,memory,rev:w.rev})
+   const answer=await w.call('suggest',{version:3,agent:true,draft:text,projects:w.projects,selected,automatic,memory,rev:w.rev})
    if(id!==seq.current)return
    if(answer.items.map((i:Part)=>i.raw).join('')!==text)throw Error('Source mismatch')
    show(answer.items);status('')
