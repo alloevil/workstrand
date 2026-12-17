@@ -95,7 +95,9 @@ Generated summaries, agent answers and Wiki proposals with valid citations under
 
 On the local server, draft suggestions can use a bounded follow-up search when history is enabled. In the basic Agent, use **Time travel** to separate a record's day from what the journal contained at an earlier instant. The Agent can look up scoped originals, tasks and Wiki sources before it answers. External SAG results stay separate unless you explicitly share the excerpt for one question.
 
-[Product requirements (中文)](docs/WORK_MEMORY_PRD.zh-CN.md) · [Technical design (中文)](docs/WORK_MEMORY_DESIGN.zh-CN.md)
+[Interactive review (中文)](docs/Workstrand-Review.html) · [Product requirements (中文)](docs/WORK_MEMORY_PRD.zh-CN.md) · [Technical design (中文)](docs/WORK_MEMORY_DESIGN.zh-CN.md)
+
+Open `docs/Workstrand-Review.html` in a browser after extraction, or download the HTML from GitHub first. Review notes stay in this browser. Export JSON to move them between devices.
 
 ## Explore further
 

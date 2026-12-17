@@ -421,6 +421,30 @@ def exercise(browser,app,collect):
     p.context.close()
 
 
+def review_docs(browser):
+    # Static review must also work when opened from an extracted offline package.
+    p = browser.new_page(viewport=dict(width=390, height=844))
+    errors = []
+    p.on('pageerror', lambda error: errors.append(str(error)))
+    p.goto(Path('docs/Workstrand-Review.html').resolve().as_uri()+'#product/R4')
+    p.locator('[data-act="sample:1"]').click()
+    expect(p.locator('#sample')).to_contain_text('已决定暂停')
+    p.locator('#note-R4').fill('核对补录时间')
+    p.locator('[data-act="vote:3:2"]').click()
+    p.reload()
+    expect(p.locator('#note-R4')).to_have_value('核对补录时间')
+    p.locator('[data-act="tab:1"]').click()
+    expect(p.locator('.checks')).to_contain_text('test_two_clocks')
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    p.locator('[data-act="sourceRow"]').click()
+    expect(p.locator('tr.highlight')).to_contain_text('跨时间复盘')
+    p.locator('[data-act="tab:2"]').click()
+    p.locator('[data-act="filter:2"]').click()
+    expect(p.locator('.panel.review')).to_have_count(1)
+    assert not errors, errors
+    p.context.close()
+
+
 def js_coverage(changed):
     files=[name for name in changed if name.startswith('src/')]
     subprocess.run(['node','tests/instrument/build.cjs',json.dumps(files)],check=True)
@@ -436,6 +460,7 @@ def js_coverage(changed):
                     data[file]['b'][key][i]+=n
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        review_docs(b)
         exercise(b,OUT/'index.html',collect)
         b.close()
     (OUT/'javascript.json').write_text(json.dumps(data))

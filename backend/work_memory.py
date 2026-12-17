@@ -93,6 +93,9 @@ def dated_rows(c, d):
     """No live index or AI cache participates in a historical read."""
     until = d.get('knownAt') or None
     day = d.get('validOn') or None
+    # Browser toISOString() uses Z. Python 3.9 and 3.10 need a numeric offset.
+    if isinstance(until, str) and until.endswith('Z'):
+        until = until[:-1] + '+00:00'
     if until and (not isinstance(until,str) or datetime.fromisoformat(until).utcoffset() is None):
         raise ValueError('Expected an instant with UTC offset')
     if day and (not isinstance(day,str) or date.fromisoformat(day).isoformat() != day):

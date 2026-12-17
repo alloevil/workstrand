@@ -5,6 +5,7 @@ import sys
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
+subprocess.run([sys.executable, '-m', 'scripts.work_memory_docs'], cwd=root, check=True)
 subprocess.run([sys.executable, '-m', 'scripts.build'], cwd=root, check=True)
 entries = [
     '.dockerignore',
@@ -70,6 +71,7 @@ entries = [
     'docs/GUIDE.md',
     'docs/GUIDE.zh-CN.md',
     'docs/PORTABLE.md',
+    'docs/Workstrand-Review.html',
     'docs/README.zh-CN.md',
     'docs/RELEASE.md',
     'docs/UPGRADE.md',
@@ -107,6 +109,7 @@ entries = [
     'scripts/bench_agents.py',
     'scripts/bench_pi.mjs',
     'scripts/build.py',
+    'scripts/work_memory_docs.py',
     'scripts/build_demo.py',
     'scripts/evaluate_memory.mjs',
     'scripts/pilot.py',

@@ -745,6 +745,8 @@ class WorkMemory(unittest.TestCase):
             self.assertNotIn(forbidden,str(self.chat.call_args_list))
         def titles(**limits):
             return {r['title'] for r in s.dispatch('/agent',{**view,'use':False,**limits})['records']}
+        self.assertEqual(titles(knownAt='2025-04-08T11:59:59.999Z'),{self.a['title']})
+        self.assertEqual(titles(knownAt='2025-04-08T12:00:00.000Z'),{'远岚暂停','远岚更正'})
         self.assertEqual(titles(knownAt='2025-04-08T20:00:00+08:00'),{'远岚暂停','远岚更正'})
         self.assertEqual(titles(knownAt='2025-04-11T00:00:00Z'),set())
         self.assertEqual(titles(knownAt='',validOn='2025-04-06'),set())

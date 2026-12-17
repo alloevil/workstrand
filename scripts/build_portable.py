@@ -38,6 +38,7 @@ files = [
     'dist/index.html',
     # docs
     'docs/PORTABLE.md',
+    'docs/Workstrand-Review.html',
     'docs/RELEASE.md',
     'docs/images/impact-zh.png',
     'docs/versions/V10.md',
