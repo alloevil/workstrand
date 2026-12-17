@@ -94,6 +94,7 @@ def draft_assistance(browser, app, collect):
     p.locator('.entryAI .eventEvidence summary').first.click()
     expect(p.locator('.entryAI .eventEvidence mark').first).to_have_text('确定范围')
     expect(p.locator('.entryAI .eventEvidence').first).to_contain_text('讨论范围')
+    expect(p.locator('.entryAI .eventEvidence').first).to_contain_text('事项分类待核对')
     p.get_by_label('模板名称').first.fill('技术对接')
     p.get_by_label('事项分类').first.select_option('decision')
     p.get_by_label('归入项目').last.select_option('云雀')
@@ -174,6 +175,33 @@ def draft_assistance(browser, app, collect):
     p.evaluate("window.finishDraft({project:'错误',template:'retro',evidence:'稍后'})")
     expect(note).to_have_value('修改后的内容')
     expect(p.locator('.entryAI section')).to_have_count(0)
+    p.evaluate("""()=>{
+      const refs=[{id:data[0].id,quote:'确定范围'}]
+      const proof={frame:{op:'decision'},sources:[{...refs[0],project:'改正',day:today,field:'title',span:[2,6],digest:'1234567890abcdef'}]}
+      const items=[{text:'决策已人工确认',refs,proof},{text:'解读',refs}]
+      activeThread=[{items,role:'research',scope:JSON.stringify(['*','','']),q:'核对决定',steps:[],records:[],runtime:'test'}]
+      goDesk(3)
+    }""")
+    p.locator('.claimStatus summary').click()
+    expect(p.locator('.claimStatus')).to_contain_text('1234567890ab')
+    expect(p.locator('.audit.proof').last).to_contain_text('模型解读')
+    p.get_by_text('另存为 Wiki',exact=True).click()
+    expect(p.locator('#modal')).to_be_visible()
+    p.keyboard.press('Escape')
+    p.evaluate("""()=>{
+      const send=call
+      call=(path,payload)=>path==='editions'?Promise.resolve({status:'ready',pages:[{...activeThread[0],id:1,current:true,at:today}]}):send(path,payload)
+      goDesk(8,{project:'改正'})
+    }""")
+    expect(p.locator('.claimStatus summary')).to_contain_text('人工确认')
+    p.evaluate("""()=>{
+      const page={...activeThread[0],day:today,kind:'review',current:false}
+      openDialog('reports','历史报告',{reports:[page],claimLine,fusionLine})
+    }""")
+    p.locator('#modal details summary').first.click()
+    expect(p.locator('#modal')).to_contain_text('历史快照')
+    p.locator('#modal .aiText button').first.click()
+    p.keyboard.press('Escape')
     # Check the new details alongside all existing navigation actions.
     p.evaluate("""()=>{
       const doc={id:'linked-wiki',title:'归档文档',body:'示例',wiki:true,p:'云雀',day:today,time:'08:00'}

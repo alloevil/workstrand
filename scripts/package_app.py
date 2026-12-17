@@ -50,6 +50,7 @@ entries = [
     'backend/deepfusion.py',
     'backend/enhanced.py',
     'backend/fusion.py',
+    'backend/claims.py',
     'backend/intelligence.py',
     'backend/memory_engine.py',
     'backend/office.py',

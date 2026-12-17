@@ -25,6 +25,7 @@ files = [
     'backend/langextract_adapter.py',
     'backend/deepfusion.py',
     'backend/fusion.py',
+    'backend/claims.py',
     'backend/intelligence.py',
     'backend/memory_engine.py',
     'backend/owl_bridge.py',

@@ -647,5 +647,140 @@ class DraftAssistance(unittest.TestCase):
         self.assertEqual(report['lossless'],[12,12])
         self.assertLess(report['project'][0],12)
 
+class ProofCarryingClaims(unittest.TestCase):
+    def setUp(self):
+        from backend import intelligence, claims, memory_engine
+        from backend.events import work_id
+        self.intel, self.claims, self.mem = intelligence, claims, memory_engine
+        self.quote = '周三提交检测单'
+        self.ref = dict(id='a', quote=self.quote)
+        self.a = dict(id='a', title='📌 '+self.quote, body='', p='Bay', day='2024-01-01')
+        self.b = dict(self.a, id='b', title='文件已签收', day='2024-01-02')
+        self.work = dict(workId=work_id(self.a,'todo',self.quote),note='b',day=self.b['day'],state='received')
+        self.a['workStates'] = {self.quote:self.work}
+        self.entry = dict(frame=dict(op='work',state='received'),refs=[self.ref])
+        self.before = dict(frame=dict(op='before'),refs=[dict(id='a',quote=self.a['title']),dict(id='b',quote=self.b['title'])])
+
+    def test_frame_and_replay(self):
+        render = self.claims.render
+        rows = [self.a,self.b]
+        item = render(self.entry, rows, 'zh')
+        self.assertIn('已签收，待验收', item['text'])
+        self.assertIn('Bay',item['text'])
+        self.assertEqual(item['proof']['sources'][0]['span'], [3,10])
+        self.assertTrue(self.claims.matches(item,rows,'zh'))
+        for changed in [dict(item,text='已验收'),dict(item,proof=True),
+                        dict(item,proof=dict(item['proof'],version=True))]:
+            self.assertFalse(self.claims.matches(changed,rows,'zh'))
+        self.assertFalse(self.claims.matches(item,[dict(self.a,p='Else')],'zh'))
+        self.assertFalse(self.claims.matches(item,[dict(self.a,day='2025-02-30')],'zh'))
+        self.assertFalse(self.claims.matches(item,[dict(self.a,body='更正')],'zh'))
+        for stage in self.claims.STATES:
+            for predicted in self.claims.STATES:
+                row=dict(self.a,workStates={self.quote:dict(self.work,state=stage)})
+                proposal=dict(self.entry,frame=dict(op='work',state=predicted))
+                self.assertEqual(bool(render(proposal,[row],'en')),stage==predicted)
+        self.work.update(state='rescheduled',when='2024-01-15')
+        proposal=dict(self.entry,frame=dict(op='work',state='rescheduled'))
+        self.assertIn('due 2024-01-15',render(proposal,rows,'en')['text'])
+        self.work['when']='tomorrow'
+        self.assertIsNone(render(proposal,rows,'zh'))
+
+    def test_fail_closed(self):
+        render = self.claims.render
+        for patch in [dict(text='approved'),dict(proof={}),dict(frame=None),dict(refs=[]),
+                      dict(frame=dict(op='work',state='received',actor='wrong')),
+                      dict(frame=dict(op='untrusted')),dict(frame=dict(op='work',state=[])),
+                      dict(refs=[{}]),dict(refs=[dict(self.ref,id='b')]),
+                      dict(refs=[dict(self.ref,quote='[excluded]')]),
+                      dict(refs=[dict(self.ref,quote='检测单')])]:
+            self.assertIsNone(render(dict(self.entry,**patch),[self.a,self.b],'zh'))
+        for row in [dict(self.a,p=''), dict(self.a,body=self.quote), dict(self.a,workStates={}),
+                    dict(self.a,workStates={self.quote:dict(self.work,workId='other')})]:
+            self.assertIsNone(render(self.entry,[row],'zh'))
+        self.assertIsNone(render(self.entry,[self.a,self.a],'zh'))
+        self.assertIsNone(render(dict(frame=dict(op='closed'),refs=[dict(id='a',quote='aa')]),
+                                 [dict(self.a,title='aaa',closed=['aa'])],'zh'))
+        self.assertIsNone(render(dict(self.before,refs=[self.ref,self.before['refs'][1]]),[self.a,self.b],'en'))
+        self.assertIsNotNone(render(self.before,[self.a,self.b],'en'))
+        for row in [dict(self.b,p='Other'),dict(self.b,day=self.a['day']),dict(self.b,day='2023-01-01')]:
+            self.assertIsNone(render(self.before,[self.a,row],'zh'))
+        self.assertIsNone(render(dict(self.before,refs=self.before['refs'][::-1]),[self.a,self.b],'en'))
+        for op in ('closed','decision'):
+            frame=dict(frame=dict(op=op),refs=[self.ref])
+            self.assertIsNone(render(frame,[self.a],'zh'))
+            ready=dict(self.a,closed=[self.quote],workStates={},decisionStates={self.quote:'confirmed'})
+            self.assertIsNotNone(render(frame,[ready],'zh'))
+            self.assertIsNone(render(frame,[dict(ready,closed=[],decisionStates={self.quote:'withdrawn'})],'zh'))
+
+    def test_archived_frames(self):
+        from backend import deepfusion
+        from datetime import date
+        row=dict(self.a,day=date.today().isoformat(),time='09:00',closed=[self.quote])
+        row.pop('workStates')
+        raw=self.mem.wire(dict(items=[dict(frame=dict(op='closed'),refs=[self.ref])]))
+        opts=dict(AUTO_WIKI=True,AUTO_DIGEST=True,MODEL_URL='mock',MODEL_NAME='test')
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), \
+                patch.object(s,'AUTO',False), patch.object(s,'chat',return_value=raw), \
+                patch.object(s,'opt',side_effect=lambda key,default='':opts.get(key,default)):
+            s.setup()
+            s.update(dict(rev=0,rows=[row]))
+            self.intel.wiki_once(s)
+            self.intel.run_digest(s)
+            def pages():
+                return [self.intel.editions(s,'Bay')['pages'][0],self.intel.saved_reports(s,{})['reports'][0]]
+            for page in pages():
+                self.assertTrue(page['current'])
+                self.assertIn('proof',page['items'][0])
+                self.assertEqual(deepfusion.plan(page,[],'Bay')[1]['frozen'],1)
+            with s.db() as db:
+                db.execute("UPDATE editions SET payload=replace(payload,'已勾选完成','已验收')")
+                db.execute("UPDATE digests SET payload=replace(payload,'已勾选完成','已验收')")
+            self.assertFalse(any(page['current'] for page in pages()))
+
+    def test_mixed_review(self):
+        rows=[self.a,self.b]
+        free=dict(text='可能延迟',refs=[self.ref])
+        fake=dict(free,proof=dict(version=1))
+        bad=dict(self.entry,frame=dict(op='work',state='accepted'))
+        with patch.object(s,'chat',return_value='{"verdicts":[{"index":0,"verdict":"supported"}]}') as chat:
+            raw=self.mem.wire(dict(items=[self.entry,bad,self.before]))
+            result=self.intel.review(s,raw,rows)
+            chat.assert_not_called()
+            self.assertEqual(result['omitted'],1)
+            raw=self.mem.wire(dict(items=[self.entry,free,bad,self.before,fake]))
+            result=self.intel.review(s,raw,rows)
+            self.assertEqual(json.loads(chat.call_args.args[1])['claims'],[dict(free,index=0)])
+            self.assertEqual(result['omitted'],2)
+            self.assertEqual(result['items'][1],free)
+            self.assertEqual([i['proof']['frame']['op'] for i in result['items'] if 'proof' in i],['work','before'])
+
+    def test_projection_and_cache(self):
+        rows=[dict(id=str(i),title='记录',body=text,p='Bay',day=f'2024-01-0{i+1}',taskMode='legacy')
+              for i,text in enumerate(['明天提交报告。','报告延期至周五。','报告已提交。'])]
+        frame=dict(frame=dict(op='work',state='rescheduled'),refs=[dict(id='0',quote='明天提交报告')])
+        raw=self.mem.wire(dict(items=[frame]))
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), \
+                patch.object(s,'AUTO',False),patch.object(s,'chat',return_value=raw) as chat:
+            s.setup()
+            s.update(dict(rows=rows,rev=0))
+            def run(ids):
+                return self.intel.summarize(s,list(self.mem.projected(ids).values()),'knowledge','Bay','zh',True)
+            first=run(rows[:2])
+            self.assertEqual(first,run(rows[:2]))
+            self.assertIn('2024-01-05',first['items'][0]['text'])
+            self.assertIn(self.claims.RULES,chat.call_args.args[0])
+            self.assertEqual(chat.call_count,1)
+            with s.db() as db:
+                db.execute("UPDATE fragments SET payload=replace(payload,'已改期','已验收')")
+            self.assertEqual(run(rows[:2])['omitted'],1)
+            self.assertEqual(run(rows)['items'],[])
+            with patch.object(s,'opt',side_effect=lambda key,default='':{'MODEL_NAME':'test','MODEL_URL':'mock'}.get(key,default)):
+                ask=dict(q='报告',project='Bay',use=True,rev=1)
+                self.assertFalse(self.intel.agent(s,ask)['items'])
+                limited=self.intel.agent(s,dict(ask,end='2024-01-02'))
+                self.assertIn('proof',limited['items'][0])
+
+
 if __name__=='__main__':
     unittest.main()

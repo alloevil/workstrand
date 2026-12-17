@@ -66,7 +66,9 @@ function EventEvidence({item,t}:{item:Part,t:(zh:string,en:string)=>string}){
   <summary>{t(kinds[e.type],e.type)} · {t(stages[e.stage],e.stage)} · {t('查看原文位置','Show source')}</summary>
   {e.span&&<p>{item.raw.slice(0,e.span[0])}<mark>{item.raw.slice(...e.span)}</mark>{item.raw.slice(e.span[1])}</p>}
   {e.fields.map(field=><div key={field.name}>{field.name} · <mark>{item.raw.slice(...field.span)}</mark>
-   {field.value!==item.fields[field.name]&&<small>　{t('模型建议值','Suggested value')}　{field.value}</small>}</div>)}
+   {field.value!==item.fields[field.name]&&<small>　{t('模型建议值 · 待核对','Suggested value · unverified')}　{field.value}</small>}</div>)}
+  {e.facts.map((span,i)=><div key={i}>{t('事项分类待核对','Check classification')} · <mark>{item.raw.slice(...span)}</mark></div>)}
+  <small>{t('仅核对了引文位置，事件和阶段仍需确认。','Only the excerpts are matched. Check the event and stage.')}</small>
  </details>
 }
 

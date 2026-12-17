@@ -161,3 +161,9 @@ python -m tests.extraction_eval --replay dist/journal-evaluations/comparison
 | `original_e2e`, `agenda_decisions` | Number passing all original checks out of 12, and cases where the corresponding scheduled meeting acquired a decision. Inspect rejected outputs alongside this list. |
 
 A small comparison can reveal concrete regressions. It cannot establish the 95% target for the full template suite. Keep the original 112-draft replay separate because its saved answers lack the new event fields.
+
+## Record-bound claims
+
+Run `python -m unittest tests.test_desk.ProofCarryingClaims` without credentials. The tests cross each of the 14 supported work states with all 14 proposed states. All 14 matching combinations must pass and all 182 mismatches must fail. The suite also checks dates, projects, swapped references, repeated quotes, spoofed verification fields, modified fragments, historical reports, filtered evidence and mixed structured and free-form responses.
+
+The 36-draft comparison only tests journal extraction. It does not measure how often a live model chooses a claim frame. The separate `tests.claim_eval` suite still measures review of free-form prose. Neither result estimates the truth of the underlying records.

@@ -1,5 +1,6 @@
 import {Impact} from './Impact'
 import {Owl,Deep} from './Advanced'
+import {ClaimStatus} from './Dialogs'
 export {dialog} from './Dialogs'
 import {Shell,Home,History,Report} from './Journal'
 import {flushSync} from 'react-dom'
@@ -46,8 +47,8 @@ function workspace(w:Host){
  function Blank(){
   return <div className="starter"><h3>{t('从第一条记录开始','Start your journal')}</h3><p>{t('写下项目进展，或先用示例了解决策与来源。','Log progress or explore the demo workspace.')}</p><button className="primary" onClick={w.quickNote}>{t('写记录','New entry')}</button> <button onClick={w.switchWorkspace}>{t('体验示例','Try demo')}</button></div>
  }
- function Evidence({items,sources}:{items:Claim[],sources?:Record<string,{day:string,title:string,version:number}>}){
-  return <>{items.map((a,i)=><div key={i} className="audit proof"><strong>{a.conflict&&<span className="receiptLabel pending">{t('疑似冲突','Possible conflict')} #{a.conflict}</span>} {a.text}</strong>
+ function Evidence({items,sources,historical}:{items:Claim[],historical?:boolean,sources?:Record<string,{day:string,title:string,version:number}>}){
+  return <>{items.map((a,i)=><div key={i} className="audit proof"><ClaimStatus claim={a} t={t} historical={historical}/><strong>{a.conflict&&<span className="receiptLabel pending">{t('疑似冲突','Possible conflict')} #{a.conflict}</span>} {a.text}</strong>
    {a.variants&&<details><summary>{t('同义候选 · 查看原结论','Possible equivalents · review claims')} ({a.variants.length})</summary>{a.variants.map((v,n)=><p key={n}>{v.text} · {v.refs.map(r=>'#'+r.id).join(' ')}</p>)}</details>}{a.refs.map((r,j)=><button className="cite" disabled={!byId.has(r.id)} key={j} onClick={()=>w.source(r.id)}><small>{sources?.[r.id]?sources[r.id].day+' · '+sources[r.id].title+' · v'+sources[r.id].version+' · #'+r.id:byId.get(r.id)?.day||'#'+r.id} {byId.has(r.id)?'↗':''}</small>“{r.quote}”</button>)}</div>)}</>
  }
  function Header({title,hint,children}:{title:string,hint:string,children?:React.ReactNode}){
@@ -417,7 +418,7 @@ function workspace(w:Host){
    <p>#{prev.id} · {prev.items[r.before].text}</p><p>#{item.id} · {item.items[r.after].text}</p></div>)}
    {editionLines(item).filter((a:Claim)=>!editionLines(prev).some((b:Claim)=>b.text===a.text)).map((a:Claim,n:number)=><p key={n}>＋ {a.text}</p>)}
    {editionLines(prev).filter((a:Claim)=>!editionLines(item).some((b:Claim)=>b.text===a.text)).map((a:Claim,n:number)=><p key={n}>− {a.text}</p>)}</details>}
-  <p className="sub">{w.fusionLine(item.fusion)}</p>{item.items.map((a:Claim,j:number)=>a.variants&&!a.conflict?<GroupReview key={item.id+'-'+j} item={item} a={a} slot={j} p={p} update={set}/>:<Evidence key={j} items={[a]} sources={item.sources}/>)}
+  <p className="sub">{w.fusionLine(item.fusion)}</p>{item.items.map((a:Claim,j:number)=>a.variants&&!a.conflict?<GroupReview key={item.id+'-'+j} item={item} a={a} slot={j} p={p} update={set}/>:<Evidence key={j} items={[a]} sources={item.sources} historical={!item.current}/>)}
   <button className="line" onClick={()=>w.draft(name(p)+' · #'+item.id,editionLines(item).map((a:Claim)=>w.claimLine(a)+'\n'+a.refs.map(r=>'#'+r.id+' '+r.quote).join('\n')).join('\n\n'),p)}>{t('另存为手写 Wiki','Copy to a Wiki document')}</button></>}</div>
  }
  function Network({notes,p}:{notes:Note[],p:string}){
@@ -541,7 +542,7 @@ function workspace(w:Host){
   <div className="bar">{r.steps.map((s,i)=><span className="origin" key={i}>{i+1} · {s.tool} · {s.count}</span>)}</div>
   {r.fallback&&<p>{t('部分能力不可用，已回退。','A fallback was used.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}
-  {!!r.items.length&&<><p className="origin model">{t('AI 草稿 · 引文命中，结论待核对','AI draft · quotes matched, verify conclusions')}</p><Evidence items={r.items}/><button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0])}>{t('另存为 Wiki','Save to Wiki')}</button></>}
+  {!!r.items.length&&<><Evidence items={r.items}/><button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0])}>{t('另存为 Wiki','Save to Wiki')}</button></>}
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}
   <details open={!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
   {r.records.map(x=><button key={x.id} className="cite" onClick={()=>w.source(x.id)}><small>{x.day} · {name(x.p)}</small>{x.title} {x.body.slice(0,150)}</button>)}</details></div>)}</div></div>

@@ -69,6 +69,12 @@ The React editor preserves your text. Local rules recognize explicit markers suc
 
 The default service needs only the Python standard library. You can [switch to Google LangExtract or the original classifier](docs/ARCHITECTURE.md#journal-extraction) and [compare all three on the same fictional drafts](docs/EVALUATION.md#compare-journal-extractors).
 
+## Which claims have been checked?
+
+In Agent answers, summaries and AI editions, **Checked against records** means Workstrand built a statement from structured records within the selected scope. The model can cite an item and propose a status. The local verifier rejects a claim of acceptance when the item was only received. Expand a checked statement to see its record, source position and snapshot fingerprint.
+
+Free-form conclusions remain marked for review. A matching quote in a draft only establishes where the words came from. [Claim verification and limits](docs/ARCHITECTURE.md#claim-verification) · [Offline checks](docs/EVALUATION.md#record-bound-claims)
+
 ## Where your notes live
 
 The preview uses browser storage. Clearing it can erase entries. The personal server listens on loopback and stores notes in `data/desk.sqlite3`. **The two workspaces do not sync.** To migrate, choose **Data → Back up JSON** in the original workspace. Back up the destination before restoring, because restore replaces its data.

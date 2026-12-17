@@ -71,6 +71,33 @@ Both structured paths use [the same checks](../backend/entry.py). Up to 12 segme
 
 Each accepted item retains literal fields and facts. The optional `event` object stores type, stage, evidence span, field spans with suggested values and fact spans in order. All offsets are half-open UTF-16 intervals relative to that item's `raw` string, including leading whitespace. Repeated quotes need a one-based occurrence. [Saving](../src/bridge.js) preserves the evidence and drops stale event metadata after text or field edits. [Validation](../src/ontology.js) checks that the saved spans reproduce the quotes. Exact matches cannot establish whether the stage or interpretation is correct. See [evaluation and replay](EVALUATION.md#compare-journal-extractors).
 
+## 声明级验证
+
+Workstrand 借鉴 [Proof-Carrying Claims](https://arxiv.org/abs/2612.18116) 的受限声明结构和确定性渲染方法。[验证器](../backend/claims.py)只对下表四种关系给出核验标记。模型提出结构与引用，不能为结构化声明填写结论、项目、期限或核验标记。
+
+| 操作 | 证据与约束 |
+| --- | --- |
+| `work` | 逐字引用 `workStates` 中的完整事项。核对事项标识、状态、日期，从记录取回状态更新来源与有效期限。签收、验收通过和验收退回各自独立。 |
+| `closed` | 引文必须在完成列表中，且没有另行记录的事项状态。仅陈述记录中已有完成标记。 |
+| `decision` | `decisionStates` 的对应原句必须标为人工确认。已撤回、失效或缺少支撑记录的决定无法通过。 |
+| `before` | 两条不同记录属于同一项目，各引用一整行，第一条记录的日期必须更早。只比较记录日期，不推断事件发生时间或因果。 |
+
+同一条记录在输入批次内必须唯一，引文在标题与正文内也必须唯一。引用的原文、项目、日期和位置可供复核。事项状态仅对所选范围内的投影成立。例如仅查询截至周三的日志，会排除周四的验收记录。任何提取错误、错误录入或范围选择错误仍可能影响结论。快照摘要用于检测变化，不提供签名认证。
+
+## Claim verification
+
+For Agent answers and summaries, [intelligence.py](../backend/intelligence.py) accepts a restricted item inside the usual `items` array.
+
+```json
+{"frame":{"op":"work","state":"received"},"refs":[{"id":"a","quote":"Deliver the checklist"}]}
+```
+
+The trusted input is the scoped projection exposed to the generator. The [renderer](../backend/claims.py) checks the exact grammar, resolves unambiguous citations, validates the requested relation and fills all factual slots from records. A `work` frame binds to a projected work ID and its status. The other operations take no state argument. They report a completion mark (`closed`), a confirmed decision (`decision`) or strictly ordered record dates in one project (`before`). The latter needs two references in chronological order. Unsupported frames are omitted without a prose fallback.
+
+Proofs carry the frame, record identity, half-open UTF-16 offsets relative to the cited title or body, and a SHA-256 digest of the projected input row. The renderer uses Chinese or English. It makes no model call. Cached claims are reconstructed and compared before reuse. Current AI editions and reports are checked again on read. Historical pages lose their current badge. Grouping cannot merge a checked frame with generated prose.
+
+Free-form items retain the separate model review. They never receive the deterministic badge. Journal highlights establish literal alignment only. A copied Wiki document is ordinary editable text. This adaptation of [Proof-Carrying Claims](https://arxiv.org/abs/2612.18116) does not verify the real-world accuracy of the records, completeness of retrieval or the correctness of the underlying event projection.
+
 ## 数据契约
 
 应用数据以记录为单位保存。核心对象和关系由工作记录派生，导出的版本标识为 workstrand/1。src/workspace.js 的 graph 函数输出 objects 和 relations 两个数组。
