@@ -1,8 +1,9 @@
 """Offline concept hints. Only the public vocabulary is compiled, never user text."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import re
 
 from .terminology import TERMS, normal
+from .work_terms import CONCEPTS
 
 
 def _words(text):
@@ -34,6 +35,7 @@ def _forms(words, role):
 _OF = ('of', '')
 _LINKS = 'the a an is are was were has have had been being be 的 已 了 正在 已经 进行 发生 出现'.split()
 _BREAKS = set('and or but while versus 和 与 及 而 或 但'.split())
+_CLAUSES = re.compile(r'[。！？!?;；\r\n\u2028\u2029]|\.(?=\s|$)')
 
 
 def _order(keys):
@@ -47,7 +49,7 @@ def _order(keys):
 
 
 class Lexicon:
-    def __init__(self, concepts):
+    def __init__(self, concepts, *, extra=None):
         self.index = defaultdict(dict)
         inferred = defaultdict(set)
         for role, groups in concepts.items():
@@ -64,6 +66,10 @@ class Lexicon:
         for link in _LINKS:
             form = tuple(_words(link))
             self.index[form[0]].setdefault(form, set())
+        # Supplemental spellings are exact, with no automatic inflections.
+        self.extra = extra or {}
+        for form, owner in self.extra.items():
+            self.index[form[0]][form] = {owner}
         self.lengths = {k: sorted({len(v) for v in forms}, reverse=True)
                         for k, forms in self.index.items()}
 
@@ -104,6 +110,15 @@ class Lexicon:
         target = _order(keys)
         if not target or None in target or all(k[0] == 'literal' for k in target):
             return []
+        if self.extra:
+            if not any(key in self.extra.values() for key in target):
+                return []
+            # A complete model identifier (including a masked project name)
+            # can qualify a concept. Unknown words cannot do so by themselves.
+            count = sum(role != 'literal' or bool(re.fullmatch(r'[a-z]+-?\d+[a-z0-9_-]*', value))
+                        for role, value in target)
+            if count < 2:
+                return []
         variants = {target}
         if len(target) > 1 and sum(k[0] == 'action' for k in target) == 1:
             if target[0][0] == 'action':
@@ -112,8 +127,20 @@ class Lexicon:
                 variants.add(target[-1:] + target[:-1])
         starts = set(target)
         def quality(text):
-            parts = list(self._scan(text))
             best = 0
+            if self.extra:
+                # A supplemental match must exhaust one short clause. Never
+                # lift a phrase out of a longer identifier or noun phrase.
+                for clause in _CLAUSES.split(text):
+                    clause = clause.strip()
+                    if not clause or len(clause) > 80:
+                        continue
+                    parts = list(self._scan(clause))
+                    order = _order(tuple(k for k, _ in parts))
+                    if order in variants and any(form in self.extra for _, form in parsed + parts):
+                        best = max(best, 2 if order == target else 1)
+                return best
+            parts = list(self._scan(text))
             for i, (key, _) in enumerate(parts):
                 if key not in starts:
                     continue
@@ -141,13 +168,16 @@ class Lexicon:
         return [key for _, _, key in sorted(hits, reverse=True)]
 
 
+def _role(domain):
+    return ('action' if domain in ('state','condition','communication') else
+            'attribute' if domain in ('medium','measurement') else 'object')
+
+
 def _public_terms():
-    from .work_terms import CONCEPTS
     groups = {role: list(values) for role, values in CONCEPTS.items()}
     known = {normal(term) for values in groups.values() for group in values for term in group}
     for domain, values in TERMS.items():
-        role = ('action' if domain in ('state','condition','communication') else
-                'attribute' if domain in ('medium','measurement') else 'object')
+        role = _role(domain)
         for value in values:
             group = value.split('|')
             if known.isdisjoint(group):
@@ -156,4 +186,40 @@ def _public_terms():
     return groups
 
 
-candidates = Lexicon(_public_terms()).candidates
+def _overlap(concepts, terms, primary):
+    """Join only on explicit bilingual anchors in the original vocabulary."""
+    native = defaultdict(set)
+    for role, groups in concepts.items():
+        for i, group in enumerate(groups):
+            for word in group:
+                native[tuple(_words(word))].add((role, i))
+    sources = [(_role(domain), {tuple(_words(word)) for word in group.split('|')})
+               for domain, groups in terms.items() for group in groups]
+    counts = Counter(form for _, forms in sources for form in forms)
+    extra = {}
+    for role, forms in sources:
+        anchors = forms.intersection(native)
+        if not (any(re.fullmatch(r'[\u3400-\u9fff]+', ''.join(f)) for f in anchors)
+                and any(re.fullmatch('[a-z]+', ''.join(f)) for f in anchors)):
+            continue
+        owners = {owner for form in anchors for owner in native[form]}
+        if len(owners) != 1:
+            continue
+        owner, = owners
+        if owner[0] != role:
+            continue
+        for form in forms - anchors:
+            if (len(''.join(form)) > 1 and counts[form] == 1
+                    and form not in primary.index.get(form[0], {})):
+                extra[form] = owner
+    return extra
+
+
+_groups = _public_terms()
+_primary = Lexicon(_groups)
+_secondary = Lexicon(_groups, extra=_overlap(CONCEPTS, TERMS, _primary))
+
+
+def candidates(query, visible, *, supplemental=True):
+    hits = _primary.candidates(query, visible)
+    return hits if hits or not supplemental else _secondary.candidates(query, visible)
