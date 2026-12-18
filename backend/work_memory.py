@@ -554,8 +554,8 @@ class EvidenceSession:
         if local_terms and not ranks:
             # Choose the index before filtering. Removing a primary hit first
             # would incorrectly authorize a second search for weaker spellings.
-            raw = lexicon.candidates(query, {v['id']:v for v in eligible()})
             protected = self._protected_ids()
+            raw = lexicon.candidates(query, {v['id']:v for v in eligible()}, protected=protected)
             kept = [k for k in raw if k not in protected]
             for i,key in enumerate(kept,1):
                 ranks[key] = {'glossary':i}

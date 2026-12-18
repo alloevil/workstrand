@@ -75,12 +75,76 @@ class Composition(TestCase):
         self.assertEqual(self.hits('probe calibration', 'probe calibration', '探头校准', '校正探针'),
                          ['0', '1', '2'])
 
+    def test_keep_a_denial_and_a_whole_statement_without_crossing_scores(self):
+        self.assertEqual(self.hits('calibrate probe', '尚未校准探头。', '校准探头？', '已校准探头。', '请勿校准探头',
+                                   'calibrate probe.', 'do not calibrate probe'),
+                         ['4', '5', '0', '2', '3', '1'])
+        self.assertEqual(self.hits('calibrate probe', '已校准探头', '校准探头？', '校准探头', '请勿校准探头'),
+                         ['2', '3', '1', '0'])
+
+    def test_mentions_and_titles_cannot_supply_a_complete_body(self):
+        mentions = ['校准探头？', '如果获准，校准探头', '不要校准探头', '请勿校准探头', '正在校准探头',
+                    '进行校准探头', '再次校准探头', '校准探头。仅为演练。', '校准探头。。', '校准探头[excluded]',
+                    '校准探头和托盘', '校准探头' + ' ' * 81, '校准探头\n']
+        rows = {str(i): dict(note(str(i)), title='', body=text) for i, text in enumerate(mentions)}
+        rows['title'] = dict(note('title'), title='校准探头', body='本项未执行')
+        rows['split'] = dict(note('split'), title='校准', body='探头')
+        rows['a'] = dict(note('a'), title='校准探头。', body='', day='2026-04-06')
+        self.assertEqual(self.lex.candidates('calibrate probe', rows),
+                         ['a', *sorted(set(rows) - {'a', 'split'}, reverse=True)])
+        self.assertEqual(self.hits('校准探头', 'did not calibrate the probe.', 'do not calibrate the probe',
+                                   'calibrated the probe again', 'being calibrated the probe', 'calibrate probe?'),
+                         ['0', '4', '3', '2', '1'])
+        self.assertEqual(self.hits('正在校准探头', 'calibrated the probe.', 'calibrating the probe now'),
+                         ['1', '0'])
+
     def test_title_matches_once_even_when_body_also_matches(self):
         rows = {'a': dict(note('a'), title='校正探头', body=''),
                 'b': dict(note('b'), title='校正探头', body='探针校准')}
         found = self.lex.candidates('calibrate probe', rows)
         self.assertCountEqual(found, ['a', 'b'])
         self.assertEqual(self.lex.candidates('calibrate probe', dict(reversed(list(rows.items())))), found)
+
+    def test_derived_progressives_and_single_concepts_keep_prior_order(self):
+        self.assertEqual(self.hits('校准探头', 'calibrated the probe', 'calibrating the probe',
+                                   'was calibrating the probe', 'is calibrating the probe',
+                                   'has been calibrating the probe', 'calibrate the probe?'),
+                         ['0', '5', '4', '3', '2', '1'])
+        self.assertEqual(self.hits('calibrating probe', '校准探头。', '校准探头？'), ['1', '0'])
+        self.assertEqual(self.hits('calibrate', '校准。', '校准？'), ['1', '0'])
+        # An explicitly registered surface ending in -ing remains eligible.
+        self.assertEqual(self.hits('清洗探头', 'washing probes', 'wash probe?'), ['0', '1'])
+        self.assertEqual(self.hits('复制工单', 'copies work orders', 'copy work order?'), ['0', '1'])
+
+    def test_only_positioned_connectors_and_factual_denials_break_ties(self):
+        self.assertEqual(self.hits('探头校准', 'the probe was calibrated', 'is the probe calibrated',
+                                   'probe was was calibrated', 'the the probe calibrated', 'probe calibration?'),
+                         ['0', '4', '3', '2', '1'])
+        self.assertEqual(self.hits('calibrate probe', '已校准了探头', '校准探头的', '了校准探头',
+                                   '校准已探头', '已已校准探头', '校准探头？'), ['0', '5', '4', '3', '2', '1'])
+        self.assertEqual(self.hits('probe calibration', '探头的校准', '探头校准？'), ['0', '1'])
+        self.assertEqual(self.hits('探头校准', 'calibration of the probe', 'probe calibration?'), ['0', '1'])
+        self.assertEqual(self.hits('calibrate probe', '校准探头', '仍未校准探头', '请勿校准探头'), ['1', '0', '2'])
+        for denial in ("didn't calibrate the probe", 'didn’t calibrate the probe', 'never calibrated the probe'):
+            with self.subTest(denial=denial):
+                self.assertEqual(self.hits('校准探头', 'calibrated the probe', denial, 'do not calibrate the probe'),
+                                 ['1', '0', '2'])
+
+    def test_english_negative_statements_are_stricter_than_counterevidence(self):
+        target = tuple(k for k, _ in self.lex._scan('wash probe'))
+        for text in ('Did not wash the probe', "Didn't wash the probe", 'Never washed the probe',
+                     'Not yet washed the probe'):
+            self.assertTrue(self.lex._whole(text, target), text)
+        for text in ('Never wash the probe', 'Has not washing probes', 'Had not washing probes',
+                     'Not yet washing probes', 'Is not washing probes', 'Did not washing probes',
+                     'Did not washed the probe', 'Never washing probes', 'Not yet wash the probe'):
+            self.assertFalse(self.lex._whole(text, target), text)
+        for prefix in ('Has not', 'Is not', 'Are not', 'Was not'):
+            self.assertFalse(self.lex._whole(prefix + ' the probe washed', target[::-1]))
+        self.assertEqual(self.hits('清洗探头', 'washed probes', 'never wash probes', 'do not wash probes',
+                                   "don't wash probes", 'please do not wash probes'), ['0', '4', '3', '2', '1'])
+        self.assertEqual(self.hits('清洗探头', 'never washed probes', 'wash probes?', 'have never washed probes'),
+                         ['0', '2', '1'])
 
     def test_no_splicing_across_boundaries(self):
         rows = ['探头' + boundary + '校准' for boundary in
@@ -177,6 +241,11 @@ class AnchoredOverlap(TestCase):
         with patch.object(lexicon._secondary, 'candidates', side_effect=AssertionError('unnecessary fallback')):
             self.assertEqual(lexicon.candidates('sensor calibration', rows), ['n'])
 
+    def test_secondary_preserves_its_existing_order(self):
+        rows = {'a': dict(note('a'), body='Calibrate variable frequency drive.'),
+                'b': dict(note('b'), body='Calibrate variable frequency drive?')}
+        self.assertEqual(lexicon.candidates('标定变频器', rows), ['b', 'a'])
+
 
 class GlossarySearch(TestCase):
     query, phrase = 'cancellation of purchase order', '撤销采购单'
@@ -199,6 +268,37 @@ class GlossarySearch(TestCase):
 
     def lookup(self, **bounds):
         return self.read('memory.search', dict(query=self.query), **bounds)
+
+    def test_whole_statement_or_denial_survives_newer_mentions(self):
+        for query, originals, mentions in [
+            ('print invoice', ['已打印发票。', '尚未打印发票。'],
+             ['打印发票？', '请勿打印发票。', '如批准，打印发票。', '正在打印发票。', '再次打印发票。', '打印发票仅为演练。']),
+            ('归档会议纪要', ['Archived the meeting minutes.', 'Did not archive meeting minutes.'],
+             ['Archive meeting minutes?', 'Do not archive meeting minutes.', 'If approved, archive meeting minutes.',
+              'Archive meeting minutes again.', 'Archive meeting minutes. Exercise only.', 'Please archive meeting minutes.']),
+        ]:
+            for original in originals:
+                self.save([dict(note(), day='2026-04-05', body=original),
+                           *[dict(note(str(i)), body=text) for i, text in enumerate(mentions)]])
+                for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+                    with self.subTest(original=original, bounds=bounds):
+                        result = tools.Reader(self.session(**bounds)).respond('look_up', dict(query=query))
+                        self.assertEqual([r['id'] for r in result['records']], ['n', '5', '4', '3', '2', '1'])
+                        hit = result['records'][0]
+                        self.assertEqual((hit['body'], hit['ranks']), (original, {'glossary': 1}))
+                        self.assertIn('caution', result)
+
+    def test_explicit_action_names_do_not_make_english_progressives_whole(self):
+        for query, whole, others in [
+            ('打印发票', 'Printing invoices', ['Was printing invoices', 'Is printing invoices',
+                                             'Has been printing invoices', 'Are printing invoices']),
+            ('发票打印', 'Invoice was printed', ['Invoice is printing']),
+            ('发票已批准', 'The invoice was approved', ['Is the invoice approved']),
+        ]:
+            with self.subTest(query=query):
+                rows = {str(i): dict(note(str(i)), title='', body=body)
+                        for i, body in enumerate([whole, *others])}
+                self.assertEqual(lexicon.candidates(query, rows), ['0', *sorted(set(rows) - {'0'}, reverse=True)])
 
     def test_filtered_glossary_preserves_sources_and_suppresses_context(self):
         self.save([dict(note('z'), body='上传附件。'), dict(note('b'), body='上载附件。'),
@@ -224,6 +324,64 @@ class GlossarySearch(TestCase):
                         self.assertNotIn('near', s.used)
                         # A later unrelated lookup can still offer context.
                         self.assertIn('contextRecords', reader.respond('look_up', dict(query='unrelated')))
+
+    def test_protected_fields_consume_neither_promotion(self):
+        self.save([dict(note('z'), title='首条', body='已打印发票。'),
+                   dict(note('y'), body='正在打印发票。'), dict(note('x'), body='仍未打印发票。'),
+                   dict(note('w'), body='打印发票。'), dict(note('zz'), title='首条', body='未打印发票。'),
+                   dict(note('near'), body='旁边记录')])
+        query = 'print invoice'
+        for bounds in ({}, dict(knownAt=stamp(8), validOn='2026-04-08')):
+            with self.subTest(bounds=bounds):
+                s = self.session(**bounds)
+                prior = s.lookup('首条')
+                packet = tools.Reader(s).respond('look_up', dict(query=query))
+                self.assertEqual([(r['id'], r['ranks']) for r in packet['records']],
+                                 [('x', {'glossary': 1}), ('w', {'glossary': 2}), ('y', {'glossary': 3})])
+                self.assertEqual(lexicon.candidates(query, s.visible, protected={'z','zz'}), ['x', 'w', 'zz', 'z', 'y'])
+                self.assertNotIn('contextRecords', packet)
+                self.assertNotIn('contextSources', s.audit[-1])
+                s.seed(query, 'decision', False)
+                self.assertIn(work_memory.FILTERED_GLOSSARY, s.steps[-1]['tool'])
+                self.assertNotIn('recent', str(s.steps))
+                self.assertEqual([s.used[r['id']] for r in prior], prior)
+                self.assertNotIn('near', s.used)
+
+    def test_possible_counterevidence_and_older_statement_both_survive_limit(self):
+        for query, original, denial, mention in [
+            ('print invoice', '已打印发票。', '并没有打印发票。', '打印发票？'),
+            ('print invoice', '已打印发票。', '还没有打印发票。', '正在打印发票。'),
+            ('打印发票', 'Printed the invoice.', 'Have never printed the invoice.', 'Print invoice?'),
+            ('打印发票', 'Printed invoices.', 'No printed invoices.', 'Please print invoices.'),
+        ]:
+            self.save([dict(note('a'), body=original, day='2026-04-05'), dict(note('b'), body=denial),
+                       *[dict(note(k), body=mention) for k in 'cdefgh']])
+            for bounds in ({}, dict(knownAt=stamp(8), validOn='2026-04-08')):
+                with self.subTest(denial=denial, bounds=bounds):
+                    s = self.session(**bounds)
+                    packet = tools.Reader(s).respond('look_up', dict(query=query))
+                    self.assertEqual([r['id'] for r in packet['records']], list('bahgfe'))
+                    self.assertEqual([r['body'] for r in packet['records'][:2]], [denial, original])
+                    self.assertTrue(all(work_memory.navigation_only(r) for r in packet['records']))
+                    self.assertIn('caution', packet)
+                    self.assertNotIn('contextRecords', packet)
+                    self.assertNotIn('recent', str(s.steps))
+
+    def test_complete_denial_beats_weak_or_unrelated_negation(self):
+        for query, denial, statement, weak, unrelated, mention in [
+            ('print invoice', '尚未打印发票。', '已打印发票。', '还没有打印发票。', '打印发票。明天不开会。', '打印发票？'),
+            ('打印发票', 'Did not print invoices.', 'Printed invoices.', 'No printed invoices.',
+             'Print invoices, no rush.', 'Print invoices?'),
+        ]:
+            self.save([dict(note(k), body=text) for k, text in zip(
+                'abcdefgh', [denial, mention, mention, mention, statement, weak, unrelated, mention])])
+            for bounds in ({}, dict(knownAt=stamp(8), validOn='2026-04-08')):
+                for ids, expected in [('abcdefgh', 'aehgfd'), ('bcdefgh', 'fehgdc'), ('bcdegh', 'ehgdcb')]:
+                    with self.subTest(query=query, bounds=bounds, ids=ids):
+                        s = self.session(ids=list(ids), **bounds)
+                        packet = tools.Reader(s).respond('look_up', dict(query=query))
+                        self.assertEqual([r['id'] for r in packet['records']], list(expected))
+                        self.assertIn('caution', packet)
 
     def test_filtered_glossary_never_retries_supplements_or_seeds_other_records(self):
         self.save([dict(note(), title='首条', body='校准变频器。'),
