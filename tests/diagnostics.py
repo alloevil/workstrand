@@ -122,7 +122,7 @@ def run(root,label,tags,interpreter,broker):
     folder=root/label
     folder.mkdir(exist_ok=False)
     paths=[Path('backend')/n for n in ('claims.py','tools.py','runtime_agent.py','intelligence.py',
-           'facts.py','terminology.py','work_memory.py','memory_engine.py')]+[Path('tests/core_eval.py'),Path(__file__)]
+           'facts.py','terminology.py','lexicon.py','work_terms.py','work_memory.py','memory_engine.py')]+[Path('tests/core_eval.py'),Path(__file__)]
     hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     (folder/'versions.json').write_text(json.dumps(hashes,indent=2),encoding='utf8')
     with environment(broker,interpreter):

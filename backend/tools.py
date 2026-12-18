@@ -22,7 +22,7 @@ PROPOSALS = {
 TOOLS = {
     **PROPOSALS,
     'evidence.verify': ('evidence_verify', dict(id=TEXT,quote=QUOTE), 'Locate a unique verbatim span. Does not verify meaning.'),
-    'memory.search': ('look_up', 'query', 'Search scoped originals by short keywords or local technical terms. Related leads are not confirmations. Check original wording, status and date. Retry with a synonym only if budget remains. Use the returned citation object.'),
+    'memory.search': ('look_up', 'query', 'Search scoped originals by short keywords or local technical terms. Related and glossary leads are for navigation only. Check original wording, status and date. Retry with a synonym only if budget remains. Use the returned citation object.'),
     'evidence.get': ('open_record', 'id', 'Expand one visible original by exact record ID when an excerpt is truncated. A missing or out-of-scope ID returns empty.'),
     'task.list': ('tasks', '', 'Inspect personal work and external waits. Read workStates and closed. Received does not mean accepted.'),
     'wiki.sources': ('wiki', 'query', 'Locate original journal sources for a topic. Wiki pages are leads only. Cite an original, never a generated summary.'),
@@ -152,7 +152,8 @@ class Reader:
                 or not 1 <= len(session.visible) <= 6):
             return []
         rows = [r for k,r in session.visible.items() if k not in session.used
-                and r.get('p') == session.scope.project and not session.notes[k].get('wiki')]
+                and r.get('p') == session.scope.project and r['day'] <= session.when
+                and not session.notes[k].get('wiki')]
         if not rows or len(mem.wire(rows)) > 6000:
             return []
         self.context_sent = True
@@ -179,6 +180,9 @@ class Reader:
             result = packet(name, value, self.remaining)
             if name=='look_up' and any('related' in r.get('ranks',{}) for r in result['records']):
                 result['caution']='Related leads are background only. Do not infer the requested event.'
+            if any('glossary' in r.get('ranks',{}) for r in result['records']):
+                result['caution']=('Glossary leads are for navigation only. Quote the complete original body '
+                                   '(title if empty) verbatim as both text and evidence. Never infer an outcome.')
             extras = self._context(name)
             if extras:
                 result['contextRecords'] = extras

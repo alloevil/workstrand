@@ -5,7 +5,7 @@ import json
 import threading
 from typing import FrozenSet, Optional
 
-from . import memory_engine as mem, facts, terminology
+from . import memory_engine as mem, facts, lexicon, terminology
 from .task_judgment import response
 
 
@@ -457,7 +457,8 @@ class EvidenceSession:
         when = self.when
         linked = facts.related(self.readable, query, when)
         # Match projected text only. Never consult current project glossaries on replay.
-        if str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off'):
+        local_terms = str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off')
+        if local_terms:
             channels,compound=terminology.candidates(query,self.visible)
             if compound:
                 # A single common component (e.g. customer) cannot seed the graph.
@@ -496,6 +497,15 @@ class EvidenceSession:
             for i,k in enumerate(dict.fromkeys(keys),1):
                 if k in self.visible:
                     ranks.setdefault(k,{})[channel]=i
+        # Weak glossary leads may fill an empty search only. They cannot seed
+        # parent expansion or change any lexical, entity, alias or graph result.
+        if local_terms and not ranks:
+            eligible = {k:v for k,v in self.visible.items()
+                        if not self.notes[k].get('wiki') and v['day'] <= when}
+            for i,key in enumerate(lexicon.candidates(query, eligible),1):
+                ranks[key] = {'glossary':i}
+            if ranks:
+                methods.append('Glossary leads')
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         return [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]],methods
 
@@ -532,6 +542,12 @@ class EvidenceSession:
                       and '[excluded]' not in short['title'] and short['title'].splitlines()==[short['title']]):
                     short['citation']=dict(id=key,field='title',line=1)
                 previous = self.used.get(key)
+                # Keep the lead qualifier across a prior context read and later
+                # expansion, without replacing a longer excerpt with a short one.
+                if previous and 'glossary' in previous.get('ranks',{}):
+                    short.setdefault('ranks', previous['ranks'])
+                if previous and 'glossary' in short.get('ranks',{}):
+                    self.used[key] = dict(previous, ranks=short['ranks'])
                 # A later search for the same source must not erase an earlier open.
                 if previous is None or expanded:
                     self.used[key] = short

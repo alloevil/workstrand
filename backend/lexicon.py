@@ -1,0 +1,159 @@
+"""Offline concept hints. Only the public vocabulary is compiled, never user text."""
+from collections import defaultdict
+import re
+
+from .terminology import TERMS, normal
+
+
+def _words(text):
+    # Keep part numbers and English words whole, including underscores.
+    text = re.sub(r'(?<=[a-z])-(?=[a-z])', ' ', normal(text).replace('‐','-'))
+    return re.findall(r'[a-z0-9_]+(?:-[0-9][a-z0-9_]*)*|[^\s]|[\r\n\u2028\u2029]', text)
+
+
+def _forms(words, role):
+    """Inflect known English heads, never stem arbitrary input words."""
+    yield tuple(words)
+    last = words[-1]
+    if not re.fullmatch('[a-z]{3,}', last) or last.endswith(('es', 'ed')):
+        return
+    if last.endswith('s') and not last.endswith('ss'):
+        return
+    ies = re.search('[^aeiou]y$', last)
+    plural = (last[:-1]+'ies' if ies else
+              last+'es' if last.endswith(('ss','x','z','ch','sh')) else last+'s')
+    yield (*words[:-1], plural)
+    if role == 'action' and len(words) == 1 and not last.endswith(('ing','tion','ment','ance','ence')):
+        stem = last[:-1] if last.endswith('e') else last
+        if re.search('[^aeiou][aeiou][bdgmnpt]$', last) and len(last) <= 4:
+            stem += last[-1]
+        yield (*words[:-1], stem+'ing')
+        yield (*words[:-1], last[:-1]+'ied' if ies else stem+'ed')
+
+
+_OF = ('of', '')
+_LINKS = 'the a an is are was were has have had been being be 的 已 了 正在 已经 进行 发生 出现'.split()
+_BREAKS = set('and or but while versus 和 与 及 而 或 但'.split())
+
+
+def _order(keys):
+    """An explicit 'of' reverses two groups. Never freely permute subjects."""
+    if _OF not in keys:
+        return keys
+    i = keys.index(_OF)
+    if i and i+1 < len(keys) and keys.count(_OF) == 1:
+        return keys[i+1:] + keys[:i]
+    return ()
+
+
+class Lexicon:
+    def __init__(self, concepts):
+        self.index = defaultdict(dict)
+        inferred = defaultdict(set)
+        for role, groups in concepts.items():
+            for number, group in enumerate(groups):
+                for term in group:
+                    forms = _forms(_words(term), role)
+                    literal = next(forms)
+                    self.index[literal[0]].setdefault(literal, set()).add((role, number))
+                    for form in forms:
+                        inferred[form].add((role, number))
+        # Explicit states (e.g. a past participle) outrank guessed verb forms.
+        for form, senses in inferred.items():
+            self.index[form[0]].setdefault(form, senses)
+        for link in _LINKS:
+            form = tuple(_words(link))
+            self.index[form[0]].setdefault(form, set())
+        self.lengths = {k: sorted({len(v) for v in forms}, reverse=True)
+                        for k, forms in self.index.items()}
+
+    def _scan(self, text):
+        words = _words(text)
+        i = skipped = 0
+        previous = None
+        while i < len(words):
+            word = words[i]
+            for n in self.lengths.get(word, ()):
+                form = tuple(words[i:i+n])
+                senses = self.index[word].get(form)
+                if senses is not None:
+                    i += len(form)
+                    break
+            else:
+                i += 1
+                form = (word,)
+                senses = {_OF if word == 'of' else ('literal', word)}
+            # A may designate a model, particularly after a noun or before Han text.
+            if word == 'a' and not senses and (not previous or previous[0] not in ('action','of')
+                    or i == len(words) or not re.fullmatch('[a-z]{2,}', words[i])):
+                senses = {('literal', word)}
+            if not senses and skipped < 3:
+                skipped += 1
+                continue
+            skipped = 0
+            previous = (next(iter(senses)) if len(senses) == 1 and word not in _BREAKS
+                        and word[0].isalnum() else None)
+            yield previous, form
+
+    def candidates(self, query, visible):
+        """Rank whole phrases within one visible field. Unknown modifiers stay literal."""
+        if not query.strip() or len(query) > 80:
+            return []
+        parsed = list(self._scan(query))
+        keys = tuple(key for key, _ in parsed)
+        target = _order(keys)
+        if not target or None in target or all(k[0] == 'literal' for k in target):
+            return []
+        variants = {target}
+        if len(target) > 1 and sum(k[0] == 'action' for k in target) == 1:
+            if target[0][0] == 'action':
+                variants.add(target[1:] + target[:1])
+            if target[-1][0] == 'action':
+                variants.add(target[-1:] + target[:-1])
+        starts = set(target)
+        def quality(text):
+            parts = list(self._scan(text))
+            best = 0
+            for i, (key, _) in enumerate(parts):
+                if key not in starts:
+                    continue
+                for size in (len(target), len(target)+1):
+                    window = parts[i:i+size]
+                    # In "X replaced Y", X is the actor. Only Y is a safe
+                    # match for the object of an action-first search.
+                    if size > 1 and window[-1][0] and window[-1][0][0] == 'action':
+                        j = i + size
+                        while j < len(parts) and parts[j][0] and parts[j][0][0] == 'attribute':
+                            j += 1
+                        if j < len(parts) and parts[j][0] and parts[j][0][0] in ('object','literal'):
+                            continue
+                    if window == parsed:
+                        return 3
+                    order = _order(tuple(k for k, _ in window))
+                    if order in variants:
+                        best = max(best, 2 if order == target else 1)
+            return best
+        hits = []
+        for row in visible.values():
+            score = max(quality(row['title']), quality(row['body']))
+            if score:
+                hits.append((score, row['day'], row['id']))
+        return [key for _, _, key in sorted(hits, reverse=True)]
+
+
+def _public_terms():
+    from .work_terms import CONCEPTS
+    groups = {role: list(values) for role, values in CONCEPTS.items()}
+    known = {normal(term) for values in groups.values() for group in values for term in group}
+    for domain, values in TERMS.items():
+        role = ('action' if domain in ('state','condition','communication') else
+                'attribute' if domain in ('medium','measurement') else 'object')
+        for value in values:
+            group = value.split('|')
+            if known.isdisjoint(group):
+                groups.setdefault(role, []).append(group)
+                known.update(group)
+    return groups
+
+
+candidates = Lexicon(_public_terms()).candidates

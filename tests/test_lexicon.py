@@ -1,0 +1,315 @@
+"""Synthetic glossary contrasts. No encoder or external vocabulary is required."""
+from unittest import TestCase
+from unittest.mock import patch
+
+import server
+from backend import intelligence, lexicon, memory_engine as mem, tools, work_memory
+from tests import test_refactor as fixtures
+from tests.test_core import note, stamp
+
+
+def sample_lexicon():
+    return lexicon.Lexicon({
+        'object': [
+            ['工单', 'work order', '作业单'],
+            ['探头', 'probe', '探针'],
+            ['载带', 'carrier tape'],
+            ['托盘', 'pallet'],
+            ['印章', 'seal'],
+            ['封条', 'seal'],
+        ],
+        'action': [
+            ['校准', '校正', 'calibrate', 'calibration'],
+            ['撤销', '撤单', 'cancel', 'cancellation'],
+            ['清洗', 'wash', 'washing'],
+            ['切割', 'cut'],
+            ['复制', 'copy'],
+        ],
+        'attribute': [['精密', 'precision'], ['柔性', 'flexible']],
+    })
+
+
+class Composition(TestCase):
+    def setUp(self):
+        self.lex = sample_lexicon()
+
+    def hits(self, query, *bodies):
+        rows = {str(i): dict(note(str(i)), body=body, title='') for i, body in enumerate(bodies)}
+        return self.lex.candidates(query, rows)
+
+    def test_complete_composition_in_both_languages(self):
+        for query, answer, unrelated in [
+            ('探头校准', 'calibrate probe', 'wash probe'),
+            ('calibration probe', '校准探针', '清洗探针'),
+            ('校正探头', '探针校准', '托盘校准'),
+            ('撤销工单', 'work order cancellation', 'order cancellation'),
+            ('cancel work order', '作业单撤销', '工单清洗'),
+            ('CALIBRATE PROBE', 'probe calibration', 'pallet calibration'),
+            ('precision probe', '精密探头', '柔性探头'),
+            ('柔性载带', 'flexible carrier tape', 'precision carrier tape'),
+        ]:
+            with self.subTest(query=query):
+                self.assertEqual(self.hits(query, answer, unrelated), ['0'])
+
+    def test_phrase_order_and_connectors(self):
+        for query, answer in [
+            ('probe', '探针'),
+            ('校准探针', 'calibrate probes'),
+            ('校准探针', 'probe was calibrated'),
+            ('切割载带', 'cutting carrier tapes'),
+            ('工单复制', 'copied work orders'),
+            ('校准探头', 'calibration of the probe'),
+            ('calibrate the probe', '已校准探针'),
+            ('probe calibration', '探头已校准'),
+            ('工作台探头', '工作台probe'),
+            ('precision probe calibration', '校正精密探头'),
+            ('Q17 probe', 'Q17探针'),
+            ('sterile probe', 'sterile 探头'),
+        ]:
+            with self.subTest(query=query):
+                self.assertEqual(self.hits(query, answer), ['0'])
+        self.assertEqual(self.hits('pallet probe', '探头托盘'), [])
+        self.assertEqual(self.hits('calibrate probe', '探头和校准', '校准其他探针'), [])
+
+    def test_literal_order_then_translation_then_reordering(self):
+        self.assertEqual(self.hits('probe calibration', 'probe calibration', '探头校准', '校正探针'),
+                         ['0', '1', '2'])
+
+    def test_title_matches_once_even_when_body_also_matches(self):
+        rows = {'a': dict(note('a'), title='校正探头', body=''),
+                'b': dict(note('b'), title='校正探头', body='探针校准')}
+        found = self.lex.candidates('calibrate probe', rows)
+        self.assertCountEqual(found, ['a', 'b'])
+        self.assertEqual(self.lex.candidates('calibrate probe', dict(reversed(list(rows.items())))), found)
+
+    def test_no_splicing_across_boundaries(self):
+        rows = ['探头' + boundary + '校准' for boundary in
+                ['。', '，', '；', '\n', '\r\n', '\u2028', '\u2029', '[excluded]', '和托盘', '与载带']]
+        self.assertEqual(self.hits('probe calibration', *rows), [])
+        row = dict(note(), title='探头', body='校准')
+        self.assertEqual(self.lex.candidates('probe calibration', {'n': row}), [])
+        self.assertEqual(self.hits('probe calibration', '探头', '校准'), [])
+
+    def test_invalid_prepositions_and_unbounded_gaps(self):
+        for query in ('of probe', 'probe of', 'calibration of probe of pallet', 'the the the the probe'):
+            with self.subTest(query=query):
+                self.assertEqual(self.hits(query, '探针', '校准探针', '托盘探针校准'), [])
+        self.assertEqual(self.hits('probe calibration', '探头' + '的' * 40 + '校准'), [])
+
+    def test_no_word_fragments(self):
+        self.assertEqual(self.hits('校准探头', 'calibrate probelet', 'recalibrate probe',
+                                   'calibrate probe2', 'calibrate probe_v2', 'calibrate xprobe'), [])
+        self.assertEqual(self.hits('校准探针', 'ＣＡＬＩＢＲＡＴＥ　ＰＲＯＢＥ'), ['0'])
+
+    def test_ambiguous_surface_has_no_translation(self):
+        self.assertEqual(self.hits('wash seal', '清洗印章', '清洗封条'), [])
+        self.assertEqual(self.hits('清洗印章', 'wash seal', '清洗封条'), [])
+
+    def test_unknown_modifiers_and_ids_are_never_dropped(self):
+        for query, candidates in [
+            ('sterile probe', ['探头', '精密探头', '清洗探头']),
+            ('海蓝探头', ['probe', 'flexible probe']),
+            ('Q17 probe', ['探头', 'Q170探头', 'Q18探头', 'XQ17探头']),
+            ('精密探头校准', ['calibrate probe', 'wash precision probe', 'calibrate flexible probe']),
+            ('probe calibration Q17', ['探头校准', '探针校正 Q71']),
+        ]:
+            with self.subTest(query=query):
+                self.assertEqual(self.hits(query, *candidates), [])
+
+    def test_empty_or_unknown_inputs(self):
+        for query in ('', '   ', '---', 'unknown', '[excluded]', 'X' * 9999):
+            with self.subTest(query=query):
+                self.assertEqual(self.hits(query, '探头校准'), [])
+        self.assertEqual(self.hits('probe calibration'), [])
+
+
+class GlossarySearch(TestCase):
+    query, phrase = 'cancellation of purchase order', '撤销采购单'
+    setUp = fixtures.Refactor.setUp
+    state, save = fixtures.Refactor.state, fixtures.Refactor.save
+    read, accept = fixtures.Refactor.read, fixtures.Refactor.accept
+
+    def prepare(self):
+        self.save([
+            dict(note(), body=self.phrase, parent='parent'),
+            dict(note('parent'), body='周五碰面'),
+            dict(note('manual'), body=self.phrase, wiki=True),
+            dict(note('later'), body=self.phrase, day='2099-01-01'),
+            dict(note('foreign', '海桥'), body=self.phrase),
+        ])
+
+    def session(self, **bounds):
+        scope = work_memory.Scope.parse(dict(project='星桥', **bounds))
+        return work_memory.EvidenceSession(server, scope, self.state()['rev'])
+
+    def lookup(self, **bounds):
+        return self.read('memory.search', dict(query=self.query), **bounds)
+
+    def test_single_letter_designator_is_not_an_article(self):
+        for query, answer, nearby in [
+            ('A型叉车', 'A型forklift', ['B型forklift', '型forklift']),
+            ('叉车 A', 'forklift A', ['forklift B', 'forklift', 'forklift A9']),
+            ('钻头 A', 'drill bit A', ['drill bit B', 'drill bit']),
+            ('replace a drill bit', '更换钻头', ['更换砂轮']),
+        ]:
+            with self.subTest(query=query):
+                rows = {str(i): dict(note(str(i)), body=t) for i, t in enumerate([answer, *nearby])}
+                self.assertEqual(lexicon.candidates(query, rows), ['0'])
+
+    def test_action_target_not_the_actor(self):
+        for query, hits, misses in [
+            ('replace supplier', ['更换供应商', '未更换供应商'], ['供应商更换零件', '供应商已更换齿轮', '供应商更换液压阀']),
+            ('更换供应商', ['replace supplier', 'supplier was replaced', 'did not replace supplier'],
+             ['supplier replaced the pump', 'the supplier replaced a gear', 'supplier replaced the hydraulic valve']),
+            ('replace pump', ['供应商更换泵'], ['供应商更换零件']),
+        ]:
+            with self.subTest(query=query):
+                rows = {str(i): dict(note(str(i)), body=t) for i, t in enumerate(hits + misses)}
+                self.assertCountEqual(lexicon.candidates(query, rows), [str(i) for i in range(len(hits))])
+
+    def test_public_terms_keep_both_object_and_action(self):
+        for query, target, nearby in [
+            ('lubrication of gears', '润滑齿轮', ['轴承润滑', '更换齿轮']),
+            ('归档会议纪要', 'archive meeting minutes', ['archive agenda', 'meeting minutes']),
+            ('更换钻头', 'replacement of drill bit', ['replace grinding wheel', 'repair drill bits']),
+            ('upload attachment', '上传附件', ['下载附件', '上传文档']),
+        ]:
+            with self.subTest(query=query):
+                self.save([dict(note(str(i)), body=text) for i, text in enumerate([target, *nearby])])
+                for bounds in ({}, dict(validOn='2026-04-08')):
+                    row, = self.read('memory.search', dict(query=query), **bounds)
+                    self.assertEqual((row['body'], row['ranks']), (target, {'glossary': 1}))
+
+    def test_weak_hit_is_scoped_and_keeps_only_original_evidence(self):
+        self.prepare()
+        for bounds in ({}, dict(validOn='2026-04-08'), dict(knownAt=stamp(8))):
+            with self.subTest(bounds=bounds):
+                session = self.session(**bounds)
+                result = tools.Reader(session).respond('look_up', dict(query=self.query))
+                row, = result['records']
+                self.assertEqual(row['id'], 'n')
+                self.assertEqual(row['ranks'], {'glossary': 1})
+                self.assertEqual(row['body'], self.phrase)
+                self.assertEqual(row['citation'], dict(id='n', line=1))
+                self.assertTrue(result.get('caution'))
+                self.assertNotIn(self.query, str(session.sources))
+                self.assertEqual(self.lookup(ids=['parent', 'manual', 'later'], **bounds), [])
+
+    def test_future_original_is_not_adjacent_context(self):
+        self.prepare()
+        for bounds in ({}, dict(knownAt=stamp(8)), dict(validOn='2026-04-08')):
+            with self.subTest(bounds=bounds):
+                result = tools.Reader(self.session(**bounds)).respond('look_up', dict(query=self.query))
+                context = result.get('contextRecords', [])
+                self.assertEqual([r['id'] for r in context], ['parent'])
+                self.assertNotIn('ranks', context[0])
+
+    def test_replay_uses_only_journal_snapshot(self):
+        self.save([dict(note(), body=self.phrase)])
+        self.clock.return_value = stamp(9)
+        self.save([dict(note(), body='更新现场安排')])
+        self.assertFalse(self.lookup())
+        before = self.session(knownAt=stamp(8))
+        with patch.object(mem, 'search', side_effect=AssertionError('live search')), \
+                patch.object(mem, 'embed', side_effect=AssertionError('encoder')) as embed:
+            rows, _ = before.search(self.query, True, 2)
+            embed.assert_not_called()
+        self.assertEqual([(r['id'], r['body'], r['ranks']) for r in rows],
+                         [('n', self.phrase, {'glossary': 1})])
+
+    def test_disabled_or_existing_hit_never_uses_glossary(self):
+        self.save([dict(note(), body=self.phrase)])
+        for disabled in (False, 'off', '0'):
+            self.config['LOCAL_TERMS'] = disabled
+            self.assertFalse(self.lookup())
+        self.config['LOCAL_TERMS'] = True
+        self.assertTrue(self.lookup())
+        self.save([dict(note(), body=self.phrase), dict(note('exact'), body=self.query)])
+        for bounds in ({}, dict(validOn='2026-04-08')):
+            with patch.object(lexicon, 'candidates', side_effect=AssertionError('unnecessary fallback')):
+                row, = self.lookup(**bounds)
+            self.assertEqual(row['id'], 'exact')
+            self.assertIn('lexical', row['ranks'])
+            self.assertNotIn('glossary', row['ranks'])
+
+    def test_hidden_fact_never_seeds_a_glossary_hit(self):
+        self.save([dict(note(), body=self.phrase + '。设备进场。')])
+        self.accept(dict(self.phase, object=self.phrase, quote=self.phrase, valid_from=None))
+        for bounds in ({}, dict(validOn='2026-04-08'), dict(knownAt=stamp(8))):
+            self.assertFalse(self.lookup(**bounds))
+            self.assertTrue(self.read('memory.search', dict(query='进场'), **bounds))
+
+    def check_claim(self, session, text, ref, keep):
+        item = dict(text=text, refs=[dict(id='n', **ref)])
+        with patch.object(server, 'chat', return_value='{"verdicts":[{"index":0,"verdict":"supported"}]}'):
+            result = intelligence.review(server, mem.wire(dict(items=[item])), session.sources,
+                                         originals=session.allowed)
+        self.assertEqual([r['text'] for r in result['items']], [text] if keep else [])
+        self.assertEqual(result['omitted'], 0 if keep else 1)
+
+    def test_glossary_requires_full_counterevidence_even_after_open(self):
+        body = '尚未撤销采购单。'
+        self.save([dict(note(), title='采购单', body=body)])
+        session = self.session()
+        reader = tools.Reader(session)
+        row, = reader.respond('look_up', dict(query=self.query))['records']
+        self.assertEqual(row['ranks'], {'glossary': 1})
+        for expanded in (False, True):
+            if expanded:
+                opened, = reader.respond('open_record', dict(id='n'))['records']
+                self.assertEqual(opened['body'], body)
+            for text, ref, keep in [
+                (body, dict(quote=body), True),
+                (body, dict(line=1), True),
+                ('已撤销采购单', dict(quote=body), False),
+                ('撤销采购单', dict(quote='撤销采购单'), False),
+                (body, dict(quote='撤销采购单'), False),
+                ('采购单', dict(field='title', line=1), False),
+            ]:
+                with self.subTest(expanded=expanded, text=text, ref=ref):
+                    self.check_claim(session, text, ref, keep)
+
+    def test_title_only_glossary_requires_verbatim_title(self):
+        title = '尚未撤销采购单。'
+        self.save([dict(note(), title=title, body='')])
+        session = self.session()
+        row, = tools.Reader(session).respond('look_up', dict(query=self.query))['records']
+        self.assertEqual(row['ranks'], {'glossary': 1})
+        self.check_claim(session, title, dict(field='title', line=1), True)
+        self.check_claim(session, '撤销采购单', dict(quote='撤销采购单'), False)
+
+    def test_clipped_record_cannot_masquerade_as_whole_body(self):
+        first = '撤销采购单' + '现场记录。' * 299
+        body = first + '\n上述为演练，尚未执行。'
+        self.save([dict(note(), body=body)])
+        session = self.session()
+        reader = tools.Reader(session)
+        lookup = reader.respond('look_up', dict(query=self.query))
+        self.assertTrue(lookup['caution'])
+        short, = lookup['records']
+        self.assertTrue(short['truncated'])
+        self.assertEqual(short['body'], first)
+        self.check_claim(session, first, dict(quote=first), False)
+        expanded = reader.respond('open_record', dict(id='n'))
+        self.assertEqual(expanded['caution'], lookup['caution'])
+        opened, = expanded['records']
+        self.assertEqual(opened['ranks'], {'glossary': 1})
+        self.assertFalse(opened['truncated'])
+        self.check_claim(session, first, dict(line=1), False)
+        self.check_claim(session, body, dict(quote=body), True)
+
+    def test_prior_context_cannot_bypass_the_glossary_qualifier(self):
+        body = '尚未撤销采购单。'
+        self.save([dict(note(), body=body), dict(note('other'), body='会议纪要')])
+        session = self.session()
+        reader = tools.Reader(session)
+        adjacent, = reader.respond('look_up', dict(query='会议纪要'))['contextRecords']
+        self.assertEqual(adjacent['id'], 'n')
+        self.assertNotIn('ranks', adjacent)
+        result = reader.respond('look_up', dict(query=self.query))
+        self.assertTrue(result.get('caution'))
+        self.assertEqual(result['records'][0]['id'], 'n')
+        exposed = {r['id']: r for r in session.sources}
+        self.assertEqual(exposed['n']['ranks'], {'glossary': 1})
+        self.check_claim(session, '撤销采购单', dict(quote='撤销采购单'), False)
+        self.check_claim(session, body, dict(quote=body), True)
