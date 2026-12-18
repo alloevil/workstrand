@@ -81,7 +81,7 @@ def render(item, records, lang):
         # Per-request reading hints are not part of the original journal proof.
         # Source integrity is over the original record. Search ranks and envelope
         # hints can change between lookup and expansion on the same revision.
-        hints = {'journalFields','citation','effectiveFacts','replaces','brokenLink','ranks','sourceVersion'}
+        hints = {'journalFields','citation','effectiveFacts','replaces','brokenLink','ranks','aliasBasis','sourceVersion'}
         evidence = {k:v for k,v in row.items() if k not in hints and (k!='truncated' or v)}
         sources.append(dict(id=key, project=project, day=row['day'], field=field,
                             span=[start,start+units(quote)], digest=digest(evidence)))

@@ -11,6 +11,7 @@ dist/*
 !backend/
 backend/*
 !backend/__init__.py
+!backend/alias_search.py
 !backend/capture.json
 !backend/capture.py
 !backend/claims.py

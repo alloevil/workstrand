@@ -278,15 +278,23 @@ def apply(s, request):
     return dict(rev=request['rev'] + int(commit), changes=changes, committed=commit)
 
 
-def validate_lineage(rows, when=None, *, challenged=None):
+def validate_lineage(rows, when=None, *, challenged=None, review_pool=None):
     """Check source versions on an unmasked snapshot before projecting valid time.
 
     A superseded statement is a historical link, never a fallback answer.
     Broken links block their descendants in this view only.
     """
     rows=list(rows)
+    if review_pool is None:
+        review_pool = {row['id']: row for row in rows if not when or row['day'] <= when}
     by_id = {}
+    projected = {}
     for row in rows:
+        # A valid source hash alone is insufficient. A longer expired quote
+        # or an unavailable decision prerequisite can hide an active span.
+        if when and row.get('factLog'):
+            dated = mask(row, visible(row, when))
+            projected[row['id']] = mem.record(dated, review_pool)
         for item in row.get('factLog', []):
             if item['id'] in by_id:
                 raise ValueError('Ambiguous fact history')
@@ -303,6 +311,9 @@ def validate_lineage(rows, when=None, *, challenged=None):
                 or proof['note']!=row['id'] or proof['version']!=1+len(row.get('versions',[]))
                 or proof['digest']!=source_key(row)
                 or row[proof['field']][proof['start']:proof['end']]!=proof['quote']):
+            continue
+        if (when and not fact.get('known_to') and effective_on(fact, when)
+                and not mem.visible_quote(projected[row['id']][proof['field']], proof['quote'])):
             continue
         required=set()
         parent=fact.get('replaces')
@@ -353,7 +364,7 @@ def validate_lineage(rows, when=None, *, challenged=None):
         rejected = {by_id[k][1]['refutes'] for k in grounded if by_id[k][1].get('refutes')
                     and not by_id[k][1].get('known_to') and (not when or effective_on(by_id[k][1],when))}
         if rejected:
-            return validate_lineage(rows,when,challenged=rejected)
+            return validate_lineage(rows,when,challenged=rejected,review_pool=review_pool)
     result = []
     for row in rows:
         if not row.get('factLog'):
@@ -400,6 +411,10 @@ def mask(row, selected):
     out = dict(row, factLog=selected)
     if blocked:
         out['title'],out['body']=mem.redact(row['title'],row['body'],blocked)
+        # A blocked dependency or date range can mask a shorter active
+        # quotation after lineage validation. Remove that fact as well.
+        out['factLog'] = [f for f in selected
+                          if mem.visible_quote(out[f['evidence']['field']], f['evidence']['quote'])]
         out['closed']=[q for q in row.get('closed') or [] if any(
             mem.visible_quote(out[field],q) for field in ('title','body'))]
         for field in ('knowledge', 'organised', 'taskAction', 'sourceRaw'):
@@ -410,14 +425,16 @@ def mask(row, selected):
 def current_pool(rows,opt,*,days=None):
     """Validate each selected project's dependencies before masking unavailable facts."""
     pool={row['id']:row for row in rows if not row.get('demo')}
-    managed={}
+    # A plain journal entry can substantiate a decision even without facts.
+    managed={row['p']:[] for row in pool.values() if row.get('factLog')}
     for row in pool.values():
-        if row.get('factLog'):
-            managed.setdefault(row['p'],[]).append(row)
+        if row.get('p') in managed:
+            managed[row['p']].append(row)
     for project,notes in managed.items():
         today=days[project] if days is not None else project_day(opt,project)
         for row in validate_lineage(notes,today):
-            pool[row['id']]=mask(row,visible(row,today))
+            if row.get('factLog'):
+                pool[row['id']]=mask(row,visible(row,today))
     return pool
 
 
