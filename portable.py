@@ -10,6 +10,9 @@ from urllib.parse import urlsplit
 ROOT=Path(__file__).resolve().parent
 
 def configure():
+    # Windows console streams support Unicode, but redirected output may default to cp1252.
+    if hasattr(sys.stdout,'reconfigure') and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding='utf-8')
     cfgfile=ROOT/'config.json'
     cfg=json.loads(cfgfile.read_text(encoding='utf-8-sig')) if cfgfile.exists() else {}
     print('内网模型 / Intranet model · Enter 保留现值 / keeps current value')

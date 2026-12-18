@@ -236,8 +236,11 @@ class Diagnostics(unittest.TestCase):
             with patch('builtins.input',side_effect=values+['']),self.assertRaises(SystemExit):
                 portable.configure()
             self.assertIn('AGENT_RUNTIME',json.loads(file.read_text()))
-            with patch('builtins.input',side_effect=values+[sys.executable]):
+            with io.TextIOWrapper(io.BytesIO(),encoding='cp1252') as stream,patch.object(sys,'stdout',stream),patch(
+                    'builtins.input',side_effect=values+[sys.executable]):
                 portable.configure()
+                stream.flush()
+                self.assertIn('内网模型',stream.buffer.getvalue().decode('utf8'))
             data=json.loads(file.read_text(encoding='utf8'))
             self.assertEqual(data['HERMES_PYTHON'],sys.executable)
             self.assertFalse({'AGENT_RUNTIME','MODEL_KEY'}&data.keys())
