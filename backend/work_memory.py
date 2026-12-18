@@ -392,10 +392,15 @@ def alias_matches(rows, visible, query, when):
 
 
 QUALIFIED = 'Qualified project aliases'
+FILTERED_GLOSSARY = 'Filtered glossary leads'
 
 
 def navigation_only(row):
     return bool({'aliasLead','glossary'}.intersection(row.get('ranks',{})))
+
+
+def _protected(row):
+    return 'aliasBasis' in row or bool(set(row.get('ranks', {})) - {'glossary'})
 
 
 class EvidenceSession:
@@ -466,6 +471,10 @@ class EvidenceSession:
             result.append(revision)
         return result
 
+    def _protected_ids(self):
+        with self.lock:
+            return {k for k,v in self.used.items() if _protected(v)}
+
     def search(self, query, semantic, limit):
         when = self.when
         # A qualified query needs the entire projected pool, before any top-k
@@ -532,9 +541,16 @@ class EvidenceSession:
         def eligible():
             return (v for k,v in self.visible.items() if not self.notes[k].get('wiki') and v['day'] <= when)
         if local_terms and not ranks:
-            for i,key in enumerate(lexicon.candidates(query, {v['id']:v for v in eligible()}),1):
+            # Choose the index before filtering. Removing a primary hit first
+            # would incorrectly authorize a second search for weaker spellings.
+            raw = lexicon.candidates(query, {v['id']:v for v in eligible()})
+            protected = self._protected_ids()
+            kept = [k for k in raw if k not in protected]
+            for i,key in enumerate(kept,1):
                 ranks[key] = {'glossary':i}
-            if ranks:
+            if len(kept) < len(raw):
+                methods.append(FILTERED_GLOSSARY)
+            elif ranks:
                 methods.append('Glossary leads')
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         result = [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]]
@@ -542,10 +558,7 @@ class EvidenceSession:
                 and all(set(v) == {'lexical'} for v in ranks.values())):
             terms = set(mem.query_tokens(query)[:64])
             if not any(terms.issubset(mem.visible_tokens(row)) for row in result):
-                # Never demote a previous ranked source or discard its alias basis.
-                with self.lock:
-                    protected = {k for k,v in self.used.items()
-                                 if 'aliasBasis' in v or set(v.get('ranks', {})) - {'glossary'}}
+                protected = self._protected_ids()
                 pool = (r for r in eligible() if r['id'] not in ranks and r['id'] not in protected
                         and not excerpt(r).get('truncated'))
                 key = lexicon.fill(query, {k:self.visible[k] for k in ordered}, pool)
@@ -555,14 +568,29 @@ class EvidenceSession:
         return result,methods
 
     def offer(self, rows, step, expanded=False):
+        return self._offer(rows, step, expanded)[0]
+
+    def _offer(self, rows, step, expanded=False):
+        """Return the actual step with its records, even when another reader runs next."""
         with self.lock:
             if len(self.steps) >= 8:
-                return []
-            result = []
+                return [], step
+            # A stronger result may have arrived since search. Filter the
+            # entire batch before exposing any changed glossary positions.
+            kept = []
             for match in rows:
                 key = match['id']
                 if key not in self.visible:
                     continue
+                if set(match.get('ranks', {})) == {'glossary'} and _protected(self.used.get(key, {})):
+                    step = FILTERED_GLOSSARY
+                else:
+                    kept.append(match)
+            result = []
+            position = 0
+            for match in kept:
+                key = match['id']
+                previous = self.used.get(key)
                 source = self.visible[key]
                 if self.notes[key].get('wiki'):
                     source = dict(source,sourceType='wiki')
@@ -573,6 +601,9 @@ class EvidenceSession:
                              truncated=short.get('truncated',False))
                 if 'ranks' in match:
                     short['ranks']=match['ranks']
+                    if step == FILTERED_GLOSSARY and set(match['ranks']) == {'glossary'}:
+                        position += 1
+                        short['ranks'] = {'glossary': position}
                 hints = [f for f in self.effective.get(key,())
                          if f['quote'] in short['title'] or f['quote'] in short['body']]
                 if hints:
@@ -586,16 +617,15 @@ class EvidenceSession:
                       and short['title']==source['title'] and short['title'].strip()
                       and '[excluded]' not in short['title'] and short['title'].splitlines()==[short['title']]):
                     short['citation']=dict(id=key,field='title',line=1)
-                previous = self.used.get(key)
-                # Keep the lead qualifier across a prior context read and later
-                # expansion, without replacing a longer excerpt with a short one.
+                # Preserve ranks across expansion and attach a first ranked hit
+                # to a prior unranked open without shortening its original text.
                 if 'aliasBasis' in match:
                     short['aliasBasis'] = match['aliasBasis']
-                if previous and navigation_only(previous) and 'ranks' not in short:
+                if previous and 'ranks' in previous and 'ranks' not in short and (expanded or navigation_only(previous)):
                     short['ranks'] = previous['ranks']
                     if 'aliasBasis' in previous:
                         short['aliasBasis'] = previous['aliasBasis']
-                if previous and navigation_only(short):
+                if previous and 'ranks' in short and ('ranks' not in previous or navigation_only(short)):
                     retained = dict(previous, ranks=short['ranks'])
                     retained.pop('aliasBasis', None)
                     if 'aliasBasis' in short:
@@ -606,23 +636,26 @@ class EvidenceSession:
                     self.used[key] = short
                 result.append(self.used[key] if expanded else short)
             self.steps.append(dict(tool=step, count=len(result)))
-            return result
+            return result, step
 
     def seed(self, query, role, semantic):
         rows, methods = self.search(query, semantic, 6)
-        if QUALIFIED in methods:
-            self.offer(rows, QUALIFIED)
+        if QUALIFIED in methods or FILTERED_GLOSSARY in methods:
+            self.offer(rows, ' + '.join(methods))
             return
         if not rows and (role != 'research' or self.scope.project is not None):
             rows = sorted(self.visible.values(), key=lambda x:x['day'], reverse=True)[:6]
             methods.append('recent')
-        self.offer(rows, ' + '.join(methods))
-        if role == 'decision':
+        _, step = self._offer(rows, ' + '.join(methods))
+        if role == 'decision' and FILTERED_GLOSSARY not in step:
             self.decisions()
 
     def lookup(self, query, semantic=False, limit=5):
+        return self.lookup_with_step(query, semantic, limit)[0]
+
+    def lookup_with_step(self, query, semantic=False, limit=5):
         rows, methods = self.search(query[:300], semantic, limit)
-        return self.offer(rows, ' + '.join(methods))
+        return self._offer(rows, ' + '.join(methods))
 
     def open(self, key):
         return self.offer([self.allowed[key]] if key in self.allowed else [], 'open_record', True)
