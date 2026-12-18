@@ -400,6 +400,13 @@ def core_fact_editor(browser, app, collect):
         area.get_by_label('对象（原文用词）').fill('林工')
         area.get_by_label('唯一原文片段').fill('4 月 5 日开始由林工负责星桥项目')
         area.get_by_label('生效日').fill('2026-04-05')
+        # An obsolete preview must fail locally without changing the server revision.
+        click('核对原文')
+        expect(area.get_by_role('status')).to_contain_text('引文已定位')
+        p.evaluate('()=>{rev++}')
+        click('确认提交')
+        expect(area.get_by_role('alert')).to_be_visible()
+        p.evaluate('()=>{rev--}')
         commit()
         summary=area.get_by_text('星桥 · owner · 林工',exact=True).first
         expect(summary).to_be_visible()
@@ -491,6 +498,19 @@ def exercise(browser,app,collect):
     expect(p.locator('#note')).to_have_value('')
     assert p.evaluate("""async ()=>{
       const x=data[0]
+      // Capture the actual offline adapter passed to the UI. History must
+      // use the archived version and drop decisions after the requested date.
+      const original=window.WorkstrandUI, rows=data
+      let adapter
+      try{
+        window.WorkstrandUI={...original,mount:(_,w)=>{adapter=w;return null}}
+        const at='2026-12-01T00:00:00Z', later='2026-12-10T00:00:00Z'
+        data=[{...x,createdAt:at,versions:[{title:'old',archivedAt:later,
+           decisions:[{at},{at:later}],identityLog:[{at:later}]}]}]
+        desk()
+        const prior=(await adapter.snapshot('2026-12-05T00:00:00Z')).rows.find(r=>r.id===x.id)
+        if(!prior||prior.title!=='old'||prior.decisions.length!==1||prior.identityLog.length)return false
+      }finally{window.WorkstrandUI=original;data=rows}
       if(await writeBrowserRows([],null,'missing'))return false
       if(!await writeBrowserRows([],x))return false
       if(!await writeBrowserRows([x],null,x.id))return false
