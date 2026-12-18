@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 import re
 
-from .terminology import TERMS, normal
+from .terminology import GROUPS, TERMS, normal
 from .work_terms import CONCEPTS
 
 
@@ -73,7 +73,7 @@ class Lexicon:
         self.lengths = {k: sorted({len(v) for v in forms}, reverse=True)
                         for k, forms in self.index.items()}
 
-    def _scan(self, text):
+    def _scan(self, text, *, skip_links=True):
         words = _words(text)
         i = skipped = 0
         previous = None
@@ -93,7 +93,7 @@ class Lexicon:
             if word == 'a' and not senses and (not previous or previous[0] not in ('action','of')
                     or i == len(words) or not re.fullmatch('[a-z]{2,}', words[i])):
                 senses = {('literal', word)}
-            if not senses and skipped < 3:
+            if skip_links and not senses and skipped < 3:
                 skipped += 1
                 continue
             skipped = 0
@@ -223,3 +223,44 @@ _secondary = Lexicon(_groups, extra=_overlap(CONCEPTS, TERMS, _primary))
 def candidates(query, visible, *, supplemental=True):
     hits = _primary.candidates(query, visible)
     return hits if hits or not supplemental else _secondary.candidates(query, visible)
+
+
+def _pair(text):
+    """Require two explicit concepts. No skipped links or inferred verb tenses."""
+    if not text or len(text) > 80:
+        return ()
+    parts = list(_primary._scan(text, skip_links=False))
+    if len(parts) != 2 or any(key is None for key, _ in parts):
+        return ()
+    keys = tuple(key for key, _ in parts)
+    if {k[0] for k in keys} != {'action', 'object'}:
+        return ()
+    for (role, number), form in parts:
+        if number >= len(CONCEPTS[role]):
+            return ()
+        group = CONCEPTS[role][number]
+        # An object that also describes a condition is not a safe target.
+        if role == 'object' and any(GROUPS[t][0] in ('condition', 'incident', 'state')
+                                    for t in group if t in GROUPS):
+            return ()
+        if not any(tuple(_words(term)) == form for term in group):
+            return ()
+    return keys
+
+
+def fill(query, existing, rows):
+    """At most one whole-clause lead behind partial lexical matches."""
+    target = _pair(query)
+    if not target or _primary.candidates(query, existing):
+        return None
+    best = None
+    for row in rows:
+        if '[excluded]' in row['title'] or '[excluded]' in row['body']:
+            continue
+        # Use the same field as verbatim review. Keep questions and commas intact.
+        field = row['body'].strip() or row['title']
+        if any(_pair(clause.strip()) == target for clause in re.split(r'[。;；]|\.(?=\s|$)', field)):
+            rank = row['day'], row['id']
+            if best is None or rank > best:
+                best = rank
+    return best and best[-1]
