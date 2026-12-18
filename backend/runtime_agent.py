@@ -1,6 +1,35 @@
 """Hermes is the only model runtime. Hermes receives scoped evidence on demand over private pipes."""
 import json, os, subprocess, sys, tempfile, threading
 from pathlib import Path
+from contextlib import contextmanager
+from contextvars import ContextVar
+import time
+
+_deadline = ContextVar('hermes_deadline', default=None)
+
+
+def remaining(s):
+    end = _deadline.get()
+    if end is not None:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError('Answer deadline exceeded')
+        return left
+    try:
+        return min(300,max(5,int(s.opt('HERMES_TIMEOUT_SECONDS') or 95)))
+    except (ValueError,TypeError,OverflowError):
+        return 95
+
+
+@contextmanager
+def answer_budget(s):
+    """Reader and verifier share a request-local deadline."""
+    token = _deadline.set(time.monotonic() + remaining(s))
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
 
 ROOT=Path(__file__).resolve().parent
 
@@ -53,10 +82,7 @@ def run_hermes(s, instruction, message, tools, invoke):
         payload['readLimit'] = 0
     allowed = {tool['name'] for tool in tools}
     cmd = [s.opt('HERMES_PYTHON') or sys.executable, '-I', '-X', 'utf8', str(ROOT/'runtime_agent.py')]
-    try:
-        seconds=int(s.opt('HERMES_TIMEOUT_SECONDS') or 95)
-    except (ValueError,TypeError,OverflowError):
-        seconds=95
+    remaining(s)
     with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
             cmd, cwd=tmp, env=worker_env(tmp), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True, encoding='utf-8') as proc:
@@ -65,7 +91,7 @@ def run_hermes(s, instruction, message, tools, invoke):
             expired.set()
             proc.kill()
         # One bounded deadline includes startup, all tool rounds and generation.
-        timeout = threading.Timer(min(300,max(5,seconds)),stop_worker)
+        timeout = threading.Timer(remaining(s),stop_worker)
         timeout.start()
         try:
             print(json.dumps(payload), file=proc.stdin, flush=True)
@@ -75,6 +101,9 @@ def run_hermes(s, instruction, message, tools, invoke):
                     if expired.is_set():
                         raise TimeoutError('Hermes deadline exceeded')
                     raise ValueError('Hermes unavailable')
+                if expired.is_set():
+                    raise TimeoutError('Hermes deadline exceeded')
+                remaining(s)
                 if line.startswith('WS_RESULT='):
                     answer = json.loads(line.split('=',1)[1])
                     if not isinstance(answer, str) or not answer.strip():

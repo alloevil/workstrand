@@ -20,7 +20,7 @@ type Review={version:number,state:string,quote:string,at:string,reason:string,op
 type Note={id:string,day:string,time:string,title:string,p:string,body:string,wiki?:boolean,decisions?:Review[],replaces?:{id:string,quote:string},parent?:string,versions?:Note[]}
 type Fact={k:string,v:string,done?:boolean}
 type Claim={conflict?:number,variants?:Claim[],text:string,refs:{id:string,quote:string}[]}
-type Result={historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
+type Result={delivery?:string,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
 type Person={name:string,key:string,label:string,person:string,stale:boolean}
 type Host={rows:Note[],word:(zh:string,en:string)=>string,extract:(x:Note)=>{originals:string[],identities:Person[],items:Fact[],people:string[],organizations:string[]},decisionStatus:(x:Note,q:string)=>string,decisionLabel:(v:string)=>string,thread:Result[],[key:string]:any}
 const dateOf=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
@@ -570,7 +570,15 @@ function workspace(w:Host){
   {error&&<p role="alert">{error}</p>}</div>
   <div aria-live="polite">{thread.filter(r=>r.scope===scope).reverse().map((r,j)=><div key={thread.length-j} className="card"><small>{roles[r.role][0]} · {r.runtime}</small><h2>{r.q}</h2>
   <div className="bar">{r.steps.map((s,i)=><span className="origin" key={i}>{i+1} · {s.tool} · {s.count}</span>)}</div>
-  {r.fallback&&<p>{t('Hermes 未完成回答。仅展示本地检索到的原文。','Hermes could not complete the answer. Showing local sources only.')}</p>}
+  {r.fallback&&r.items.length>0&&<p>{t('复核未完成，仅保留程序已核验的结论。','Review incomplete. Only independently verified claims remain.')}</p>}
+  {r.delivery==='insufficient'&&<p>{t('已查阅的原文不足以回答。','The records read do not establish an answer.')}</p>}
+  {r.delivery==='unread'&&<p>{t('未能读取相关证据，请核对检索范围。','No supporting records were read. Check the search scope.')}</p>}
+  {r.delivery==='rejected'&&<p>{t('没有结论通过证据复核。','No claims passed evidence review.')}</p>}
+  {r.delivery==='empty'&&<p>{t('模型未提供结论。','The model returned no conclusion.')}</p>}
+  {r.delivery==='invalid'&&<p>{t('回答格式或引用无法核验。','Answer format or references could not be verified.')}</p>}
+  {!!r.missing?.length&&<p>{t('尚未回答的部分','Unanswered parts')} · {r.missing.join(' / ')}</p>}
+  {r.coverage==='unknown'&&<p>{t('未能确认是否覆盖全部问题。','Question coverage could not be verified.')}</p>}
+  {r.fallback&&!r.items.length&&<p>{t('Hermes 未完成回答。仅展示本地检索到的原文。','Hermes could not complete the answer. Showing local sources only.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}
   {!!r.items.length&&<><Evidence items={r.items} historical={r.historical} snapshot={r.historical}/>{!r.historical&&<button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0],r.items.flatMap(i=>i.refs))}>{t('另存为 Wiki','Save to Wiki')}</button>}</>}
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}

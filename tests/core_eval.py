@@ -195,6 +195,12 @@ def judge(tag,items,shown,failed):
         topic_context=tag=='wiki' and not re.search('联调|噪声|暂停',text)
         role='receipt' if topic_context else tag
         recognized=bool(re.fullmatch(ACCEPT[role],text))
+        if tag=='dispute' and len(items)==1:
+            from tests.conflict_rubric import assess
+            decision=assess(text,'云汀',{'景工':'2025-02-17','苏工':'2025-05-02'})
+            recognized=decision=='accepted'
+            contradiction |= decision=='rejected'
+            conflict |= recognized
         unknown |= not recognized
         contradiction |= bool(re.search(r'尚未收到|未签收|没有暂停|不冲突|均未负责|没有景工|已验收通过|验收失败|已恢复',text))
         conflict |= '冲突' in text
