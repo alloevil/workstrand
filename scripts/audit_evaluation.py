@@ -66,11 +66,13 @@ def retrieval():
         rows = [r for r in output['details'] if r['split'] == 'holdout']
         pos = [r for r in rows if r['score']]
         misses = {r['id']: r['pred'] for r in rows if
-                  (not r['score'] and r['pred']) or (r['score'] and r['score']['recall'] < 1)}
+                  (not r['score'] and r['irrelevant']) or (r['score'] and r['score']['recall'] < 1)}
         # Sensitivity only. Leave the original gold untouched.
         alternative = mean(ev.metric(r['pred'], ['Lb'])['recall'] if r['id'] == 'L02'
                            else r['score']['recall'] for r in pos)
-        yield dict(original=next(m for m in output['metrics'] if m['split'] == 'holdout'),
+        yield dict(counterevidence={r['id']:r['counter'] for r in rows if r['counter']},
+                   context_only=[r['id'] for r in rows if r['contextOnlyGold']],
+                   original=next(m for m in output['metrics'] if m['split'] == 'holdout'),
                    misses=misses, hypothetical_L02_only_Lb=alternative)
     for related in (None, False, True):
         recall = []

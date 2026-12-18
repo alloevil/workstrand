@@ -302,7 +302,7 @@ function workspace(w:Host){
    {!w.here&&<p className="sub">{t('浏览器历史按现存版本估算。本地服务会校验变更链。','Browser history is approximate. The local app verifies its journal.')}</p>}
    {error&&<p role="alert">{t('回放失败或变更链不一致，已停止推理。','Replay or integrity check failed. Inference stopped.')}</p>}
    {snapshot?.before&&<p>{t('此时尚无可回放的快照。','No snapshot at this time.')}</p>}</div>
-   {w.here&&day&&<CoreFacts w={w} project={p} list={snapshot?.facts||[]} previous={snapshot?.previous} error={error} knownAt={until} t={t}/>}
+   {w.here&&day&&<CoreFacts w={w} project={p} list={snapshot?.facts||[]} invalidations={snapshot?.invalidations} previous={snapshot?.previous} error={error} knownAt={until} t={t}/>}
    {result&&<Owl key={JSON.stringify([p,day,until])} w={w} result={result} p={p} day={day} known={until}/>}
    {diff&&<div className="card"><h2>{t('两日变化','Changes')} · {baseline} → {day}</h2>
     <p className="sub">{t('按同一知悉时间比较两个日期的有效陈述和推断。消失的结论也可能是因冲突而暂停。','Both dates use the same knowledge snapshot. Conflicts can suspend prior conclusions.')}</p>

@@ -16,7 +16,7 @@ async def main():
         for filename in ('server.py','mcp_server.py','workstrand.py'):
             shutil.copy(root/filename, tmp)
         (Path(tmp)/'backend').mkdir()
-        for filename in ('__init__.py','capture.py','capture.json','events.py','entry.py','grounding.py','langextract_adapter.py','task_judgment.py','memory_engine.py','facts.py','tools.py','claims.py','work_memory.py','intelligence.py','fusion.py','deepfusion.py'):
+        for filename in ('__init__.py','capture.py','capture.json','events.py','entry.py','grounding.py','langextract_adapter.py','task_judgment.py','memory_engine.py','terminology.py','facts.py','tools.py','claims.py','work_memory.py','intelligence.py','fusion.py','deepfusion.py'):
             shutil.copy(root/'backend'/filename, Path(tmp)/'backend')
         rows=json.loads((root/'examples/impact.json').read_text(encoding='utf8'))
         subprocess.run([sys.executable,'-c',

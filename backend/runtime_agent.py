@@ -31,6 +31,17 @@ def answer_budget(s):
         _deadline.reset(token)
 
 
+@contextmanager
+def reader_budget(s):
+    """Keep a quarter of the shared wall-clock limit for evidence verification."""
+    available = remaining(s)
+    token = _deadline.set(time.monotonic() + available * .75)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
 ROOT=Path(__file__).resolve().parent
 
 def worker_env(tmp):

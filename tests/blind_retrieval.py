@@ -66,7 +66,9 @@ def evaluate(root):
     with patch.object(bench,'rows',dataset['rows']),patch.object(bench,'cases',dataset['cases']):
         vec.fetch(root)
         encoder=vec.encoder(root)
-        report={k:bench.repository(**v) for k,v in [('lexical',{}),('snapshot',dict(historical=True)),('hybrid',dict(encoder=encoder))]}
+        report=bench.offline_controls()
+        report['hybrid']=bench.repository(encoder=encoder)
+        report['hybrid_without_terms']=bench.repository(encoder=encoder,local_terms=False)
         with (folder/'scores.json').open('xb') as h:h.write(issuer.encode(report))
         print({k:r['metrics'] for k,r in report.items()})
 

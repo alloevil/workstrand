@@ -57,6 +57,10 @@ def inspect(repo):
         new=dict(first,id='c',body='暂停试用',replaces=dict(id='a',quote='接口清单'),
                  decisions=[dict(quote='暂停试用',state='confirmed',version=1)])
         rows=[dict(first,decisions=[dict(quote='接口清单',state='withdrawn',version=1,replacedBy='c')]),new]
+        # A8 is a real state transition, including both the ledger and source rows.
+        m.changes(c,[first],rows,ts='2026-04-05T10:00:00.000000+00:00')
+        c.execute('DELETE FROM notes')
+        c.executemany('INSERT INTO notes VALUES(?,?)',[(r['id'],m.wire(r)) for r in rows])
         records=tools.Reader(w.EvidenceSession(s,w.Scope.parse(dict(project='星桥')),1)).run('decision.history',{})
         check('A8',any('replaces' in r or 'replacedBy' in r for r in records),
               'decision_history 返回 ID %s，可见替代边 %d 条。'%([r['id'] for r in records],sum('replaces' in r or 'replacedBy' in r for r in records)))

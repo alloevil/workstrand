@@ -22,7 +22,7 @@ PROPOSALS = {
 TOOLS = {
     **PROPOSALS,
     'evidence.verify': ('evidence_verify', dict(id=TEXT,quote=QUOTE), 'Locate a unique verbatim span. Does not verify meaning.'),
-    'memory.search': ('look_up', 'query', 'Search this snapshot by short keywords. Retry an empty search with a synonym only if budget remains. Use the returned citation object.'),
+    'memory.search': ('look_up', 'query', 'Search scoped originals by short keywords or local technical terms. Related leads are not confirmations. Check original wording, status and date. Retry with a synonym only if budget remains. Use the returned citation object.'),
     'evidence.get': ('open_record', 'id', 'Expand one visible original by exact record ID when an excerpt is truncated. A missing or out-of-scope ID returns empty.'),
     'task.list': ('tasks', '', 'Inspect personal work and external waits. Read workStates and closed. Received does not mean accepted.'),
     'wiki.sources': ('wiki', 'query', 'Locate original journal sources for a topic. Wiki pages are leads only. Cite an original, never a generated summary.'),
@@ -177,11 +177,15 @@ class Reader:
             result = dict(status='unavailable',error='service_unavailable',records=[])
         else:
             result = packet(name, value, self.remaining)
+            if name=='look_up' and any('related' in r.get('ranks',{}) for r in result['records']):
+                result['caution']='Related leads are background only. Do not infer the requested event.'
             extras = self._context(name)
             if extras:
                 result['contextRecords'] = extras
             if name == 'evidence_verify' and not value['verified']:
                 result['status'] = 'blocked'
+        if name == 'timeline_query' and result['status'] in ('ok','empty'):
+            result['invalidations'] = self.session.invalidations[:24]
         scope = self.session.scope
         return dict(result, contract='ws.read.v1', remaining=self.remaining,
                     scope=dict(rev=self.session.rev, project=scope.project,
@@ -226,7 +230,7 @@ class Reader:
         import workstrand
         value = argument(tool, args)
         s = self.session
-        when = s.scope.valid_on or date.today().isoformat()
+        when = getattr(s,'when',None) or s.scope.valid_on or date.today().isoformat()
         if tool in PROPOSALS or tool == 'evidence.verify':
             result = proposal(s,tool,value) if tool in PROPOSALS else verify(s,value)
             s.steps.append(dict(tool=tool,count=int(result.get('verified',True))))
@@ -286,4 +290,4 @@ def dispatch(server, d):
         raise ValueError('Invalid scope')
     session = wm.EvidenceSession(server, wm.Scope.parse(scope), scope.get('rev'))
     value = Reader(session, d.get('semantic',False)).run(d.get('tool'), d.get('args',{}))
-    return dict(result=value, steps=session.steps, rev=session.rev)
+    return dict(result=value, steps=session.steps, rev=session.rev, invalidations=session.invalidations)
