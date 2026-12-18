@@ -1,5 +1,6 @@
 """Offline concept hints. Only the public vocabulary is compiled, never user text."""
 from collections import Counter, defaultdict
+from itertools import groupby
 import re
 
 from .terminology import GROUPS, TERMS, normal
@@ -36,6 +37,25 @@ _OF = ('of', '')
 _LINKS = 'the a an is are was were has have had been being be 的 已 了 正在 已经 进行 发生 出现'.split()
 _BREAKS = set('and or but while versus 和 与 及 而 或 但'.split())
 _CLAUSES = re.compile(r'[。！？!?;；\r\n\u2028\u2029]|\.(?=\s|$)')
+_COUNTER_CLAUSES = re.compile(_CLAUSES.pattern + r'|[,，]')
+_DENIAL_PREFIX = re.compile(r"^(?:并未|尚未|仍未|未|没有|从未|(?P<english>didn['’]t|did\s+not|"
+                            r"(?P<past>never|not\s+yet))\s+)")
+_COUNTER = re.compile(r"[未没无不]|(?<![a-z0-9_])(?:not|never|no|without|cannot)(?![a-z0-9_])|n['’]t(?![a-z0-9_])")
+_PROHIBITION = re.compile(r"^(?:请勿|请?不要|(?:please\s+)?do(?:\s+not|n['’]t)(?![a-z0-9_]))")
+
+
+def _statement_link(word, before, after):
+    if before is None or after is None:  # adjacent skipped links
+        return False
+    if word in ('the', 'a', 'an'):
+        return after == 'object'
+    if word in ('is', 'are', 'was', 'were', 'has', 'have', 'had', 'been', 'be'):
+        return before == 'object' and after in ('action', 'attribute')
+    if word == '的':
+        return before in ('object', 'action', 'attribute') and after in ('object', 'action', 'attribute')
+    if word in ('已', '已经'):
+        return after == 'action'
+    return word == '了' and before == 'action' and after in ('object', '')
 
 
 def _order(keys):
@@ -51,12 +71,14 @@ def _order(keys):
 class Lexicon:
     def __init__(self, concepts, *, extra=None):
         self.index = defaultdict(dict)
+        self.explicit = set()
         inferred = defaultdict(set)
         for role, groups in concepts.items():
             for number, group in enumerate(groups):
                 for term in group:
                     forms = _forms(_words(term), role)
                     literal = next(forms)
+                    self.explicit.add(((role, number), literal))
                     self.index[literal[0]].setdefault(literal, set()).add((role, number))
                     for form in forms:
                         inferred[form].add((role, number))
@@ -101,7 +123,50 @@ class Lexicon:
                         and word[0].isalnum() else None)
             yield previous, form
 
-    def candidates(self, query, visible):
+    def _whole(self, text, target):
+        """Check the entire phrase for ranking only. Denials stay intact in results."""
+        if len(text) > 80 or text.splitlines() != [text] or '[excluded]' in text:
+            return False
+        text = normal(text.strip())
+        denial = _DENIAL_PREFIX.match(text)
+        if denial:
+            text = text[denial.end():]
+        if text.endswith(('.', '。')):
+            text = text[:-1]
+        parts = list(self._scan(text, skip_links=False))
+        roles = [''] + [key[0] if key else None for key, _ in parts] + ['']
+        if denial and denial['english']:
+            if roles[1] != 'action':
+                return False
+            verb = parts[0][1][-1]
+            if denial['past']:
+                if not verb.endswith('ed'):
+                    return False
+            elif parts[0] not in self.explicit or verb.endswith(('ed', 'ing')):
+                return False
+        for i, (key, form) in enumerate(parts):
+            if key is None:
+                if not _statement_link(''.join(form), roles[i], roles[i+2]):
+                    return False
+            elif key[0] == 'action' and form[-1].endswith('ing'):
+                # A registered action name can still follow a progressive auxiliary.
+                if (key, form) not in self.explicit or (denial and denial['english']) or roles[i] is None:
+                    return False
+        return _order(tuple(key for key, _ in parts if key)) == target
+
+    def _counter(self, field):
+        """A possible counterexample is a navigation hint, not a factual verdict."""
+        text = normal(field.strip())
+        if not _COUNTER.search(text) or _PROHIBITION.match(text):
+            return False
+        if re.match(r'never\s+', text):
+            key, form = next(self._scan(text.removeprefix('never'), skip_links=False), (None, ()))
+            if (key and key[0] == 'action' and (key, form) in self.explicit
+                    and not form[-1].endswith(('ed', 'ing'))):
+                return False
+        return True
+
+    def candidates(self, query, visible, *, protected=()):
         """Rank whole phrases within one visible field. Unknown modifiers stay literal."""
         if not query.strip() or len(query) > 80:
             return []
@@ -161,11 +226,41 @@ class Lexicon:
                         best = max(best, 2 if order == target else 1)
             return best
         hits = []
+        fields = {}
         for row in visible.values():
-            score = max(quality(row['title']), quality(row['body']))
+            body_score = quality(row['body'])
+            score = max(quality(row['title']), body_score)
             if score:
                 hits.append((score, row['day'], row['id']))
-        return [key for _, _, key in sorted(hits, reverse=True)]
+                if body_score or not row['body'].strip():
+                    fields[row['id']] = row['body'] if body_score else row['title']
+        hits.sort(reverse=True)
+        if (self.extra or len(hits) < 2 or len(target) < 2 or any(k[0] == 'literal' for k in target)
+                or not self._whole(query, target)):
+            return [key for _, _, key in hits]
+        # Reserve at most one possible counterexample and one whole statement
+        # per score. All remaining leads retain their relative order.
+        result = []
+        for _, tied in groupby(hits, key=lambda hit: hit[0]):
+            ids = [key for _, _, key in tied]
+            counter = statement = denial = None
+            for key in ids:
+                if key in protected or key not in fields:
+                    continue
+                field = fields[key]
+                # A negative marker in another clause cannot qualify this match.
+                if any(self._counter(part) and quality(part) for part in _COUNTER_CLAUSES.split(field)):
+                    if counter is None:
+                        counter = key
+                    if denial is None and self._whole(field, target):
+                        denial = key
+                elif statement is None and self._whole(field, target):
+                    statement = key
+            # A complete denial anywhere in the group outranks a possible one.
+            first = dict.fromkeys(k for k in (denial or counter, statement) if k is not None)
+            result.extend(first)
+            result.extend(k for k in ids if k not in first)
+        return result
 
 
 def _role(domain):
@@ -220,8 +315,8 @@ _primary = Lexicon(_groups)
 _secondary = Lexicon(_groups, extra=_overlap(CONCEPTS, TERMS, _primary))
 
 
-def candidates(query, visible, *, supplemental=True):
-    hits = _primary.candidates(query, visible)
+def candidates(query, visible, *, supplemental=True, protected=()):
+    hits = _primary.candidates(query, visible, protected=protected)
     return hits if hits or not supplemental else _secondary.candidates(query, visible)
 
 
