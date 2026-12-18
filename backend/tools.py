@@ -256,8 +256,9 @@ class Reader:
         if tool == 'state.compare':
             if facts.day(value) > when or value < s.scope.start:
                 raise ValueError('Outside effective time')
-            before = replace(s.scope, valid_on=value).read(s.server, s.rev)
-            left = {f['id']:f for f in facts.timeline(before, value)}
+            # Apply the same decision-link and quotation masks on both sides.
+            before = wm.EvidenceSession(s.server, replace(s.scope, valid_on=value), s.rev)
+            left = {f['id']:f for f in facts.timeline(before.rows, value)}
             right = {f['id']:f for f in facts.timeline(s.rows, when)}
             # Historical facts are not citation authority for today's snapshot.
             result = dict(added=[x for k,x in right.items() if k not in left],
