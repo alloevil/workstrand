@@ -106,6 +106,8 @@ def analyze_snapshot(rows, project, day, *, changed="", extension=None):
     modes = predicates(extension)
     scoped = [item for x in rows if x.get("p") == project and not x.get("demo")
               and not x.get("wiki") and (item := ledger.as_of(x, day)) is not None]
+    challenged = {claim['refutes'] for row in scoped for claim in ledger.visible(row,day)
+                  if claim.get('refutes')}
     pool = {x["id"]: x for x in scoped}
     if len(pool) != len(scoped):
         raise ValueError("Duplicate note")
@@ -153,6 +155,9 @@ def analyze_snapshot(rows, project, day, *, changed="", extension=None):
             return len(edges)-1
         edge(source, 'belongsTo', project_id, x['title'])
         for claim in ledger.visible(x, day):
+            if claim.get('refutes') or claim['id'] in challenged:
+                issues.append(dict(kind='counterevidence',source=_evidence(x,claim['evidence']['quote'])))
+                continue
             subject = claim['subject']
             a = project_id if subject == project else entity(subject, 'Resource')
             ref = dict(_evidence(x,claim['evidence']['quote']), fact=claim['id'])

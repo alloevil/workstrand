@@ -5,7 +5,7 @@ import json
 import threading
 from typing import FrozenSet, Optional
 
-from . import memory_engine as mem, facts
+from . import memory_engine as mem, facts, terminology
 from .task_judgment import response
 
 
@@ -212,32 +212,35 @@ class Scope:
     def include(self, x):
         return self.permitted(x) and self.start <= x['day'] <= (self.end or '9999-12-31')
 
-    def validate(self,rows):
+    def validate(self,rows,when=None):
         # Authorize before following a prerequisite. Date projection stays after
         # source validation so a backfilled note keeps only its effective spans.
         candidates=(r for r in rows if self.permitted(r))
-        return facts.validate_lineage(candidates,self.valid_on or date.today().isoformat())
+        return facts.validate_lineage(candidates,self.valid_on or when or date.today().isoformat())
 
-    def snapshot(self, s, rev=None):
+    def snapshot(self, s, rev=None, *, when=None, alerts=None):
+        when = self.valid_on or when or facts.project_day(s.opt,self.project)
         with s.db() as c:
             if self.historical:
                 # Borrowed connections can already own a transaction.
                 c.execute('SAVEPOINT agent_view')
                 try:
                     head = c.execute('SELECT rev FROM app WHERE id=1').fetchone()[0]
-                    rows = dated_rows(c, self)
+                    rows = dated_rows(c, self, when, alerts)
                 finally:
                     c.execute('RELEASE agent_view')
             else:
-                snapshot = s.state(c)  # single SELECT for revision and rows
+                snapshot = mem.verified_state(s,c)
                 head, rows = snapshot['rev'], snapshot['rows'] or []
         if rev is not None and rev != head:
             raise ValueError('stale')
         if not self.historical:
-            rows = self.validate(rows)
+            rows = self.validate(rows,when)
+            if alerts is not None:
+                alerts.extend(facts.invalidations(filter(self.include,rows),when))
         selected = [x for x in rows if self.include(x)]
         if not self.valid_on:
-            today = date.today().isoformat()
+            today = when
             selected = [facts.mask(x, facts.visible(x,today)) if x.get('factLog') else x for x in selected]
         return head, selected
 
@@ -251,12 +254,14 @@ def historical_projects(s, d):
     return dict(projects=sorted({row['p'] for row in rows if not row.get('wiki')}))
 
 
-def dated_rows(c, scope):
+def dated_rows(c, scope, when=None, alerts=None):
     """No live index or AI cache participates in a historical read."""
     view = mem.snapshot(c, scope.known_at or None)
     if not view['ok']:
         raise ValueError('Journal integrity failed')
-    rows = scope.validate(view['rows'])
+    rows = scope.validate(view['rows'],when)
+    if alerts is not None:
+        alerts.extend(facts.invalidations(filter(scope.include,rows),when))
     if not scope.valid_on:
         return rows
     return [item for row in rows
@@ -267,7 +272,7 @@ def rank(rows, query, limit=6):
     """Search only the in-memory snapshot, including text no longer in today's index."""
     terms = set(mem.query_tokens(query)[:64])
     def score(row):
-        return len(terms.intersection(mem.tokens(row['title']+' '+row['body']+' '+row['p'])))
+        return len(terms.intersection(mem.visible_tokens(row)))
     hits = [(score(row),row) for row in rows]
     hits.sort(key=lambda pair:(pair[0],pair[1]['day'],pair[1]['id']), reverse=True)
     return [row for points,row in hits if points][:limit]
@@ -356,12 +361,37 @@ def excerpt(row, expanded=False):
     return short
 
 
+def alias_matches(rows, visible, query, when):
+    """Expand only observed, unambiguous aliases inside each authorized project."""
+    names = {}
+    for fact in facts.timeline(rows,when):
+        if fact['predicate'] != 'alias' or fact['status'] != 'Confirmed':
+            continue
+        a,b = fact['subject'].casefold(), fact['object'].casefold()
+        for left,right in ((a,b),(b,a)):
+            names.setdefault((fact['project'],left),set()).add(right)
+    terms={}
+    for (project,key), candidates in names.items():
+        if len(candidates)==1 and terminology.contains(query,key):
+            terms.setdefault(project,set()).update(candidates)
+    if not terms:
+        return []
+    hits=[]
+    for row in visible.values():
+        words=terms.get(row['p'])
+        if words and any(terminology.contains((row['title']+'\n'+row['body']).replace('[excluded]','\n'),w) for w in words):
+            hits.append(row)
+    return [r['id'] for r in sorted(hits,key=lambda x:(x['day'],x['id']),reverse=True)]
+
+
 class EvidenceSession:
     """Request-local, read-only tools. Only exposed original excerpts can support claims."""
     def __init__(self, s, scope, rev):
         self.server = s
         self.scope = scope
-        self.rev, self.rows = scope.snapshot(s, rev)
+        self.when = scope.valid_on or facts.project_day(getattr(s,'opt',{}.get),scope.project)
+        self.invalidations = []
+        self.rev, self.rows = scope.snapshot(s, rev, when=self.when, alerts=self.invalidations)
         self.links = facts.decision_links(self.rows)
         # Hide unverified replacement claims from every lookup, not only history.
         broken = set(self.links['broken'])
@@ -369,7 +399,7 @@ class EvidenceSession:
             self.rows = [dict(r, decisions=[dict(d, state='stale') if d['state']=='confirmed' else d
                                            for d in r.get('decisions', [])])
                          if r['id'] in broken and r.get('replaces') else r for r in self.rows]
-        self.allowed = mem.projected(self.rows, today=scope.valid_on or None)
+        self.allowed = mem.projected(self.rows, today=self.when)
         self.used = {}
         self.steps = []
         self.audit = []
@@ -381,7 +411,7 @@ class EvidenceSession:
         # Compute conflicts inside the already-authorized snapshot. The original
         # record stays authoritative for citation checks and canonical proof hashes.
         self.effective = {}
-        when = scope.valid_on or date.today().isoformat()
+        when = self.when
         for fact in facts.timeline(self.readable, when):
             proof = fact['evidence']
             hint = {k:fact[k] for k in ('subject','predicate','object','valid_from','status')}
@@ -396,9 +426,13 @@ class EvidenceSession:
             view = mem.snapshot(c,scope.known_at or None)
             if not view['ok'] or c.execute('SELECT rev FROM app').fetchone()[0] != self.rev:
                 raise ValueError('Stale journal')
-        row = next((r for r in scope.validate(view['rows']) if r['id']==key and r['p']==self.notes[key]['p']),{})
+        row = next((r for r in scope.validate(view['rows'],self.when) if r['id']==key and r['p']==self.notes[key]['p']),{})
         result=[]
         for f in row.get('factLog',[]):
+            if f['valid_from'] is None:
+                if not (scope.start or scope.end or scope.valid_on):
+                    result.append(dict(id=f['id'],status='Undated',valid_from=None))
+                continue
             if not scope.start <= f['valid_from'] <= (scope.end or '9999-12-31'):
                 continue
             if scope.valid_on and f['valid_from'] > scope.valid_on:
@@ -417,15 +451,44 @@ class EvidenceSession:
             for i,row in enumerate(rows,1):
                 ranks[row['id']]={'lexical':i}
         else:
-            rows, methods = mem.search(self.server, query, self.readable, semantic, limit, ranks=ranks,revision=self.rev)
-        when = self.scope.valid_on or date.today().isoformat()
+            rows, methods = mem.search(self.server, query, self.readable, semantic, limit, ranks=ranks,
+                                       revision=self.rev,scoped=self.scope.project is not None or
+                                       self.scope.ids is not None or bool(self.scope.start or self.scope.end))
+        when = self.when
         linked = facts.related(self.readable, query, when)
-        # Edges are journal data, never inferred from the benchmark question class.
-        for row in rows[:2]:
-            source = self.notes[row['id']]
+        # Match projected text only. Never consult current project glossaries on replay.
+        if str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off'):
+            channels,compound=terminology.candidates(query,self.visible)
+            if compound:
+                # A single common component (e.g. customer) cannot seed the graph.
+                complete={key for ids in channels.values() for key in ids}
+                for key in list(ranks):
+                    if key not in complete:
+                        ranks[key].pop('lexical',None)
+                        if not ranks[key]:
+                            del ranks[key]
+            for name,keys in channels.items():
+                methods.append('Local terms' if name=='terminology' else 'Related leads')
+                # Preserve lexical order among full hits. Exact matches outrank translations.
+                keys.sort(key=lambda k:ranks.get(k,{}).get('lexical',float('inf')))
+                for i,key in enumerate(keys,1):
+                    ranks.setdefault(key,{})[name]=i
+        weights={'relation':.5,'related':.25,'terminology':1.25}
+        def score(k):
+            return sum(weights.get(name,1)/(29+pos) for name,pos in ranks[k].items())
+        # The same two-seed budget applies to direct term and original lexical/vector hits.
+        # A weak lead must never pull in another record by association.
+        seeds=sorted((k for k,v in ranks.items() if 'related' not in v),key=lambda k:(-score(k),k))
+        for key in seeds[:2]:
+            source = self.notes[key]
             target = source.get('parent')
-            if target in self.visible and self.notes[target]['p']==source['p'] and target!=source['id']:
+            if target in self.visible and self.notes[target]['p']==source['p'] and target!=key:
                 linked.append(target)
+        aliases = alias_matches(self.readable,self.visible,query,when)
+        if aliases:
+            methods.append('Scoped aliases')
+            for position,key in enumerate(aliases,1):
+                ranks.setdefault(key,{})['alias']=position
         entities = facts.resolve(self.readable,when,query)
         for channel,keys in [('relation',linked),('entity',[k for e in entities for k in e['sources']])]:
             if keys:
@@ -433,8 +496,6 @@ class EvidenceSession:
             for i,k in enumerate(dict.fromkeys(keys),1):
                 if k in self.visible:
                     ranks.setdefault(k,{})[channel]=i
-        def score(k):
-            return sum((.5 if name=='relation' else 1)/(29+pos) for name,pos in ranks[k].items())
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         return [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]],methods
 
@@ -495,7 +556,7 @@ class EvidenceSession:
         return self.offer([self.allowed[key]] if key in self.allowed else [], 'open_record', True)
 
     def decisions(self):
-        when=self.scope.valid_on or date.today().isoformat()
+        when=self.when
         links=self.links
         predecessors={target:source for source,target in links['edges']}
         rows=[x for x in self.visible.values() if x['decisionStates'] or x['id'] in predecessors or x['id'] in links['broken']
@@ -565,8 +626,17 @@ def timeline_view(s, d):
                 legacy.append(dict(id=row['id'],p=row['p'],day=row['day'],title='',body='\n'.join(lines),
                                    versions=[None]*len(row.get('versions',[])),identityLog=row.get('identityLog',[]),
                                    aliases=row.get('aliases',[])))
-        return dict(rows=legacy, facts=facts.timeline(facts.validate_lineage(pool.values(),day),day))
+        validated = facts.validate_lineage(pool.values(),day)
+        return dict(rows=legacy, facts=facts.timeline(validated,day),
+                    invalidations=facts.invalidations(validated,day))
     view=project(scope.valid_on)
+    # Keep the project switcher, but expose names only on a displayed day.
+    # A genuine backfill can make a project visible before the note date.
+    projects={x['p'] for x in source if x.get('p') and x['day']<=max(scope.valid_on,baseline)}
+    for day in {scope.valid_on,baseline}-{''}:
+        if any(x.get('factLog') and x['p'] not in projects for x in source):
+            projects.update(x['p'] for x in facts.validate_lineage(source,day)
+                            if x.get('p') and facts.visible(x,day))
     return dict(**view,first=history['first'],rev=head,ok=True,
                 previous=facts.timeline(facts.validate_lineage(pool.values(),baseline),baseline) if baseline else None,
-                projects=sorted({x['p'] for x in source if x.get('p')}))
+                projects=sorted(projects))

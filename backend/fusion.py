@@ -380,18 +380,49 @@ def _clauses(text):
         value=fragment.strip()
         if not value:
             continue
-        status=re.fullmatch(r'(验收|交付|审核|签收|付款|测试)(?:状态|结果)?(?:尚未核实|待核实|仍待核实|还未核实)',value)
+        status=re.fullmatch(r'(验收|交付|审核|签收|付款|测试)(?:状态|结果|结论)?(?:尚未|仍待|还未|待|未)(?:核实|确认)',value)
         parts.add(status[1]+'待核实' if status else value)
     if any(re.fullmatch('(验收|交付|审核|签收|付款|测试)待核实',p) for p in parts):
         parts.discard('属于待核实信息')
     return frozenset(parts)
 
 
+def pending_paraphrases(items,source):
+    """Merge only direct, date-bound restatements with an explicit identical subject."""
+    groups={}
+    out=[]
+    pattern=re.compile(r'([\w-]{2,40}?)(验收|交付|审核|签收|付款|测试)(?:状态|结论|结果)?(?:仍待|待|尚未|未)(确认|核实)[。.]?')
+    for item in items:
+        refs=item['refs']
+        match=pattern.fullmatch(item['text'])
+        if (not match or len(refs)!=1 or any(k in item for k in ('proof','variants','conflict'))
+                or refs[0]['quote'].strip('。.')!=item['text'].strip('。.')):
+            out.append(item)
+            continue
+        row=source[refs[0]['id']]
+        if (not row.get('day') or row.get('_bindings') or not row.get('p')
+                or refs[0]['quote'].strip('。.')!=row['body'].strip('。.')):
+            out.append(item)
+            continue
+        key=(row['p'],row['day'],match.groups())
+        if key not in groups:
+            groups[key]=len(out)
+            out.append(item)
+            continue
+        idx=groups[key]
+        prev=out[idx]
+        if any(ref['id']==row['id'] for ref in prev['refs']):
+            out.append(item)
+            continue
+        out[idx]=dict(prev,refs=prev['refs']+refs,variants=prev.get('variants',[prev])+[item])
+    return out
+
+
 def collapse_related(items,source):
     """Consolidate equivalent formulations with identical evidence, keeping the full reversible group."""
     groups={}
     output=[]
-    for item in items:
+    for item in pending_paraphrases(items,source):
         terms=_clauses(item['text'])
         refs=tuple(sorted((ref['id'],ref['quote']) for ref in item['refs']))
         if not refs or not terms or 'variants' in item or 'conflict' in item or 'proof' in item:

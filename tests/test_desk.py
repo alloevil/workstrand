@@ -615,7 +615,7 @@ class DraftAssistance(unittest.TestCase):
         self.assertEqual(len(entry.recall([dict(HISTORY[0],p=str(i)) for i in range(12)],
                                           '星桥',list(map(str,range(12))),'')),10)
         with patch.object(s,'db',return_value=nullcontext(None)), \
-                patch.object(s,'state',return_value=dict(rows=history,rev=5)), \
+                patch.object(entry.mem,'verified_state',return_value=dict(rows=[dict(x,id=str(i)) for i,x in enumerate(history)],rev=5)), \
                 patch.object(s,'chat') as chat,patch.object(s,'cfg',{'DRAFT_MEMORY':True}), \
                 patch.dict(s.os.environ,{},clear=True):
             chat.return_value=s.dump(dict(items=[part,last]))

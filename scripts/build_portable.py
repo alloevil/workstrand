@@ -27,6 +27,7 @@ files = [
     'backend/fusion.py',
     'backend/claims.py',
     'backend/work_memory.py',
+    'backend/terminology.py',
     'backend/intelligence.py',
     'backend/memory_engine.py',
     'backend/facts.py',

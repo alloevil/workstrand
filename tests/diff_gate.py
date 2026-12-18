@@ -447,6 +447,15 @@ def core_fact_editor(browser, app, collect):
         expect(area).to_contain_text('所选时间内没有已登记的事实')
         with server.db() as c:
             assert server.state(c)['rev']==4
+        # R3-06: distinguish invalidation from an empty result, even without a visible predecessor.
+        notice=dict(note='n',fact='x',predicate='owner',reason='dependency_unavailable')
+        counter=dict(id='f',subject='星桥',predicate='owner',object='林工',status='Counterevidence',
+                     evidence=dict(note='n',version=1,quote='林工不负责'),valid_from='2026-04-05')
+        p.route(host+'journal',lambda route:route.fulfill(json=dict(
+            ok=True,rows=[],facts=[counter],invalidations=[notice])),times=1)
+        click('查询')
+        expect(area).to_contain_text('必要依据不可用')
+        expect(area).to_contain_text('反证')
         assert not errors,errors
         collect(p)
         p.context.close()

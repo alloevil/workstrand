@@ -4,7 +4,7 @@ import os
 import re
 import tempfile
 import threading
-from . import grounding, memory_engine as mem, work_memory
+from . import facts, grounding, memory_engine as mem, work_memory
 from urllib.parse import urlsplit
 
 LOCK = threading.Lock()
@@ -93,12 +93,12 @@ def draft_history(s, d, names, selected):
     if d['memory'] is not True or not s.intel.enabled(s, 'DRAFT_MEMORY'):
         raise ValueError('History disabled')
     with s.db() as c:
-        snapshot = s.state(c)
+        snapshot = mem.verified_state(s,c)
     if d.get('rev') != snapshot['rev']:
         raise ValueError('Workspace changed')
     permitted = {selected} if selected else set(names)
-    pool = {x.get('id', i): x for i,x in enumerate(snapshot['rows'] or [])
-            if not x.get('demo') and not x.get('wiki') and x.get('p') in permitted}
+    pool = facts.current_pool((x for x in snapshot['rows'] or []
+                               if not x.get('wiki') and x.get('p') in permitted), s.opt)
     rows = []
     for row in pool.values():
         safe = mem.record(row, pool)
@@ -128,7 +128,7 @@ def suggest(s,d):
             result = classify(s, data, history, engine)
         if d.get('memory'):
             with s.db() as c:
-                if s.state(c)['rev'] != d['rev']:
+                if mem.verified_state(s,c)['rev'] != d['rev']:
                     raise ValueError('Workspace changed')
         return result
     obj = s.task_judgment.response(s.chat(PROMPT,s.dump(data)))

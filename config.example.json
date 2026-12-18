@@ -3,6 +3,7 @@
   "MODEL_NAME": "",
   "AUTO_EXTRACT": false,
   "SEARCH_MODE": "sqlite",
+  "LOCAL_TERMS": true,
   "SAG_ROOT": "",
   "SAG_JS": "",
   "SERVER": "standard",

@@ -143,7 +143,16 @@ def compare(encoder=vector):
                        **{k:round(statistics.mean(v[k] for v in positives),4) for k in ('recall','rr','ndcg')}))
     return dict(metrics=metrics,details=details,cases=cases,rows=rows,
                 sha256=hashlib.sha256(json.dumps([cases,rows,vocabulary],sort_keys=True).encode()).hexdigest())
-def repository(*, historical=False, encoder=None):
+# Interpretation of the original, frozen gold. This is evaluation metadata only.
+# Relevance is not entailment. In particular the final item is a weak lead only.
+INTERPRETATION={
+    ('供电中断','机房停电风险'):'risk_only',
+    ('交期','催办交货日期'):'topic_only',
+    ('用户投诉','客户反馈缺陷'):'related_only',
+}
+
+
+def repository(*, historical=False, encoder=None, local_terms=True):
     """Evaluate the current index and the separate journal replay path independently."""
     from backend import tools, memory_engine as m, work_memory as wm, intelligence as intel
     def day(n):
@@ -175,6 +184,7 @@ def repository(*, historical=False, encoder=None):
                 current=[r for r in notes(case['known']) if r['day']<=day(case['day'])]
                 m.setup(db,current)
             cfg=dict(EMBED_URL='test://vector',EMBED_NAME=getattr(encoder,'model','external'),EMBED_INPUT_TYPE='true') if encoder else {}
+            cfg['LOCAL_TERMS']=local_terms
             s=SimpleNamespace(db=lambda:db,opt=cfg.get,state=lambda db:dict(rows=current,rev=1))
             session=wm.EvidenceSession(s,wm.Scope.parse(scope),1)
             assert not set(session.visible).intersection(case['forbid']),case['id']
@@ -186,6 +196,17 @@ def repository(*, historical=False, encoder=None):
                 raise ValueError('Vector retrieval failed: '+case['id'])
             assert packet['status'] in ('empty','ok'),packet
             pred=[r['id'] for r in packet['records'][:3]]
+            # Score only ranked hits. Additional visible records are diagnostic, never gratis hits.
+            context=[r['id'] for r in packet.get('contextRecords',[])]
+            gold=set(case['gold'])
+            eligible=sorted(gold.intersection(session.visible))
+            terms=set(m.query_tokens(case['q']))
+            shared=set()
+            relevance='target' if gold else 'negative'
+            for key in eligible:
+                row=session.visible[key]
+                shared.update(terms.intersection(m.tokens(row['title']+' '+row['body']+' '+row['p'])))
+                relevance=INTERPRETATION.get((case['q'],row['title']),relevance)
             if pred:
                 opened=g('open_record',{'id':pred[0]})
                 assert opened['status']=='ok' and opened['remaining']==0
@@ -194,7 +215,10 @@ def repository(*, historical=False, encoder=None):
                 assert 'citation' in rec
                 raw=json.dumps(dict(items=[dict(text='仅测试引用格式',refs=[rec['citation']])]))
                 assert intel.verify(raw,session.sources,originals=session.allowed)['items']
-            result.append(dict(id=case['id'],pred=pred,split=case['split'],leaks=list(set(pred)&set(case['forbid'])),
+            result.append(dict(id=case['id'],pred=pred,split=case['split'],leaks=sorted(set(pred)&set(case['forbid'])),
+                            relevance=relevance,eligibleGold=eligible,sharedTerms=sorted(shared),context=context,
+                            contextOnlyGold=sorted(gold.intersection(context)-set(pred)),
+                            contextLeaks=sorted(set(context).intersection(case['forbid'])),
                             ranks=[r.get('ranks',{}) for r in packet['records'][:3]],
                             counter=sorted(set(pred)&set(case['counter'])),
                             irrelevant=sorted(set(pred)-set(case['counter'])-set(case['gold'])),
@@ -203,12 +227,30 @@ def repository(*, historical=False, encoder=None):
     for split in dict.fromkeys(r['split'] for r in result):
         sample=[r for r in result if r['split']==split]
         positive=[r['score'] for r in sample if r['score']]
-        metrics.append(dict(split=split,mode='journal' if historical else 'repo',positive=len(positive),negative=len(sample)-len(positive),
+        strict=[r['score'] for r in sample if r['score'] and r['relevance']!='related_only']
+        metrics.append(dict(split=split,local_terms=local_terms,mode='journal' if historical else 'repo',positive=len(positive),negative=len(sample)-len(positive),
+            extra_hits=sum(len(r['irrelevant']) for r in sample if r['score']),
+            related_only=sum(r['relevance']=='related_only' for r in sample),
+            direct_positive=len(strict),
+            direct_recall=round(statistics.mean(x['recall'] for x in strict),4) if strict else None,
+            context_only=sum(bool(r['contextOnlyGold']) for r in sample),
+            context_leaks=sum(len(r['contextLeaks']) for r in sample),
             counter_found=sum(len(r['counter']) for r in sample),
             counter_expected=sum(len(c['counter']) for c in cases if c['split']==split),
             vector='enabled' if encoder and not historical else 'not_tested',false_hits=sum(bool(r['irrelevant']) for r in sample if not r['score']),leaks=sum(len(r['leaks']) for r in sample),
             **{k:round(statistics.mean(x[k] for x in positive),4) for k in ('recall','ndcg','rr')}))
     return dict(metrics=metrics,details=result)
 
+def offline_controls():
+    """Matched deterministic ablations. Real embeddings are a separate opt-in experiment."""
+    return dict(lexical=repository(local_terms=False),current=repository(),
+                snapshot_lexical=repository(historical=True,local_terms=False),
+                snapshot=repository(historical=True))
+
+
 if __name__=='__main__':
-    print(json.dumps(dict(reference=compare(),repository=repository(),journal=repository(historical=True)),ensure_ascii=False,indent=2))
+    results=offline_controls()
+    # Preserve existing output names for saved diagnostic readers.
+    print(json.dumps(dict(reference=compare(),repository=results['current'],journal=results['snapshot'],
+                          lexical=results['lexical'],journal_lexical=results['snapshot_lexical']),
+                     ensure_ascii=False,indent=2))
