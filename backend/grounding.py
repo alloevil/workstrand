@@ -2,6 +2,8 @@
 import json
 import re
 
+from . import events
+
 # The model selects a semantic pair. UI labels are never sent as classification options.
 LABELS = {
     'meeting.scheduled': ('会议安排','Meeting scheduled'),
@@ -49,6 +51,8 @@ For each segment choose exactly one event_type and stage from these type.stage p
 Choose the most specific supported type. Scheduling/rescheduling is not holding a meeting
 or a policy decision. A task requested of someone, their promise, receipt and acceptance
 are distinct. Prefer delivery over task for external requests and promises. A potential failure is incident.risk. A fix is incident.resolved.
+Waiting for a named party to send an item is delivery.requested unless they actually committed.
+Returning a deliverable to its sender (已退回) is delivery.rejected, even for a custom document.
 For testing in progress use test.active. Only explicit choices are decisions. Do not create decisions from milestones or appointments.
 For generic notes, pure negations, undecided hypotheticals and instructions use note.unspecified,
 empty project, fields, refs and facts. For other.recorded supply a concise custom template
@@ -130,6 +134,17 @@ def prepare(item, text, raw, history, project):
     refs = item.get('refs',[])
     if not isinstance(refs,list) or any(type(i)!=int or not 1<=i<=len(history) for i in refs):
         raise ValueError('Invalid reference')
+    # A complete literal statement can narrow a generic label or remove an
+    # unsupported commitment. Never infer acceptance from a different label.
+    if (project and not facts and evidence == raw.strip()
+            and key in ('other.recorded', 'delivery.promised')):
+        candidate = 'requested' if key=='delivery.promised' else 'rejected'
+        proposed = dict(event, type='delivery', stage=candidate)
+        meta = dict(event=proposed, raw=raw, evidence=evidence)
+        source = dict(captureMode='semantic', p=project, title=evidence, body='', organised=meta)
+        if events.delivery_event(source):
+            event = proposed
+            key = 'delivery.'+candidate
     name = LABELS[key][0 if re.search(r'[\u3400-\u9fff]',text) else 1]
     custom = item.get('template','')
     if key=='other.recorded' and custom and not any(h.get('template')==custom for h in history):

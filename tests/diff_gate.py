@@ -53,6 +53,10 @@ def draft_assistance(browser, app, collect):
             if len(requests)==1:
                 return route.fulfill(status=400)
             raw=requests[-1]['draft']
+            if raw in ('青屿承诺周五提供图纸','青屿承诺周五提供清单'):
+                return route.fulfill(json=dict(items=[dict(raw=raw,project='审图',new=False,
+                    template='交付承诺',fields={},facts=[dict(kind='todo',quote=raw)],evidence=raw,sources=[],
+                    event=dict(type='delivery',stage='promised',span=[0,len(raw)],fields=[],facts=[[0,len(raw)]]))]))
             parts=raw.splitlines(keepends=True)
             items=[dict(raw=v,project='审图' if not i else '云雀',new=bool(i),template='需求调研',
                         fields={'议题':'范围'},facts=[dict(kind='todo',quote='确定范围')],
@@ -139,6 +143,17 @@ def draft_assistance(browser, app, collect):
     assert revised['facts']==a['facts'] and revised['fields']==a['fields']
     assert 'event' not in revised
     assert saved[-1][0]['versions'][-1]['organised']['raw']==a['raw']
+    note.fill('青屿承诺周五提供清单')
+    p.locator('.entryAI button').first.click()
+    p.get_by_label('事项分类').first.select_option('')
+    expect(p.locator('.entryAI .eventEvidence')).to_have_count(0)
+    p.locator('.entryAI').get_by_text('忽略，仅保留原文').click()
+    note.fill('青屿承诺周五提供图纸')
+    p.locator('.entryAI button').first.click()
+    p.get_by_text('不跟踪此事件',exact=True).click()
+    expect(p.locator('.entryAI .eventEvidence')).to_have_count(0)
+    expect(p.locator('.entryAI section')).to_have_count(1)
+    p.locator('.entryAI').get_by_text('忽略，仅保留原文').click()
     note.fill('讨论确定范围')
     p.locator('.entryAI button').first.click()
     expect(p.locator('.entryAI section')).to_have_count(1)
@@ -300,6 +315,17 @@ def exercise(browser,app,collect):
       const a={id:'task',p:'Pine',title:'明天提交审图报告',body:'',day:'2026-12-10',time:'12:00'}
       const b={...a,id:'update',title:'审图报告已提交',day:'2026-12-11'}
       const view=(x,y)=>replayEvents([x,y],'2026-12-14')
+      const delivery=(id,title,stage)=>({...a,id,title,captureMode:'semantic',day:'2026-12-0'+id,
+        organised:{raw:title,evidence:title,facts:[],event:{type:'delivery',stage,span:[0,title.length]}}})
+      const initialCommit=delivery('1','等待青屿提供图纸','requested')
+      const revised=delivery('2','青屿承诺周五提供图纸','promised')
+      const received=delivery('3','已收到青屿的图纸','received')
+      const accepted=delivery('4','已验收通过青屿的图纸','accepted')
+      if(capture({...received,title:'修改'}).updates.length||capture({...received,decisions:[{quote:received.title}]}).updates.length)return false
+      const chain=(...rows)=>replayEvents([initialCommit,revised,...rows],'2026-12-14').extract(initialCommit).items[0]
+      if(chain().state!=='rescheduled'||chain(received).state!=='received'||chain(accepted).done||
+         !chain(received,accepted).done||chain({...received,p:'other'},accepted).done||
+         chain(delivery('3','已收到青屿的图纸','accepted'),accepted).done)return false
       const initial=view(a,b).extract(a).items[0]
       if(initial.done||view({...a,taskMode:'legacy'},b).events.length)return false
       const change={workId:initial.workId,action:'completed',version:1,quote:b.title}

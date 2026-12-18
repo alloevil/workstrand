@@ -84,7 +84,15 @@ Workstrand 借鉴 [Proof-Carrying Claims](https://arxiv.org/abs/2612.18116) 的�
 
 同一条记录在输入批次内必须唯一，引文在标题与正文内也必须唯一。引用的原文、项目、日期和位置可供复核。事项状态仅对所选范围内的投影成立。例如仅查询截至周三的日志，会排除周四的验收记录。任何提取错误、错误录入或范围选择错误仍可能影响结论。快照摘要用于检测变化，不提供签名认证。
 
+对于选定项目的单句交付，系统要求事件证据的原文位置和句意一致。无附加事项且证据覆盖整句时，明确的等待可以纠正误标的承诺，明确的退回可以纠正普通记录。不会由此推断验收通过。若已保存的分类漏掉同一主体、同一交付物的后续明确状态变化，系统暂停核验旧状态，直到有新的有效事件。仅当模型引用完整标题或正文、引文唯一且去掉句末标点后精确命中事项键时，才允许规范化引文。
+
 ## Claim verification
+
+A saved v3 delivery can enter the same scoped replay as historical work. Python and JavaScript check the raw segment, its UTF-16 evidence span and an independent reading of the complete sentence under the shared grammar. Only an explicit request or promise with a named party and object starts tracking. A later date can revise a unique open promise. Receipt must precede acceptance or return. A return allows another receipt. Project, party (including explicit aliases) and object must match. Conflicting or ambiguous transitions stay unapplied.
+
+The replay uses literal wording, never a model-normalized field. Unsupported wording can leave the projection incomplete. The preview lets users skip the delivery event. Corrections and edited source text suppress stale associations. Scoped replay recomputes status before proof verification, so changing a receipt's project can invalidate a later acceptance.
+
+Before saving, a complete single-sentence quote without additional facts can correct a promise label to a request or a generic record to an explicit return. Neither correction can grant acceptance. A later explicit but unrecognized transition for the same party and object withholds proof of a superseded status. A full, unique title or body citation may retain sentence punctuation if removing it yields the exact work key. A partial quote or invented punctuation fails verification.
 
 For Agent answers and summaries, [intelligence.py](../backend/intelligence.py) accepts a restricted item inside the usual `items` array.
 

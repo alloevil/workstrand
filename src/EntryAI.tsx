@@ -122,7 +122,8 @@ export function EntryAI({w,text}:{w:any,text:string}){
   show(items!.map((item,n)=>{
    if(i!==n)return item
    const next={...item,...patch,corrected:true}
-   if(item.event)next.event={...item.event,fields:item.event.fields.filter(f=>Object.hasOwn(next.fields,f.name)),
+   if(item.event?.type==='delivery'&&patch.facts)next.event=undefined
+   else if(next.event&&item.event)next.event={...item.event,fields:item.event.fields.filter(f=>Object.hasOwn(next.fields,f.name)),
     facts:item.event.facts.filter((_,j)=>next.facts.some(f=>f.quote===item.facts[j].quote))}
    return next
   }))
@@ -157,6 +158,10 @@ export function EntryAI({w,text}:{w:any,text:string}){
      <option value="">{t('忽略','Dismiss')}</option>
     </select><span>{f.quote}</span>
    </div>)}
+   {item.event?.type==='delivery'&&<div className="bar">
+    <small>{t('保存后，原文可核对的交付事件会参与项目状态跟踪。','Supported delivery statements can update project tracking when saved.')}</small>
+    <button className="link" onClick={()=>change(i,{event:undefined})}>{t('不跟踪此事件','Skip event tracking')}</button>
+   </div>}
    <EventEvidence item={item} t={t}/>
    {item.evidence&&<small>{t('依据','Evidence')} · {item.evidence}</small>}
    {item.sources.map(s=><details key={s.ref}><summary>{s.corrected?t('参考纠正','Correction'):t('参考历史','History')} · {s.project} · {s.day}</summary>{s.excerpt}</details>)}
