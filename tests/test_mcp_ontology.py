@@ -16,7 +16,7 @@ async def main():
         for filename in ('server.py','mcp_server.py','workstrand.py'):
             shutil.copy(root/filename, tmp)
         (Path(tmp)/'backend').mkdir()
-        for filename in ('__init__.py','capture.py','capture.json','events.py','entry.py','grounding.py','langextract_adapter.py','task_judgment.py','memory_engine.py','claims.py','work_memory.py','intelligence.py','fusion.py','deepfusion.py'):
+        for filename in ('__init__.py','capture.py','capture.json','events.py','entry.py','grounding.py','langextract_adapter.py','task_judgment.py','memory_engine.py','facts.py','tools.py','claims.py','work_memory.py','intelligence.py','fusion.py','deepfusion.py'):
             shutil.copy(root/'backend'/filename, Path(tmp)/'backend')
         rows=json.loads((root/'examples/impact.json').read_text(encoding='utf8'))
         subprocess.run([sys.executable,'-c',
@@ -26,7 +26,15 @@ async def main():
         async with stdio_client(params) as (reader,writer):
             async with ClientSession(reader,writer) as client:
                 await client.initialize()
-                assert 'work_context' in [v.name for v in (await client.list_tools()).tools]
+                names={v.name for v in (await client.list_tools()).tools}
+                assert {'work_context','core_read','core_tools'} <= names
+                assert not {'save','confirm','facts'} & names
+                tools=await client.call_tool('core_tools',{})
+                assert 'timeline.query' in str(tools.content)
+                items=await client.call_tool('core_read',dict(tool='memory.search',args={'query':'Pilot'},project='Pilot'))
+                assert not items.isError and 'Pilot' in str(items.content)
+                blocked=await client.call_tool('core_read',dict(tool='save',args={}))
+                assert blocked.isError
                 out=await client.call_tool('work_context',{'day':'2026-12-08','project':'Pilot','changed':'Scope'})
                 assert not out.isError,out.content
                 facts=json.loads(out.content[0].text)['facts']

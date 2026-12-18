@@ -62,9 +62,9 @@ result=tk.StringVar(value=tr("连接测试只发送一句测试文本。修改�
 ttk.Label(frame,textvariable=result,wraplength=540).grid(row=10,columnspan=2,sticky="w",pady=10)
 workflow=tk.BooleanVar(value=bool(cfg.get('AUTO_WIKI',False)))
 ttk.Checkbutton(frame,text=('Automatically send all project logs to the model for Wiki drafts, including existing logs' if english else '自动向模型发送各项目日志并更新 Wiki 草稿（含历史记录）'),variable=workflow).grid(row=12,columnspan=2,sticky="w",pady=8)
-ttk.Label(frame,text='Agent runtime' if english else 'Agent 运行框架').grid(row=13,column=0,sticky='w')
-values['AGENT_RUNTIME']=tk.StringVar(value=cfg.get('AGENT_RUNTIME','basic'))
-ttk.Combobox(frame,values=['basic','microsoft','pi','hermes'],state='readonly',textvariable=values['AGENT_RUNTIME']).grid(row=13,column=1,sticky='ew')
+ttk.Label(frame,text='Hermes Agent · Python').grid(row=13,column=0,sticky='w')
+values['HERMES_PYTHON']=tk.StringVar(value=os.getenv('HERMES_PYTHON') or cfg.get('HERMES_PYTHON',''))
+ttk.Entry(frame,textvariable=values['HERMES_PYTHON']).grid(row=13,column=1,sticky='ew')
 def settings():
     data={k:v.get().strip() for k,v in values.items()}
     url=data['MODEL_URL']
@@ -87,12 +87,9 @@ def test():
     result.set(tr('正在测试…'))
     def do_test():
         try:
-            payload=json.dumps(dict(model=data['MODEL_NAME'],messages=[dict(role='user',content='Reply OK')])).encode()
-            headers={'Content-Type':'application/json'}
-            if data['MODEL_KEY']:headers['Authorization']='Bearer '+data['MODEL_KEY']
-            req=urllib.request.Request(data['MODEL_URL'],payload,headers)
-            with urllib.request.urlopen(req,timeout=20) as r:
-                if not json.load(r)['choices'][0]['message']['content']:raise ValueError()
+            from backend import runtime_agent
+            from types import SimpleNamespace
+            runtime_agent.run_hermes(SimpleNamespace(opt=data.get),'Reply OK','Connection check',[],None)
             text=tr('已收到模型回复。')
         except Exception as e:
             text=tr('连接失败，请检查接口地址、证书、模型名和密钥。')+type(e).__name__
@@ -103,7 +100,7 @@ def launch():
         data=settings()
         key=data.pop('MODEL_KEY')
         out=path.with_suffix('.tmp')
-        out.write_text(json.dumps({**{k:v for k,v in cfg.items() if not k.endswith("_KEY")},**data},ensure_ascii=False,indent=2),encoding='utf-8')
+        out.write_text(json.dumps({**{k:v for k,v in cfg.items() if not k.endswith("_KEY") and k!="AGENT_RUNTIME"},**data},ensure_ascii=False,indent=2),encoding='utf-8')
         out.replace(path)
         env={**os.environ,**{k:str(v) for k,v in data.items()},'MODEL_KEY':key}
         subprocess.Popen([sys.executable,str(base/'server.py')],cwd=base,env=env,start_new_session=os.name!='nt',creationflags=getattr(subprocess,'CREATE_NEW_CONSOLE',0))

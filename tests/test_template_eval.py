@@ -159,6 +159,10 @@ class TemplateEvaluation(unittest.TestCase):
                 mock.assert_not_called()
 
     def test_parallel_transport_cap(self):
+        from tests.review_fixture import loopback
+        client_patch = patch('backend.runtime_agent.run_hermes',loopback)
+        client_patch.start()
+        self.addCleanup(client_patch.stop)
         import urllib.request
         import server
         from contextlib import closing

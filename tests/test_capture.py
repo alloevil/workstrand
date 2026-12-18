@@ -380,13 +380,17 @@ class CaptureTest(unittest.TestCase):
         rows = [suite.scripted(i) for i in range(len(suite.CASES))]
         report = suite.summary(rows)
         self.assertEqual(report['correct_answers'],12)
-        self.assertEqual(report['requests'],48)
+        self.assertEqual(report['requests'],0)
+        self.assertEqual(report['scripted_calls'],48)
         self.assertEqual(report['false_accepted'],0)
         self.assertEqual(report['true_rejected'],0)
         def bad(*_):
             raise ValueError()
-        error = suite.measure(0,bad)
-        self.assertEqual(len(error['calls']),5)
+        from tests.review_fixture import reader
+        from unittest.mock import patch
+        with patch('backend.runtime_agent.run_hermes',reader):
+            error = suite.measure(0,bad)
+        self.assertEqual(len(error['calls']),4)
         self.assertEqual(len(error['errors']),3)
         self.assertFalse(error['correct'])
         self.assertTrue(error['result']['fallback'])

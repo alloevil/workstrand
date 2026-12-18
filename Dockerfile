@@ -5,5 +5,5 @@ RUN python -m pip install --no-cache-dir -r requirements-plus.txt
 COPY workstrand.py check_jev.py acceptance.py server.py VERSION ./
 COPY backend/ backend/
 COPY dist/index.html dist/index.html
-ENV SERVER=fastapi AGENT_RUNTIME=microsoft PYTHONDONTWRITEBYTECODE=1
+ENV SERVER=fastapi PYTHONDONTWRITEBYTECODE=1
 CMD ["python","server.py"]

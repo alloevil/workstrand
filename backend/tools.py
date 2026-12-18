@@ -1,0 +1,266 @@
+"""Non-mutating query and proposal contract shared by SDK, CLI, MCP and the Hermes worker."""
+from dataclasses import replace
+from datetime import date
+import threading
+
+from . import facts, work_memory as wm, memory_engine as mem
+
+# A short string describes a single text input. Complex arguments use JSON Schema.
+TEXT = dict(type='string', minLength=1, maxLength=160)
+QUOTE = dict(TEXT, maxLength=600)
+CHANGE = dict(id=TEXT,changes=dict(type='array',minItems=1,maxItems=32,items=dict(type='object')))
+PROPOSALS = {
+    'journal.append': ('journal_append', dict(day=TEXT,title=TEXT,body=dict(TEXT,maxLength=14000)),
+                       'Prepare a journal entry for review. No write.'),
+    'fact.propose': ('fact_propose', CHANGE, 'Preview facts with subject, predicate, object, valid_from and quote.'),
+    'fact.correct': ('fact_correct', CHANGE, 'Preview replacement or withdrawal with reason.'),
+    'entity.merge': ('entity_merge', dict(id=TEXT,canonical=TEXT,alias=TEXT,quote=QUOTE,day=TEXT),
+                     'Suggest a project-specific alias using a quotation.'),
+    'wiki.propose': ('wiki_propose', dict(id=TEXT,quote=QUOTE,text=dict(TEXT,maxLength=1600)),
+                     'Prepare a Wiki paragraph with a source for human review.'),
+}
+TOOLS = {
+    **PROPOSALS,
+    'evidence.verify': ('evidence_verify', dict(id=TEXT,quote=QUOTE), 'Locate a unique verbatim span. Does not verify meaning.'),
+    'memory.search': ('look_up', 'query', 'Search this snapshot by short keywords. Retry an empty search with a synonym only if budget remains. Use the returned citation object.'),
+    'evidence.get': ('open_record', 'id', 'Expand one visible original by exact record ID when an excerpt is truncated. A missing or out-of-scope ID returns empty.'),
+    'task.list': ('tasks', '', 'Inspect personal work and external waits. Read workStates and closed. Received does not mean accepted.'),
+    'wiki.sources': ('wiki', 'query', 'Locate original journal sources for a topic. Wiki pages are leads only. Cite an original, never a generated summary.'),
+    'revision.history': ('revision_history', 'id', 'Inspect revision times and lineage of a scoped note.'),
+    'timeline.query': ('timeline_query', '', 'Read registered facts effective in this snapshot. Report all Disputed alternatives. Empty does not prove absence, use look_up for unregistered originals.'),
+    'decision.history': ('decision_history', '', 'Trace confirmed changes through replaces pointers to earlier journal IDs. Report both sides of conflicts. Never infer a winner or cite a fact ID.'),
+    'relation.traverse': ('relation_traverse', 'entity', 'Show active downstream paths and their validity interval in one project. Cite each source along the path.'),
+    'entity.resolve': ('entity_resolve', 'query', 'Find names and aliases. If ambiguous, present candidates with sources and request clarification. Never merge on spelling.'),
+    'state.compare': ('state_compare', 'day', 'Compare against an earlier YYYY-MM-DD in the same scope.'),
+}
+NAMES = {v[0]: key for key, v in TOOLS.items()}
+SCOPE_FIELDS = {'rev','project','ids','start','end','validOn','knownAt'}
+
+
+def packet(name,value,remaining):
+    """Serialize the query result only at the Hermes transport boundary."""
+    result=dict(contract='ws.read.v1',remaining=remaining,records=[])
+    if isinstance(value,dict):
+        result.update(value)
+        found=bool(value.get('items',value.get('verified',value)))
+    else:
+        field='records' if name in ('look_up','open_record','wiki','tasks','decision_history') else 'items'
+        result[field]=value
+        found=bool(value)
+    # Echo only facts already exposed with their original text by session.offer.
+    # Do not create independent citation authority or make any extra reads.
+    labels={'owner':'负责人','phase':'阶段','decision':'决定','task':'任务','risk':'风险'}
+    evidence=[]
+    for row in result['records']:
+        for fact in row.get('effectiveFacts',[]):
+            key=labels.get(fact['predicate'],fact['predicate'])
+            ref=row.get('citation') or dict(id=row['id'],quote=fact['quote'])
+            evidence.append(dict(subject=fact['subject'],value={key:fact['object']},
+                                 status=fact['status'],effectiveFrom=fact['valid_from'],
+                                 quotation=fact['quote'],ref=ref))
+    if evidence:
+        result['evidence']=evidence
+    result['status']='ok' if found else 'empty'
+    return result
+
+
+def schemas():
+    for name, param, description in TOOLS.values():
+        fields = param if isinstance(param,dict) else {param: dict(type='string', minLength=1, maxLength=300)} if param else {}
+        yield dict(name=name, description=description, parameters=dict(
+            type='object', properties=fields, required=list(fields), additionalProperties=False))
+
+
+def argument(tool, args):
+    if not isinstance(tool, str) or tool not in TOOLS or not isinstance(args, dict):
+        raise ValueError('Unknown tool')
+    key = TOOLS[tool][1]
+    if isinstance(key,dict):
+        if set(args)!=set(key):
+            raise ValueError('Unexpected tool arguments')
+        for field,spec in key.items():
+            if spec['type']=='string':
+                facts.required(args[field], spec['maxLength'])
+            elif (not isinstance(args[field],list) or not 1<=len(args[field])<=32
+                  or any(not isinstance(x,dict) for x in args[field])):
+                raise ValueError('Invalid changes')
+        return args
+    if set(args) != ({key} if key else set()):
+        raise ValueError('Unexpected tool arguments')
+    return facts.required(args[key], 300).strip() if key else ''
+
+
+def verify(s, args):
+    key = args['id']
+    if key in s.visible and not s.notes[key].get('wiki'):
+        try:
+            anchor = facts.evidence(s.notes[key], args['quote'], s.visible[key])
+            # Backfilled views can contain a projection rather than the original body.
+            for fact in s.notes[key].get('factLog',[]):
+                if fact['evidence']['quote']==args['quote']:
+                    anchor=fact['evidence']
+                    break
+            return dict(verified=True, evidence=anchor)
+        except ValueError:
+            pass
+    return dict(verified=False)
+
+
+def proposal(s, tool, args):
+    project = s.scope.project
+    if not project or not s.scope.full_project:
+        raise ValueError('Choose a complete current project')
+    result = dict(project=project,rev=s.rev,committed=False)
+    if tool=='journal.append':
+        facts.day(args['day'])
+        return dict(result,proposal=dict(args,p=project))
+    if tool=='wiki.propose':
+        proof = verify(s,args)
+        if not proof['verified']:
+            raise ValueError('Invalid quotation')
+        return dict(result,proposal=dict(text=args['text'],refs=[dict(id=args['id'],quote=args['quote'])],
+                                          evidence=proof['evidence'],status='Proposed'))
+    if tool=='entity.merge':
+        if args['canonical']==args['alias']:
+            raise ValueError('Expected distinct names')
+        changes = [dict(subject=args['canonical'],predicate='alias',object=args['alias'],
+                        valid_from=args['day'],quote=args['quote'])]
+    else:
+        changes = args['changes']
+        if any(('retract' in x or 'replaces' in x)!=(tool=='fact.correct') for x in changes):
+            raise ValueError('Wrong proposal type')
+    request = dict(project=project,id=args['id'],rev=s.rev,changes=changes)
+    preview = facts.apply(s.server,request)
+    if preview is None:
+        raise ValueError('Workspace changed')
+    return dict(preview,proposal=request)
+
+
+class Reader:
+    """The caller binds the scope. Model arguments can only narrow it."""
+    def __init__(self, session, semantic=False):
+        self.session = session
+        self.semantic = semantic
+        self.remaining = wm.READ_LIMIT
+        self.lock = threading.Lock()
+
+    def respond(self, name, args):
+        """Hermes wire response. Direct SDK callers keep exception semantics."""
+        try:
+            value = self.invoke(name, args)
+        except wm.ReadLimitError:
+            result = dict(status='limit', error='read_limit', records=[],
+                          instruction='Return final JSON using only earlier evidence.')
+        except ValueError:
+            result = dict(status='invalid', error='invalid_arguments',records=[])
+        except (OSError,TimeoutError):
+            result = dict(status='unavailable',error='service_unavailable',records=[])
+        else:
+            result = packet(name, value, self.remaining)
+            if name == 'evidence_verify' and not value['verified']:
+                result['status'] = 'blocked'
+        scope = self.session.scope
+        return dict(result, contract='ws.read.v1', remaining=self.remaining,
+                    scope=dict(rev=self.session.rev, project=scope.project,
+                               validOn=scope.valid_on, knownAt=scope.known_at))
+
+    def invoke(self, name, args):
+        with self.lock:
+            if not self.remaining:
+                self.session.audit.append(dict(tool=NAMES.get(name,'unknown'),valid=False,
+                                               sources=[],denied='read_limit'))
+                raise wm.ReadLimitError('Tool budget exhausted')
+            self.remaining -= 1
+            call = dict(tool=NAMES.get(name,'unknown'),valid=False,sources=[])
+            self.session.audit.append(call)
+            result = self.run(NAMES.get(name), args)
+            call['valid']=True
+            if isinstance(result,list):
+                call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})
+            if name == 'state_compare':
+                for side in ('added','removed'):
+                    if len(result[side])>24:
+                        result[side+'_omitted']=len(result[side])-24
+                        result[side]=result[side][:24]
+            counts = {}
+            if isinstance(result,list) and len(result)>24:
+                counts=dict(total=len(result),omitted=len(result)-24)
+                result=result[:24]
+                self.session.steps[-1]['omitted']=counts['omitted']
+            if name in ('timeline_query', 'relation_traverse', 'entity_resolve'):
+                if name=='entity_resolve':
+                    ids=[k for r in result for k in r['sources']]
+                elif name=='timeline_query':
+                    ids=[r['evidence']['note'] for r in result]
+                else:
+                    ids=[ref['note'] for row in result for ref in row['sources']]
+                sources = self.session.offer([self.session.visible[k] for k in dict.fromkeys(ids)][:6], 'sources')
+                call['sources']=[item['id'] for item in sources]
+                return dict(items=result, records=sources, **counts)
+            return dict(items=result,**counts) if counts else result
+
+    def run(self, tool, args):
+        import workstrand
+        value = argument(tool, args)
+        s = self.session
+        when = s.scope.valid_on or date.today().isoformat()
+        if tool in PROPOSALS or tool == 'evidence.verify':
+            result = proposal(s,tool,value) if tool in PROPOSALS else verify(s,value)
+            s.steps.append(dict(tool=tool,count=int(result.get('verified',True))))
+            return result
+        if tool == 'memory.search':
+            return s.lookup(value, self.semantic, 6)
+        if tool == 'evidence.get':
+            return s.open(value)
+        if tool == 'task.list':
+            return s.tasks()
+        if tool == 'wiki.sources':
+            return s.wiki(value)
+        if tool == 'decision.history':
+            return s.decisions()
+        if tool == 'state.compare':
+            if facts.day(value) > when or value < s.scope.start:
+                raise ValueError('Outside effective time')
+            before = replace(s.scope, valid_on=value).read(s.server, s.rev)
+            left = {f['id']:f for f in facts.timeline(before, value)}
+            right = {f['id']:f for f in facts.timeline(s.rows, when)}
+            # Historical facts are not citation authority for today's snapshot.
+            result = dict(added=[x for k,x in right.items() if k not in left],
+                          removed=[x for k,x in left.items() if k not in right])
+            s.steps.append(dict(tool=tool, count=len(result['added'])+len(result['removed'])))
+            return result
+        if tool == 'revision.history':
+            rows = s.revisions(value)
+        elif tool == 'timeline.query':
+            rows = facts.timeline(s.rows, when)
+
+        elif tool == 'entity.resolve':
+            rows = facts.resolve(s.rows,when,value)
+        elif tool == 'relation.traverse':
+            if not s.scope.project:
+                raise ValueError('Select one project for dependency traversal')
+            report = workstrand.analyze_snapshot(s.rows, s.scope.project, when, changed=value,
+                                        extension=s.server.cfg.get('ONTOLOGY_EXTENSION'))
+            rows = [dict(kind='dependency',entity=path['entity'],
+                         valid_from=max(report['edges'][i]['start'] for i in path['via']),
+                         valid_to=min((report['edges'][i]['end'] for i in path['via']
+                                       if report['edges'][i]['end']),default=''),
+                         sources=[report['edges'][i]['source'] for i in path['via']])
+                    for path in report['affected']]
+        else:
+            raise ValueError('Unknown tool')
+        s.steps.append(dict(tool=tool, count=len(rows)))
+        return rows
+
+
+def dispatch(server, d):
+    if not isinstance(d, dict) or d.keys() - {'tool','args','scope','semantic'}:
+        raise ValueError('Invalid request')
+    scope = d.get('scope', {})
+    if (not isinstance(scope, dict) or scope.keys() - SCOPE_FIELDS
+            or ('rev' in scope and type(scope['rev']) is not int)
+            or type(d.get('semantic', False)) is not bool):
+        raise ValueError('Invalid scope')
+    session = wm.EvidenceSession(server, wm.Scope.parse(scope), scope.get('rev'))
+    value = Reader(session, d.get('semantic',False)).run(d.get('tool'), d.get('args',{}))
+    return dict(result=value, steps=session.steps, rev=session.rev)

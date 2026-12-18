@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch, Mock
 import server as s
+from tests.review_fixture import reader
 
 @contextmanager
 def extraction_worker():
@@ -95,12 +96,10 @@ class Test(unittest.TestCase):
                     self.assertEqual('-c' in run.call_args.args[0],mode=='sag-text')
                     self.assertEqual('--fast' in run.call_args.args[0],mode=='sag-fast')
     def test_api_format(self):
-        fake=Mock()
-        fake.read.return_value=b'{"choices":[{"message":{"content":"OK"}}]}'
-        with patch.object(s,'opt',return_value='http://127.0.0.1/v1/chat/completions'),patch.object(s.urllib.request,'urlopen') as url:
-            url.return_value.__enter__.return_value=fake
+        with patch('backend.runtime_agent.run_hermes',return_value='OK') as run:
             self.assertEqual(s.chat('prompt','test'),'OK')
-            self.assertEqual(json.loads(url.call_args.args[0].data)['messages'][1]['content'],'test')
+            run.assert_called_once_with(s,'prompt','test',[],None)
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_synthesis(self):
         sample=dict(id='a',title='文章',body='准确率为90%',day='2026-12-09',p='FAQ',wiki=False)
         other=dict(sample,id='b',body='其他项目资料')
@@ -473,6 +472,10 @@ class EvaluationControls(unittest.TestCase):
         self.assertFalse(silent['passed'])
 
     def test_live_cli_transport(self):
+        from tests.review_fixture import loopback
+        client_patch = patch('backend.runtime_agent.run_hermes',loopback)
+        client_patch.start()
+        self.addCleanup(client_patch.stop)
         import io
         import os
         from contextlib import redirect_stdout
@@ -509,6 +512,10 @@ class EvaluationControls(unittest.TestCase):
             self.assertEqual(http.call_count, 4)
 
     def test_api_budget_and_isolation(self):
+        from tests.review_fixture import loopback
+        client_patch = patch('backend.runtime_agent.run_hermes',loopback)
+        client_patch.start()
+        self.addCleanup(client_patch.stop)
         from tests.evaluate import Remote, NVIDIA
         from unittest.mock import MagicMock
         env = dict(NVIDIA_API_KEY='dummy', WS_EVAL_MODEL='fixture')
@@ -540,7 +547,7 @@ class DraftAssistance(unittest.TestCase):
     def test_local_preferences(self):
         import os
         fields=dict(url='https://intranet.example/v1/chat/completions',name='local',
-                    auto=True,use=True,runtime='basic',role='meeting')
+                    auto=True,use=True,role='meeting')
         with tempfile.TemporaryDirectory() as tmp, patch.object(s,'config',Path(tmp)/'config.json'), \
                 patch.object(s,'cfg',{}), patch.object(s,'session_key',''), patch.dict(os.environ,{},clear=True):
             def save(old, **options):
@@ -552,10 +559,10 @@ class DraftAssistance(unittest.TestCase):
             self.assertEqual(s.opt('MODEL_KEY'),'test-only-value')
             with self.assertRaises(ValueError):
                 save(initial)
-            with patch.object(s.urllib.request,'urlopen') as req:
-                req.return_value.__enter__.return_value.read.return_value=b'{"choices":[{"message":{"content":"ok"}}]}'
-                self.assertEqual(s.chat('instruction','test'),'ok')
-                self.assertEqual(req.call_args.args[0].get_header('Authorization'),'Bearer test-only-value')
+            from backend import runtime_agent
+            config=runtime_agent.config(s,'instruction','test')
+            self.assertEqual(config['key'],'test-only-value')
+            self.assertNotIn(config['key'],str(runtime_agent.worker_env(tmp)))
             for url in [None,'file:///tmp','https://user:test@host/path','https://host/?token=test','https://host:0','']:
                 fields['url']=url
                 with self.assertRaises(ValueError):
@@ -628,7 +635,11 @@ class DraftAssistance(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     s.dispatch('/suggest',d)
             plain = dict(items=[dict(fields={'主题':'星桥'},project='',template='')])
+            chat.reset_mock()
             chat.side_effect = ['{"items":[}',s.dump(plain)]
+            with self.assertRaises(ValueError):
+                s.dispatch('/suggest',d)
+            self.assertEqual(chat.call_count,1)
             self.assertEqual(s.dispatch('/suggest',d)['items'][0]['fields'],{'主题':'星桥'})
             chat.side_effect = ['not json','still not json']
             with self.assertRaises(json.JSONDecodeError):
@@ -660,43 +671,282 @@ class WorkMemory(unittest.TestCase):
         stack.enter_context(patch.object(s,'AUTO',False))
         stack.enter_context(patch.object(s,'MODE','sqlite'))
         self.chat = stack.enter_context(patch.object(s,'chat'))
+        self.moves = []
+        self.requests = []
+        stack.enter_context(patch('backend.runtime_agent.run_hermes',self.reader))
         s.setup()
         self.a = dict(id='a',day='2025-04-01',title='远岚提交星桥试用申请',p='星桥',body='待办：测试装配体',
                       time='10:00',captureMode='semantic')
         self.b = dict(self.a,id='b',p='海风',title='other-private',body='')
         self.ask = dict(q='远岚',use=True,project='星桥',rev=1)
         self.empty = dict(items=[])
+        self.supported = dict(verdicts=[dict(index=0,verdict='supported')])
         self.draft = dict(version=3,agent=True,draft='安排复测。',projects=['星桥','海风'],memory=True,rev=1)
         self.item = dict(text='安排复测。',project='星桥',evidence='复测',facts=[dict(kind='todo',quote='安排复测')])
 
+    def reader(self,server,instruction,payload,schemas,invoke):
+        # Pre-scripted native tool calls. Only the real parent-side callbacks read evidence.
+        data=dict(payload)
+        moves,self.moves=self.moves,[]
+        if 'question' in data and not moves:
+            moves=[('look_up',dict(query=data['question']))]
+        if 'draft' in data and not moves and schemas:
+            moves=[('look_up',dict(query=data['draft']))]
+        self.requests=[s.dump(data)]
+        for name,args in moves:
+            if name not in {schema['name'] for schema in schemas}:
+                raise ValueError('Unexpected tool')
+            rows=invoke(name,args)
+            if 'draft' in data:
+                data['history']=data['history']+rows
+            else:
+                data.setdefault('lookups',[]).append(dict(tool=name,records=rows))
+                data['records']=list(invoke.__self__.session.records)
+            self.requests.append(s.dump(data))
+        return self.chat(instruction,s.dump(data))
+
     def reply(self,*items):
         self.chat.reset_mock()
-        self.chat.side_effect = [s.dump(i) for i in items]
+        self.moves=[]
+        values=[]
+        for item in items:
+            if 'tool' in item:
+                self.moves.append((item['tool'],{k:v for k,v in item.items() if k!='tool'}))
+            else:
+                values.append(s.dump(item))
+        self.chat.side_effect=values
+
+    def test_ownership_and_decision_review(self):
+        # R1. A verbatim quote can still have the wrong actor or modality.
+        raw = '远岚承诺周五提供环境。准备再看看，今天没定。我明天复测。'
+        facts = [dict(kind=k,quote=q) for k,q in [('todo','远岚承诺周五提供环境'),
+                 ('decision','准备再看看，今天没定'),('todo','我明天复测')]]
+        item = dict(text=raw,project='星桥',evidence=facts[0]['quote'],facts=facts)
+        request = dict(self.draft,draft=raw,rev=0,memory=False,selected='星桥')
+        self.reply(dict(items=[item]),dict(verdicts=[dict(index=2,verdict='supported'),
+                   dict(index=1,verdict='insufficient'),dict(index=0,verdict='waiting')]))
+        result = s.dispatch('/suggest',request)
+        part = result['items'][0]
+        self.assertEqual(part['facts'],facts[2:])
+        self.assertEqual(part['fields']['waiting'], facts[0]['quote'])
+        self.assertEqual(part['raw'],raw)
+        self.assertEqual(len(part['event']['facts']),1)
+        self.assertEqual(self.chat.call_count,2)
+        self.assertEqual(json.loads(self.chat.call_args.args[1])['draft'],raw)
+        with s.db() as c:
+            self.assertEqual(s.state(c)['rev'],0)
+
+    def test_review_unavailable_preserves_raw(self):
+        # R1/R7. Never turn a failed, partial or repeated vote into a trusted task.
+        for review in [TimeoutError(), '{}', s.dump(dict(verdicts=[dict(index=0, verdict='supported', extra=1)])), s.dump(dict(verdicts=[dict(index=0,verdict='supported')]*2)),
+                       s.dump(dict(verdicts=[dict(index=False,verdict='supported')]))]:
+            self.chat.side_effect = [s.dump(dict(items=[self.item])),review]
+            preview = s.dispatch('/suggest',dict(self.draft,memory=False,rev=0))
+            self.assertEqual(preview['items'][0]['facts'],[])
+            self.assertEqual(preview['items'][0]['raw'],self.draft['draft'])
+            self.assertEqual(preview['withheld'],1)
+
+    def test_recall_corrected_meaning(self):
+        # R2. Changing a classification must change the next prompt, without extra source text.
+        quote='整理会议记录'
+        text=quote+'后做检查'
+        def history(kind, rev):
+            row=dict(self.a,title=text,body='甲'*250+'不可发送',organised=dict(corrected=True,
+                facts=[dict(quote=quote,kind=kind),dict(quote='不可发送',kind='risk')]))
+            s.update(dict(rev=rev,rows=[row,self.b]))
+            self.reply(dict(items=[dict(self.item,facts=[])]))
+            s.dispatch('/suggest',dict(self.draft,rev=rev+1,selected='星桥'))
+            return json.loads(self.chat.call_args.args[1])['history']
+        a,b=history('todo',0),history('risk',1)
+        self.assertNotEqual(a,b)
+        self.assertEqual(b[0]['reviewedFacts'],[dict(quote=quote,kind='risk')])
+        self.assertNotIn('不可发送', str(b))
+        self.assertNotIn('other-private', str(b))
+        explicit=dict(self.a,title=text,body='',corrections=[dict(text=quote,kind='')])
+        s.update(dict(rev=2,rows=[explicit]))
+        self.reply(dict(items=[dict(self.item,facts=[])]))
+        s.dispatch('/suggest',dict(self.draft,rev=3))
+        self.assertEqual(json.loads(self.chat.call_args.args[1])['history'][0]['reviewedFacts'],
+                         [dict(quote=quote,kind='dismissed')])
+
+    def test_history_decision_precedence(self):
+        quote = '确定试用'
+        row = dict(self.a,title=quote,body='',decisions=[dict(quote=quote,state='confirmed',version=1)])
+        s.update(dict(rev=0,rows=[row]))
+        self.reply(dict(items=[dict(self.item,facts=[])]))
+        s.dispatch('/suggest',dict(self.draft,rev=1))
+        sent=json.loads(self.chat.call_args.args[1])['history']
+        self.assertEqual(sent[0]['reviewedFacts'],[dict(kind='decision',quote=quote)])
+        self.assertTrue(sent[0]['corrected'])
+        s.update(dict(rev=1,rows=[dict(row,corrections=[dict(text=quote,kind='risk')])]))
+        self.reply(dict(items=[dict(self.item,facts=[])]))
+        s.dispatch('/suggest',dict(self.draft,rev=2))
+        self.assertEqual(json.loads(self.chat.call_args.args[1])['history'][0]['reviewedFacts'],
+                         [dict(kind='risk',quote=quote)])
+
+    def test_full_source_boundary(self):
+        # R3. Cutting a line cannot manufacture a complete statement or a unique quote.
+        q='已收到环境'
+        suffix='，尚未验收。'
+        one=dict(self.a,body='文'*(1499-len(q))+'\n'+q+suffix)
+        two=dict(self.a,id='second',title='开展测试',body='',day='2025-04-02')
+        def before(quote):
+            return dict(frame=dict(op='before'),refs=[dict(id='a',quote=quote),
+                        dict(id='second',quote=two['title'])])
+        for rev,tail in enumerate([suffix,'\n'+q]):
+            s.update(dict(rev=rev,rows=[dict(one,body=one['body'][:1500]+tail),two]))
+            self.reply(dict(items=[before(q)]))
+            result=s.dispatch('/agent',dict(self.ask,q='星桥',rev=rev+1))
+            self.assertEqual(result['items'],[])
+            self.assertEqual(result['omitted'],1)
+            self.assertNotIn(suffix,str(self.chat.call_args_list))
+            if not rev:
+                self.reply(dict(tool='look_up',query='星桥'),dict(tool='open_record',id='a'),dict(items=[before(q+suffix)]))
+                expanded=s.dispatch('/agent',dict(self.ask,q='星桥'))
+                self.assertIn('proof',expanded['items'][0])
+
+    def test_free_text_cut_off_correction(self):
+        quote='检测通过'
+        start='现场进度如下'
+        head=start+'\n'+'甲'*(1498-len(start)-len(quote))+'\n'+quote
+        self.assertEqual(len(head),1500)
+        s.update(dict(rev=0,rows=[dict(self.a,body=head+'的说法已撤回。')]))
+        bad=dict(text='检测通过',refs=[dict(id='a',quote=quote)])
+        ok=dict(text=start,refs=[dict(id='a',quote=start)])
+        self.reply(dict(items=[bad,ok]),dict(verdicts=[dict(index=i,verdict='supported') for i in range(2)]))
+        # The reviewer must never be asked to ratify a claim based on a cut line.
+        s.dispatch('/agent',self.ask)
+        claims=json.loads(self.chat.call_args.args[1])['claims']
+        self.assertEqual([x['text'] for x in claims],[start])
+        self.reply(dict(items=[bad,ok]),self.supported)
+        result=s.dispatch('/agent',self.ask)
+        self.assertEqual(result['items'],[ok])
+        self.assertEqual(result['omitted'],1)
+        self.assertNotIn('已撤回',str(self.chat.call_args_list))
+        correction=dict(text='报告撤回',refs=[dict(id='a',quote=quote+'的说法已撤回')])
+        self.reply(dict(tool='open_record',id='a'),dict(items=[correction]),self.supported)
+        self.assertEqual(s.dispatch('/agent',self.ask)['items'],[correction])
+
+    def test_history_limits_across_tools(self):
+        names=['园区'+str(i) for i in range(6)]
+        rows=[dict(self.a,id=str(i),p=names[i%6],title='复测'+str(i)+'甲'*300+'尾部私有',
+                   body='') for i in range(30)]
+        s.update(dict(rev=0,rows=rows))
+        self.reply(dict(tool='look_up',query='复测1'),dict(tool='look_up',query='复测2'),
+                   dict(items=[dict(self.item,project='',facts=[])]))
+        preview=s.dispatch('/suggest',dict(self.draft,projects=names))
+        all_refs=json.loads(self.chat.call_args.args[1])['history']
+        self.assertEqual([r['ref'] for r in all_refs],list(range(1,9)))
+        self.assertEqual(sum(t['count'] for t in preview['steps']),8)
+        for project in names:
+            self.assertLessEqual(sum(r['project']==project for r in all_refs),3)
+        self.assertTrue(all(len(r['excerpt'])==240 for r in all_refs))
+        self.assertNotIn('尾部私有',str(self.chat.call_args_list))
+
+    def test_past_project_picker(self):
+        # R4. The project selector must reflect the two clocks, including deleted names.
+        from backend import memory_engine as mem
+        with patch.object(mem,'now',return_value='2025-04-01T12:00:00.000000+00:00'):
+            s.update(dict(rev=0,rows=[self.a,dict(self.b,demo=True),
+                     dict(self.a,id='w',p='手写',wiki=True),dict(self.a,id='late',p='未来',day='2025-04-08')]))
+        with patch.object(mem,'now',return_value='2025-04-08T12:00:00.000000+00:00'):
+            s.update(dict(rev=1,rows=[dict(self.a,p='星桥二期')]))
+        view=dict(view='projects',validOn='2025-04-06',knownAt='2025-04-06T23:00:00+08:00',rev=2)
+        with self.assertRaises(ValueError):
+            s.dispatch('/journal',dict(view,validOn='',knownAt=''))
+        self.assertEqual(s.dispatch('/journal',view),dict(projects=['星桥']))
+        self.assertEqual(s.dispatch('/journal',dict(view,knownAt='')),dict(projects=['星桥二期']))
+        self.assertEqual(s.dispatch('/journal',dict(view,ids=[])),dict(projects=[]))
+        self.assertEqual(s.dispatch('/journal',dict(view,start='2025-04-02')),dict(projects=[]))
+        with self.assertRaises(ValueError):
+            s.dispatch('/journal',dict(view,rev=0))
+        self.chat.assert_not_called()
+
+    def test_wiki_copy_never_proves_itself(self):
+        # R5. Legacy unmarked copies and newly saved AI text cannot prove a journal claim.
+        text='远岚试用环境已经交付'
+        copy=dict(self.a,id='copy',wiki=True,title='星桥进展',body=text+'\n#a “远岚”')
+        claim=dict(text=text,refs=[dict(id='copy',quote=text)])
+        verdict=dict(verdicts=[dict(index=0,verdict='supported')])
+        for rev,wiki in enumerate([copy,dict(copy,derivedRefs=[dict(id='a',quote='远岚')])]):
+            s.update(dict(rev=rev,rows=[wiki]))
+            self.reply(dict(tool='wiki',query='交付'),dict(items=[claim]),verdict)
+            response=s.dispatch('/agent',dict(self.ask,rev=rev+1,q='交付'))
+            self.assertEqual(response['items'],[])
+            self.assertNotIn('claims',self.chat.call_args.args[1])
+        s.update(dict(rev=2,rows=[self.a,wiki]))
+        self.reply(dict(tool='wiki',query='交付'),self.empty)
+        s.dispatch('/agent',dict(self.ask,rev=3,q='交付'))
+        prompt=json.loads(self.chat.call_args.args[1])
+        self.assertEqual([x['id'] for x in prompt['lookups'][0]['records']],['a'])
+        self.assertNotIn(text,str(prompt))
+        s.update(dict(rev=3,rows=[dict(self.a,title='已撤销'),wiki]))
+        self.reply(dict(tool='wiki',query='交付'),self.empty)
+        s.dispatch('/agent',dict(self.ask,rev=4,q='交付'))
+        self.assertFalse(json.loads(self.chat.call_args.args[1])['lookups'][0]['records'])
+
+    def test_wiki_sources_bounded_with_mixed_pages(self):
+        from backend import work_memory as wm
+        rows=[dict(self.a,id=str(i)) for i in range(7)]
+        copies=[dict(self.a,id='copy'+str(k),wiki=True,derivedRefs=[None]+[
+                dict(id=str(i),quote='远岚') for i in r]) for k,r in enumerate((range(5),range(5,7)))]
+        manual=dict(self.a,id='manual',wiki=True)
+        pages=[copies[0],manual,copies[1]]
+        rows+=pages
+        with patch.object(wm,'rank',return_value=pages):
+            found=wm.wiki_sources(s,'星桥',rows,{r['id']:r for r in rows},False)
+        self.assertEqual(len(found),6)
+        with patch.object(wm,'rank',return_value=copies):
+            only=wm.wiki_sources(s,'星桥',rows,{r['id']:r for r in rows},False)
+        self.assertEqual([r['id'] for r in only],[str(i) for i in range(6)])
+        with patch.object(wm.Scope,'read',return_value=rows):
+            session=wm.EvidenceSession(s,wm.Scope.parse({}),None)
+            self.assertEqual(session.open(copies[0]['id']),[])
+            self.assertEqual(session.sources,[])
+
+    def test_once_only_sag(self):
+        # R6. Consent does not persist; every scope boundary applies to both modes.
+        s.update(dict(rev=0,rows=[self.a]))
+        with patch.object(s,'MODE','sag-fast'), patch.object(s,'sag',return_value='外部片段') as lookup:
+            req=dict(self.ask,project=None,sag=True,sagContext=True)
+            for change in [dict(ids=[]),dict(ids=['a']),dict(project='星桥'),dict(start=self.a['day']),
+                           dict(end=self.a['day']),dict(validOn=self.a['day']),dict(knownAt='2030-01-01T00:00:00Z')]:
+                self.reply(self.empty)
+                s.dispatch('/agent',dict(req,**change))
+                lookup.assert_not_called()
+            for allowed in (True,False):
+                self.reply(self.empty)
+                s.dispatch('/agent',dict(req,sagContext=allowed))
+                self.assertEqual('外部片段' in self.chat.call_args.args[1],allowed)
+        with s.db() as db:
+            self.assertNotIn('外部片段',str(s.state(db)))
 
     def test_work_preview(self):
         hidden = dict(self.a,id='hidden',title='禁止外传',decisions=[dict(quote='禁止外传',state='withdrawn',version=1)])
         s.update(dict(rows=[self.a,self.b,hidden,dict(self.a,id='wiki',wiki=True,title='private-wiki')],rev=0))
-        self.reply(dict(tool='search',query='远岚'),dict(items=[dict(self.item,refs=[1])]))
+        self.reply(dict(tool='look_up',query='远岚'),dict(items=[dict(self.item,refs=[1])]),self.supported)
         preview = s.dispatch('/suggest',dict(self.draft,selected='星桥'))
-        self.assertEqual(len(preview['steps']),2)
+        self.assertEqual(len(preview['steps']),1)
         item = preview['items'][0]
         self.assertEqual(item['facts'],self.item['facts'])
         self.assertEqual(item['sources'][0]['project'],'星桥')
         for call in self.chat.call_args_list:
             for forbidden in ('other-private','海风','禁止外传','private-wiki'):
                 self.assertNotIn(forbidden,call.args[1])
-        self.reply(dict(items=[self.item]))
+        self.reply(dict(items=[self.item]),self.supported)
         self.assertEqual(s.dispatch('/suggest',dict(self.draft,memory=False))['items'][0]['project'],'')
-        self.assertEqual(json.loads(self.chat.call_args.args[1])['history'],[])
-        self.reply(dict(items=[dict(self.item,refs=[1])]))
+        self.assertEqual(json.loads(self.chat.call_args_list[0].args[1])['history'],[])
+        self.reply(dict(items=[dict(self.item,refs=[1])]),self.supported)
         self.assertEqual(s.dispatch('/suggest',self.draft)['items'][0]['project'],'星桥')
-        for bad in [dict(tool='open',id='a'),dict(items=[]),dict(items=[dict(self.item,evidence='invented')])]:
+        for bad in [dict(tool='open_record',id='a'),dict(items=[]),dict(items=[dict(self.item,evidence='invented')])]:
             self.reply(bad)
             with self.assertRaises(ValueError):
                 s.dispatch('/suggest',self.draft)
         with s.db() as c:
             self.assertEqual(s.state(c)['rev'],1)
         def concurrent(*_):
+            if self.chat.call_count > 1:
+                return s.dump(self.supported)
             s.update(dict(rows=[self.a],rev=1))
             return s.dump(dict(items=[self.item]))
         self.chat.side_effect=concurrent
@@ -710,7 +960,7 @@ class WorkMemory(unittest.TestCase):
         task = dict(kind='todo', quote='我明天跑装配体测试')
         one = dict(text=text, project='星桥', evidence='已拿到环境', fields=fields, facts=[task])
         request = dict(self.draft, draft=text, memory=False, rev=0)
-        self.reply(dict(items=[one]))
+        self.reply(dict(items=[one]), self.supported)
         item = s.dispatch('/suggest', request)['items'][0]
         self.assertEqual(item['raw'], text)
         self.assertEqual(item['fields'], {'activity':'已拿到环境', 'waiting':'等远岚发清单'})
@@ -760,16 +1010,16 @@ class WorkMemory(unittest.TestCase):
         self.assertEqual(answer['omitted'], 1)
         self.assertTrue(answer['records'][0]['truncated'])
         self.assertNotIn(quote, str(answer))
-        self.reply(dict(tool='open', id='a'), dict(tool='search', query='远岚'),
+        self.reply(dict(tool='open_record', id='a'), dict(tool='look_up', query='远岚'),
                    dict(items=[claim]), dict(verdicts=[dict(index=0, verdict='supported')]))
         answer = s.dispatch('/agent', self.ask)
         self.assertEqual(answer['items'], [claim])
         self.assertEqual(len(answer['records']), 1)
         self.assertEqual(answer['records'][0]['closed'], [quote])
         self.assertEqual(answer['records'][0]['journalFields'], {quote:'activity'})
-        self.assertNotIn(quote, self.chat.call_args_list[0].args[1])
+        self.assertNotIn(quote, self.requests[0])
         self.assertNotIn('other-private', str(self.chat.call_args_list))
-        self.assertIn(quote, self.chat.call_args_list[1].args[1])
+        self.assertIn(quote, self.requests[1])
 
     def test_scope_intersection_and_fail_closed_inputs(self):
         from backend import work_memory as wm
@@ -794,42 +1044,37 @@ class WorkMemory(unittest.TestCase):
         with patch.object(s, 'state', side_effect=AssertionError('live state accessed')):
             reader = wm.EvidenceSession(s, wm.Scope.parse(filters), 1)
         self.assertEqual(list(reader.allowed), ['a'])
-        self.assertEqual(json.loads(reader.open_record('b')), [])
-        self.assertEqual(json.loads(reader.look_up('远岚'))[0]['id'], 'a')
-        self.assertEqual(json.loads(reader.decisions()), [])
+        self.assertEqual(reader.open('b'), [])
+        self.assertEqual(reader.lookup('远岚')[0]['id'], 'a')
+        self.assertEqual(reader.decisions(), [])
+        from backend.tools import Reader
         with self.assertRaises(ValueError):
-            reader.read('write', 'a')
+            Reader(reader).invoke('write',dict(id='a'))
         for _ in range(5):
             reader.open('a')
         self.assertEqual(reader.open('a'), [])
         self.assertEqual(len(reader.steps), 8)
 
-    def test_reader_adapters_share_evidence_and_fallback(self):
-        from backend import runtime_agent, intelligence as intel
+    def test_reader_shares_evidence_and_fallback(self):
+        from backend import runtime_agent
         s.update(dict(rev=0, rows=[self.a, self.b]))
-        async def framework(server, instruction, payload, lookup, open_record, decisions):
-            self.assertEqual(json.loads(open_record('b')), [])
-            self.assertEqual(json.loads(lookup('远岚'))[0]['id'], 'a')
-            self.assertEqual(json.loads(decisions()), [])
+        def hermes(server, instruction, payload, schemas, invoke):
+            self.assertEqual(invoke('open_record',dict(id='b')), [])
+            self.assertEqual(invoke('look_up',dict(query='远岚'))[0]['id'], 'a')
+            self.assertNotIn('other-private',str(payload))
             return server.dump(self.empty)
-        s.cfg.update(AGENT_RUNTIME='microsoft')
-        with patch.object(intel, 'framework', framework):
-            result = s.dispatch('/agent',dict(self.ask,role='decision',q='nohit'))
-            self.assertEqual(result['runtime'], 'Microsoft Agent Framework')
-        s.cfg.update(AGENT_RUNTIME='pi')
-        with patch.object(runtime_agent, 'run', return_value=(s.dump(self.empty), [1])) as run:
-            result = s.dispatch('/agent',self.ask)
-            self.assertEqual(result['runtime'], 'Pi Agent Core')
-            self.assertNotIn('other-private', str(run.call_args.args[2:]))
-        with patch.object(runtime_agent, 'run', side_effect=RuntimeError()):
-            self.reply(self.empty)
+        with patch.object(runtime_agent,'run_hermes',hermes):
+            result=s.dispatch('/agent',self.ask)
+            self.assertEqual(result['runtime'],'Hermes Agent')
+        with patch.object(runtime_agent,'run_hermes',side_effect=RuntimeError()):
             result = s.dispatch('/agent',self.ask)
             self.assertTrue(result['fallback'])
-            self.assertEqual(result['runtime'], 'Chat Completions')
+            self.assertEqual(result['runtime'], 'local')
+            self.chat.assert_not_called()
 
     def test_read_only_tools(self):
         s.update(dict(rows=[self.a,self.b],rev=0))
-        self.reply(dict(tool='search',query='远岚'),dict(tool='open',id='b'),self.empty)
+        self.reply(dict(tool='look_up',query='远岚'),dict(tool='open_record',id='b'),self.empty)
         result=s.dispatch('/agent',dict(self.ask,q='nohit',project=None,ids=['a']))
         self.assertFalse(result['fallback'])
         self.assertEqual(result['steps'][-1]['count'],0)
@@ -837,14 +1082,78 @@ class WorkMemory(unittest.TestCase):
         self.assertNotIn('other-private',str(self.chat.call_args_list))
         self.reply(dict(tool='tasks'),self.empty)
         self.assertEqual(s.dispatch('/agent',self.ask)['steps'][-1],dict(tool='tasks',count=1))
-        for invalid in (dict(tool='save'),dict(tool='tasks',extra=1),dict(tool='open',id=[]),
-                        dict(tool='search',query='x'*301)):
+        for invalid in (dict(tool='save'),dict(tool='tasks',extra=1),dict(tool='open_record',id=[]),
+                        dict(tool='look_up',query='x'*301)):
             self.reply(invalid)
             self.assertTrue(s.dispatch('/agent',self.ask)['fallback'])
-            self.assertEqual(self.chat.call_count,1)
+            self.chat.assert_not_called()
         self.reply(*[dict(tool='tasks')]*3)
         self.assertTrue(s.dispatch('/agent',self.ask)['fallback'])
-        self.assertEqual(self.chat.call_count,3)
+        self.chat.assert_not_called()
+
+    def test_agent_transport(self):
+        s.update(dict(rev=0, rows=[self.a, self.b]))
+        query = dict(self.ask, use=False, role='research', lang='zh', start='', end='',
+                     previous=[], semantic=False, sag=False, sagContext=False, validOn='', knownAt='')
+        for server in ('standard', 'fastapi'):
+            s.cfg.update(SERVER=server)
+            result = s.dispatch('/agent', query)
+            self.assertEqual([row['id'] for row in result['records']], ['a'])
+            self.assertNotIn('snapshotText', result)
+            self.assertFalse(s.dispatch('/agent', dict(query, ids=[]))['records'])
+            for change in (dict(sagContext='true'), dict(sag=1), dict(use=1), dict(rev=True),
+                           dict(id='a'), dict(previous=['q']*5), dict(previous=[None]),
+                           dict(q='x'*1601), dict(role=[]), dict(knownAt=False)):
+                with self.subTest(server=server, change=change), self.assertRaises(ValueError):
+                    s.dispatch('/agent', dict(query, **change))
+        with self.assertRaises(ValueError):
+            s.dispatch('/agent', {'q':'missing revision'})
+        self.chat.assert_not_called()
+
+    def test_historical_source_is_read_only(self):
+        from backend import memory_engine as mem
+        tail = '装配体测试的最后一步'
+        hidden = '已经撤回的决定'
+        original = dict(self.a, body='旧'*1700 + tail + hidden,
+                        decisions=[dict(version=1, state='withdrawn', quote=hidden)])
+        with patch.object(mem, 'now', return_value='2025-04-03T12:00:00.000000+00:00'):
+            s.update(dict(rev=0, rows=[original, self.b, dict(original, id='demo', demo=True)]))
+        with patch.object(mem, 'now', return_value='2025-04-08T12:00:00.000000+00:00'):
+            s.update(dict(rev=1, rows=[dict(self.a, body='现在的正文'), self.b]))
+        query = dict(self.ask, rev=2, validOn='2025-04-06', knownAt='2025-04-06T22:00:00+08:00')
+        # A hidden suffix is available for human inspection only, never for blind citation.
+        self.reply(dict(items=[dict(text=tail, refs=[dict(id='a', quote=tail)])]))
+        answer = s.dispatch('/agent', query)
+        self.assertEqual(answer['omitted'], 1)
+        self.assertEqual(answer['items'], [])
+        self.assertEqual(list(answer['snapshotText']), ['a'])
+        self.assertEqual(answer['snapshotText']['a']['body'], '旧'*1700 + tail + '[excluded]')
+        self.assertNotIn(tail, str(answer['records']))
+        self.assertNotIn(tail, str(self.chat.call_args_list))
+        for fragment in (hidden, '现在的正文', 'other-private'):
+            self.assertNotIn(fragment, str(answer))
+            self.assertNotIn(fragment, str(self.chat.call_args_list))
+        offline = s.dispatch('/agent', dict(query, use=False))
+        self.assertEqual(offline['snapshotText'], answer['snapshotText'])
+        self.assertEqual(self.chat.call_count, 1)
+        with s.db() as db:
+            self.assertEqual(s.state(db)['rev'], 2)
+
+    def test_two_clocks_manual_checks(self):
+        from backend import memory_engine as mem
+        quote = '整理试用结果'
+        # A plain entry acquired a manual completion later. Before that day it is not a task.
+        row = dict(self.a, body=quote, captureMode='legacy', closed=[quote],
+                   checks=[dict(quote=quote, done=True, day='2025-04-08')])
+        with patch.object(mem, 'now', return_value='2025-04-09T09:00:00.000000+00:00'):
+            s.update(dict(rev=0, rows=[row]))
+        for day, count in [('2025-04-06', 0), ('2025-04-08', 1)]:
+            self.reply(dict(tool='tasks'), self.empty)
+            answer = s.dispatch('/agent', dict(self.ask, validOn=day, knownAt='2025-04-10T00:00:00Z'))
+            self.assertFalse(answer['fallback'])
+            self.assertEqual(answer['steps'][0], dict(tool='tasks', count=count))
+            self.assertEqual(answer['records'][0]['closed'], [quote] if count else [])
+        self.assertFalse(s.dispatch('/agent', dict(self.ask, knownAt='2025-04-08T23:00:00Z'))['records'])
 
     def test_two_clocks(self):
         from backend import memory_engine as mem
@@ -858,7 +1167,7 @@ class WorkMemory(unittest.TestCase):
             s.update(dict(rows=[self.b,later],rev=2))
         view=dict(self.ask,rev=3,validOn='2025-04-06',knownAt='2025-04-06T18:00:00+08:00',
                   semantic=True,previous=['future-secret'],sag=True,sagContext=True)
-        self.reply(dict(tool='search',query='远岚'),dict(tool='wiki',query='暂停'),self.empty)
+        self.reply(dict(tool='look_up',query='远岚'),dict(tool='wiki',query='暂停'),self.empty)
         with patch.object(mem,'search',side_effect=AssertionError()),patch.object(s,'sag') as sag:
             then=s.dispatch('/agent',view)
             sag.assert_not_called()
@@ -888,14 +1197,16 @@ class WorkMemory(unittest.TestCase):
                 for i in range(2,6)] + [self.a,self.b]
         s.update(dict(rows=rows,rev=0))
         def identify(_,raw):
+            if 'candidates' in json.loads(raw):
+                return s.dump(self.supported)
             history=json.loads(raw)['history']
-            if not any('远岚' in x['excerpt'] for x in history):
-                return s.dump(dict(tool='search',query='远岚'))
+            self.assertTrue(any('远岚' in x['excerpt'] for x in history))
             ref=next(x['ref'] for x in history if '远岚' in x['excerpt'])
             return s.dump(dict(items=[dict(self.item,refs=[ref])]))
+        self.moves=[('look_up',dict(query='例行事项')),('look_up',dict(query='远岚'))]
         self.chat.side_effect=identify
         preview=s.dispatch('/suggest',dict(self.draft,projects=['星桥']))
-        self.assertEqual(self.chat.call_count,2)
+        self.assertEqual(len(preview['steps']),2)
         self.assertEqual(preview['items'][0]['project'],'星桥')
         part=preview['items'][0]
         note=dict(self.a,id='follow',day='2025-04-07',title=part['raw'],body='',organised=part,p=part['project'])
@@ -906,7 +1217,7 @@ class WorkMemory(unittest.TestCase):
         self.assertEqual(result['items'],[reply])
         self.assertEqual(result['steps'][-1]['tool'],'tasks')
         self.assertNotIn('other-private',str(self.chat.call_args_list))
-        self.assertEqual(self.chat.call_count,3)
+        self.assertEqual(self.chat.call_count,2)
 
     def test_worker_refreshes_wiki_after_extraction(self):
         s.cfg['AUTO_WIKI']=True
@@ -932,12 +1243,13 @@ class WorkMemory(unittest.TestCase):
             self.assertEqual((external['id'],len(external['body'])),('external:sag',1500))
             # Opt-in context is never an openable journal source or a verified claim.
             bogus = dict(text='验收已通过',refs=[dict(id='external:sag',quote='outside')])
-            self.reply(dict(tool='open',id='external:sag'),dict(items=[bogus]))
+            self.reply(dict(tool='open_record',id='external:sag'),dict(items=[bogus]))
             result = s.dispatch('/agent',dict(request,sagContext=True))
             self.assertEqual(result['items'],[])
             self.assertEqual(result['omitted'],1)
-            self.assertEqual(result['steps'][-1]['count'],0)
-            self.assertEqual(self.chat.call_count,2)
+            self.assertIn(dict(tool='open_record',count=0),result['steps'])
+            self.assertEqual(result['records'][0]['id'],'a')
+            self.assertEqual(self.chat.call_count,1)
             self.reply(self.empty)
             cli.side_effect=RuntimeError()
             result=s.dispatch('/agent',dict(request,sagContext=True))
@@ -1035,6 +1347,7 @@ class ProofCarryingClaims(unittest.TestCase):
             self.assertIsNotNone(render(frame,[ready],'zh'))
             self.assertIsNone(render(frame,[dict(ready,closed=[],decisionStates={self.quote:'withdrawn'})],'zh'))
 
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_archived_frames(self):
         from backend import deepfusion
         from datetime import date
@@ -1078,6 +1391,10 @@ class ProofCarryingClaims(unittest.TestCase):
             self.assertEqual([i['proof']['frame']['op'] for i in result['items'] if 'proof' in i],['work','before'])
 
     def test_projection_and_cache(self):
+        from tests.review_fixture import reader
+        worker=patch('backend.runtime_agent.run_hermes',reader)
+        worker.start()
+        self.addCleanup(worker.stop)
         rows=[dict(id=str(i),title='记录',body=text,p='Bay',day=f'2024-01-0{i+1}',taskMode='legacy')
               for i,text in enumerate(['明天提交报告。','报告延期至周五。','报告已提交。'])]
         frame=dict(frame=dict(op='work',state='rescheduled'),refs=[dict(id='0',quote='明天提交报告')])

@@ -7,7 +7,7 @@ export function Preferences({w}:{w:any}){
  useEffect(()=>{
   w.call('preferences',{}).then((b:any)=>{
    load(b)
-   set({url:b.url,name:b.name,role:b.role,runtime:b.runtime,auto:b.auto,use:b.use,memory:!!b.memory})
+   set({url:b.url,name:b.name,role:b.role,auto:b.auto,use:b.use,memory:!!b.memory})
   }).catch(()=>say(error))
  },[])
  if(!before)return <p role="status">{message||t('读取设置中…','Loading…')}</p>
@@ -33,14 +33,13 @@ export function Preferences({w}:{w:any}){
  <small>{t('请仅使用获准的接口，密钥请通过 HTTPS 或本机接口传输。受启动配置管理的字段已锁定。','Use an approved endpoint and HTTPS or localhost for keys. Startup overrides are locked.')}</small>
  </fieldset>
  <fieldset disabled={busy}><legend>{t('Agent 默认设置','Agent defaults')}</legend>
- <label>{t('运行框架','Runtime')}<select {...bind('runtime')}>{['basic','microsoft','pi','hermes'].map((r,i)=><option value={r} key={r}>{['Chat Completions','Microsoft Agent Framework','Pi Agent Core','Hermes Agent'][i]}</option>)}</select></label>
- <small>{t('其他框架需要在本机另装相应依赖。','Additional runtimes require local dependencies.')}</small>
+ <small>{t('仅使用 Hermes Agent。请在服务端配置 HERMES_PYTHON。','Hermes Agent only. Set HERMES_PYTHON on the server.')}</small>
  <label>{t('默认角色','Default role')}<select {...bind('role')}>{['research','knowledge','decision','review','proactive','meeting','librarian'].map((r,i)=><option key={r} value={r}>{t(['资料检索','知识整理','决策核查','工作报告','主动洞察','会议准备','知识检查'][i],['Research','Knowledge','Decisions','Report','Insights','Meeting','Quality'][i])}</option>)}</select></label>
  {toggle('use',t('提问时默认使用模型，发送问题和范围内的记录片段','Use model by default for questions and scoped excerpts'))}
  </fieldset>
  <fieldset disabled={busy}><legend>{t('工作日志','Work log')}</legend>
  {toggle('memory',t('参考历史记录和我的纠正','Use history and my corrections'))}
- <small>{t('开启后，手动和自动识别都会把最多 10 段历史原文、项目名和已保存的模板偏好发送给模型。','Sends up to 10 excerpts, project names and saved template preferences for both manual and automatic suggestions.')}</small>
+ <small>{t('开启后，手动和自动识别都会把最多 10 段历史原文、项目名、模板偏好和已保存的分类纠正发送给模型。','Sends up to 10 excerpts, project names, template preferences and saved classification edits for both manual and automatic suggestions.')}</small>
  {toggle('auto',t('输入停顿后自动识别项目和模板','Suggest a project and template after typing pauses'))}
  <small>{t('开启后，未保存的草稿和项目名称会发送到模型。保存前可改选或忽略。关闭后仍可点按识别。','Sends unsaved drafts and project names to the model. Review before saving. Manual suggestions remain available.')}</small>
  <small>{t('保存后提取','Extraction after save')} · {before.extract?'ON':'OFF'}　Wiki · {before.wiki?'ON':'OFF'}</small>
@@ -80,14 +79,14 @@ function EventEvidence({item,t}:{item:Part,t:(zh:string,en:string)=>string}){
 
 type Part={
  event?:WorkEvent,
- raw:string,project:string,template:string,evidence:string,new:boolean,corrected?:boolean,
+ raw:string,project:string,template:string,evidence:string,new:boolean,corrected?:boolean,dismissed?:string[],
  fields:Record<string,string>,facts:{quote:string,kind:string}[],
  sources:{day:string,project:string,excerpt:string,corrected:boolean,ref:number}[]
 }
 
 export function EntryAI({w,text}:{w:any,text:string}){
  const t=w.word,selected=w.project||w.get(w.linked)?.p||w.guess(text)
- const [preview,show]=useState<{items:Part[],steps?:{tool:string,count:number}[]}>()
+ const [preview,show]=useState<{items:Part[],withheld?:number,steps?:{tool:string,count:number}[]}>()
  const items=preview?.items
  const [state,status]=useState('')
  const seq=useRef(0),last=useRef(text),timer=useRef<number|undefined>(undefined)
@@ -130,6 +129,10 @@ export function EntryAI({w,text}:{w:any,text:string}){
   show({...preview,items:items!.map((item,n)=>{
    if(i!==n)return item
    const next={...item,...patch,corrected:true}
+   if(patch.facts){
+    const removed=item.facts.filter(f=>!next.facts.some(v=>f.quote===v.quote))
+    if(removed.length)next.dismissed=[...item.dismissed||[],...removed.map(f=>f.quote)]
+   }
    if(item.event?.type==='delivery'&&patch.facts)next.event=undefined
    else if(next.event&&item.event)next.event={...item.event,fields:item.event.fields.filter(f=>Object.hasOwn(next.fields,f.name)),
     facts:item.event.facts.filter((_,j)=>next.facts.some(f=>f.quote===item.facts[j].quote))}
@@ -140,6 +143,7 @@ export function EntryAI({w,text}:{w:any,text:string}){
   <div className="bar">
    {w.model?<button className="line" disabled={text.length>14000||state==='pending'} onClick={()=>request(false)}>{t('AI 识别','AI suggestions')}</button>:<button className="link" onClick={w.settings}>{t('配置模型以识别项目和模板','Set up AI project and template suggestions')}</button>}
    <small>{state==='pending'?t('正在识别…','Analyzing…'):state==='failed'?t('识别失败，草稿未变。可重试或直接保存。','No suggestion. Retry or save the original.'):items?t('保存时按下方预览归档，原文不变。','Save the preview and original together.'):w.model&&(text.length>14000?t('草稿超过 14000 字，请分段。','Split drafts over 14,000 characters.'):auto?t('自动识别已开启','Automatic suggestions on'):t('点按发送草稿和项目名','Send draft and project names on click'))}</small>
+   {!!preview?.withheld&&<small role="status">{t('未通过复核的事项未加入预览，原文已保留。数量 ','Unverified items omitted. Original text retained. Count ')}{preview.withheld}</small>}
    {!!preview?.steps?.length&&<details className="draftLookups">
     <summary>{t('历史检索','History lookups')} · {preview.steps.length}</summary>
     {preview.steps.map((step,n)=><small key={n}>{n?t('补查','Follow-up'):t('初查','Initial')} · {step.count} {t('条新增片段','new excerpts')}</small>)}

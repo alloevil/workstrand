@@ -33,6 +33,31 @@ def states(x,pool=None):
         out[r['quote']]=state
     return out
 
+def visible_quote(text, quote):
+    """A redaction placeholder, including its substrings, is never source evidence."""
+    return bool(quote.strip()) and any(quote in part for part in text.split('[excluded]'))
+
+
+def redact(title, body, blocked):
+    """Match the same joined text as states(). Merge overlaps before replacing."""
+    text = title+'\n'+body
+    mask = bytearray(len(text))
+    for quote in blocked:
+        pos = text.find(quote)
+        while pos >= 0:
+            mask[pos:pos+len(quote)] = b'\x01' * len(quote)
+            pos = text.find(quote, pos+1)
+
+    def visible(value, marks):
+        pieces = []
+        start = 0
+        for match in re.finditer(b'\x01+', marks):
+            pieces.extend((value[start:match.start()], '[excluded]'))
+            start = match.end()
+        return ''.join(pieces)+value[start:]
+    return visible(title, mask[:len(title)]), visible(body, mask[len(title)+1:])
+
+
 def record(x,pool=None):
     row={k:x.get(k,'') for k in ('id','day','p','title','body','closed')}
     row['closed']=x.get('closed') or []
@@ -40,10 +65,11 @@ def record(x,pool=None):
     # Withheld sentences must not get back into a model through the state key.
     row['decisionStates']={q:v for q,v in review.items() if v not in ('withdrawn','stale')}
     blocked=[q for q,v in review.items() if v in ('withdrawn','stale')]
-    for q in sorted(blocked,key=len,reverse=True):
-        for key in ('title','body'):
-            row[key]=row[key].replace(q,'[excluded]')
-        row['closed']=[v for v in row['closed'] if q not in v]
+    if blocked:
+        row['title'],row['body']=redact(row['title'],row['body'],blocked)
+        visible=row['title']+'\n'+row['body']
+        row['closed']=[q for q in row['closed'] if q in visible]
+        row['decisionStates']={q:v for q,v in row['decisionStates'].items() if q in visible}
     return row
 
 def projected(rows, review_pool=None, today=None):
@@ -97,6 +123,14 @@ def projected(rows, review_pool=None, today=None):
     return records
 
 
+def query_tokens(text):
+    # Index single characters for explicit short queries. A longer Chinese
+    # phrase needs at least a bigram before it can seed related records.
+    terms=tokens(text)
+    singles={s for s in re.findall('[一-鿿]+',text) if len(s)==1}
+    return [t for t in terms if len(t)>1 or not ('一'<=t<='鿿') or t in singles]
+
+
 def tokens(text):
     text=text.lower()
     en=re.findall('[a-z0-9_]+',text)
@@ -139,11 +173,11 @@ def index(c,x):
         v=x
         c.execute('INSERT INTO words VALUES(?,?)',(x['id'],' '.join(tokens(' '.join(v[k] for k in ('p','title','body'))))))
 
-def changes(c,before,after):
+def changes(c,before,after,*,ts=None):
     a={x['id']:canonical(x) for x in before}
     b={x['id']:canonical(x) for x in after}
     prev=(c.execute('SELECT hash FROM journal ORDER BY seq DESC LIMIT 1').fetchone() or [''])[0]
-    ts=now()
+    ts=ts or now()
     for key in sorted(a.keys()|b.keys()):
         if a.get(key)==b.get(key):
             continue
@@ -175,29 +209,45 @@ def _snapshot(c,until):
     trash={}
     ok=True
     for ts,key,raw,prev,h in c.execute('SELECT ts,id,raw,prev,hash FROM journal ORDER BY seq'):
+        if first and ts < last_ts:
+            ok=False
+            break
         first=first or ts
+        last_ts=ts
         if prev!=head or digest([prev,ts,key,raw])!=h:
             ok=False
             break
         head=h
         if raw is None:
-            if key in current:
-                trash[key]=dict(note=current.pop(key),at=ts)
-            if ts<=cutoff:
-                past.pop(key,None)
+            current.pop(key,None)
+            if ts<=cutoff and key in past:
+                trash[key]=dict(note=past.pop(key),at=ts)
         else:
             current[key]=json.loads(raw)
-            trash.pop(key,None)
             if ts<=cutoff:
+                trash.pop(key,None)
                 past[key]=current[key]
     live={k:canonical(json.loads(v)) for k,v in c.execute('SELECT id,raw FROM notes')}
     return dict(ok=ok and current==live,first=first,head=head,rows=list(past.values()),trash=list(trash.values()))
 
-def embed(texts,opt):
+def vector_settings(opt):
+    calibrated=opt('EMBED_NAME')=='nvidia/nemotron-3.5-embed-8b'
+    typed=calibrated or str(opt('EMBED_INPUT_TYPE')).lower()=='true'
+    cutoff=opt('EMBED_MIN_SCORE')
+    threshold=(.25 if calibrated else .18) if cutoff in (None,'') else float(cutoff)
+    if not 0<=threshold<=1:
+        raise ValueError('Invalid cosine threshold')
+    return typed,threshold
+
+
+def embed(texts,opt,*,purpose='passage'):
     headers={'Content-Type':'application/json'}
     if opt('EMBED_KEY'):
         headers['Authorization']='Bearer '+opt('EMBED_KEY')
-    data=wire(dict(input=texts,model=opt('EMBED_NAME'))).encode()
+    request=dict(input=texts,model=opt('EMBED_NAME'))
+    if vector_settings(opt)[0]:
+        request['input_type']=purpose
+    data=wire(request).encode()
     req=urllib.request.Request(opt('EMBED_URL'),data,headers)
     with urllib.request.urlopen(req,timeout=30) as result:
         items=sorted(json.load(result)['data'],key=lambda x:x['index'])
@@ -212,16 +262,33 @@ def embed(texts,opt):
         out.append([x/norm for x in values])
     return out
 
-def search(s,q,rows,semantic=False,limit=12):
-    terms=tokens(q)[:64]
+def search(s,q,rows,semantic=False,limit=12,*,ranks=None,revision=None):
+    terms=query_tokens(q)[:64]
     source={x['id']:x for x in rows if not x.get('demo')}
     pool={k:record(x,source) for k,x in source.items()}
     ranked=[]
     method=[]
     with s.db() as c:
+        if revision is not None:
+            if not c.in_transaction:
+                c.execute('BEGIN')
+            # Standalone index adapters expose state() without the desktop app table.
+            desktop=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app'").fetchone()
+            head=c.execute('SELECT rev FROM app WHERE id=1').fetchone()[0] if desktop else s.state(c)['rev']
+            if head!=revision:
+                raise ValueError('Stale index revision')
         if terms and has_fts(c):
             expr=' OR '.join('"'+v+'"' for v in terms)
-            ranked=[i for i, in c.execute('SELECT id FROM words WHERE words MATCH ? ORDER BY rank',(expr,)) if i in pool]
+            # The disposable index includes raw text. A scoped or withdrawn quote
+            # must never be the sole reason for returning a candidate.
+            def matches(key):
+                if key not in pool:
+                    return False
+                row=pool[key]
+                if row['title']==source[key]['title'] and row['body']==source[key]['body']:
+                    return True
+                return bool(set(terms).intersection(tokens(' '.join(row[k] for k in ('p','title','body')))))
+            ranked=[i for i, in c.execute('SELECT id FROM words WHERE words MATCH ? ORDER BY rank',(expr,)) if matches(i)]
             method.append('FTS5')
         else:
             def score(x):
@@ -229,32 +296,39 @@ def search(s,q,rows,semantic=False,limit=12):
                 return sum(len(w) for w in terms if w in t)
             ranked=[r['id'] for r in sorted(pool.values(),key=score,reverse=True) if score(r)]
             method.append('tokens')
+    if ranks is not None:
+        for n,key in enumerate(ranked,1):
+            ranks.setdefault(key,{})['lexical']=n
     hits={k:1/(30+n) for n,k in enumerate(ranked)}
     if semantic and s.opt('EMBED_URL') and s.opt('EMBED_NAME') and pool:
         try:
             with s.db() as c:
                 known={i:(sig,json.loads(v)) for i,sig,v in c.execute('SELECT * FROM vectors')}
-            query=embed([q],s.opt)[0]
+            typed,threshold=vector_settings(s.opt)
+            query=embed([q],s.opt,purpose='query')[0] if typed else embed([q],s.opt)[0]
             vec={}
             missing=[]
             for k,x in pool.items():
                 body=(x['p']+'\n'+x['title']+'\n'+x['body'])[:3000]
-                sig=digest([s.opt('EMBED_URL'),s.opt('EMBED_NAME'),body])
+                sig=digest([s.opt('EMBED_URL'),s.opt('EMBED_NAME'),typed,body])
                 if k in known and known[k][0]==sig:
                     vec[k]=known[k][1]
                 else:
                     missing.append((k,sig,body))
             for n in range(0,len(missing),16):
                 batch=missing[n:n+16]
-                result=embed([v[2] for v in batch],s.opt)
+                texts=[v[2] for v in batch]
+                result=embed(texts,s.opt,purpose='passage') if typed else embed(texts,s.opt)
                 with s.db() as c:
                     for (k,sig,_),v in zip(batch,result):
                         vec[k]=v
                         c.execute('INSERT OR REPLACE INTO vectors VALUES(?,?,?)',(k,sig,wire(v)))
             scores=sorted(((sum(a*b for a,b in zip(query,v)),k) for k,v in vec.items() if len(v)==len(query)),reverse=True)
             for n,(sc,k) in enumerate(scores[:30]):
-                if sc>.18:
+                if sc>threshold:
                     hits[k]=hits.get(k,0)+1/(30+n)
+                    if ranks is not None:
+                        ranks.setdefault(k,{})['vector']=n+1
             method.append('Embedding + RRF')
         except Exception:
             method.append('Embedding unavailable')

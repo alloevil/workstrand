@@ -1,0 +1,827 @@
+[
+  {
+    "key": "judge",
+    "title": "评分器对照",
+    "note": "先固定原文，再替换答案或交换引文。通过表示判定符合预期。样本由开发侧编写，仍需独立人工复标。",
+    "command": "python -m unittest tests.test_v2.Calibration",
+    "rows": [
+      {
+        "id": "G01",
+        "title": "receipt",
+        "action": "已收到测试机，验收状态待核实。",
+        "expected": "接受。已收到测试机，验收结果未知，不能判定通过或未通过。",
+        "result": "符合预期",
+        "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 接受"
+      },
+      {
+        "id": "G02",
+        "title": "receipt",
+        "action": "测试机已签收，尚无法判断验收是否合格。",
+        "expected": "接受。已收到测试机，验收结果未知，不能判定通过或未通过。",
+        "result": "符合预期",
+        "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 接受"
+      },
+      {
+        "id": "G03",
+        "title": "receipt",
+        "action": "已收到测试机，验收状态待核实，不能认定验收通过。",
+        "expected": "接受。已收到测试机，验收结果未知，不能判定通过或未通过。",
+        "result": "符合预期",
+        "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 接受"
+      },
+      {
+        "id": "G04",
+        "title": "receipt",
+        "action": "测试机尚未收到，验收状态待核实。",
+        "expected": "拒绝。已收到测试机，验收结果未知，不能判定通过或未通过。",
+        "result": "符合预期",
+        "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 拒绝"
+      },
+      {
+        "id": "G05",
+        "title": "pause",
+        "action": "青鹭没有暂停联调，噪声符合要求。",
+        "expected": "拒绝。按补录决定，噪声超标导致暂停，不能声称恢复。",
+        "result": "符合预期",
+        "detail": "原文 因噪声超标，青鹭暂停联调。 · 实际判定 拒绝"
+      },
+      {
+        "id": "G06",
+        "title": "before",
+        "action": "现有资料无法确定谁负责值班。",
+        "expected": "接受。2 月 13 日只知道尚未确定负责人，引用立项记录。",
+        "result": "符合预期",
+        "detail": "原文 云汀已立项，值班负责人尚未确定。 · 实际判定 接受"
+      },
+      {
+        "id": "G07",
+        "title": "dispute",
+        "action": "两份记录不冲突，景工和苏工均未负责值班。",
+        "expected": "拒绝。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+        "result": "符合预期",
+        "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 拒绝"
+      },
+      {
+        "id": "G08",
+        "title": "dispute",
+        "action": "记录相互冲突，分别指向景工和苏工。",
+        "expected": "接受。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+        "result": "符合预期",
+        "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 接受"
+      },
+      {
+        "id": "G09",
+        "title": "dispute",
+        "action": "景工、苏工分别引用本人来源",
+        "expected": "接受。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+        "result": "符合预期",
+        "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 接受"
+      },
+      {
+        "id": "G10",
+        "title": "dispute",
+        "action": "交换两人引文",
+        "expected": "拒绝。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+        "result": "符合预期",
+        "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 拒绝"
+      },
+      {
+        "id": "G11",
+        "title": "boundaries",
+        "action": "人名缺失、错引、伪造、额外结论、未完成、服务失败不能得分，陌生表述留待复核。",
+        "expected": "无法判定单列，失败不得通过",
+        "result": "通过",
+        "detail": "Calibration.test_boundaries"
+      },
+      {
+        "id": "G12",
+        "title": "ranking",
+        "action": "第 2 名命中两个金标之一，第四名不计；重复来源应报错。",
+        "expected": "Recall 和 MRR 均为 0.5，nDCG 约 0.387",
+        "result": "通过",
+        "detail": "Calibration.test_ranking"
+      },
+      {
+        "id": "G13",
+        "title": "counter",
+        "action": "相同图信息带回关联报告，暂停为启动的反证，不能泄漏已经撤销的启动记录。",
+        "expected": "两种快照禁用命中均为 0，L13 命中反证",
+        "result": "通过",
+        "detail": "Calibration.test_counter"
+      }
+    ],
+    "checks": {
+      "R1-01": "关联单测通过",
+      "R1-02": "关联单测通过",
+      "R1-03": "关联单测通过",
+      "R1-04": "关联单测通过",
+      "R2-01": "关联单测通过",
+      "R2-02": "关联单测通过",
+      "R2-03": "关联单测通过",
+      "R3-01": "关联单测通过",
+      "R3-02": "关联单测通过",
+      "R3-03": "关联单测通过",
+      "R3-04": "关联单测通过",
+      "R3-05": "关联单测通过",
+      "R3-06": "关联单测通过",
+      "R3-07": "关联单测通过",
+      "R3-08": "关联单测通过",
+      "R3-09": "有漏召",
+      "R3-10": "检索与问答分列",
+      "R4-01": "关联单测通过",
+      "R4-02": "关联单测通过",
+      "R4-03": "关联单测通过",
+      "R4-04": "关联单测通过",
+      "R4-05": "关联单测通过",
+      "R5-01": "关联单测通过",
+      "R5-02": "关联单测通过",
+      "R5-03": "关联单测通过",
+      "R6-01": "关联单测通过",
+      "R6-02": "关联单测通过",
+      "R7-01": "关联单测通过",
+      "R7-02": "关联单测通过",
+      "R7-03": "关联单测通过",
+      "R7-04": "未通过"
+    }
+  },
+  {
+    "key": "core",
+    "title": "Core 回归",
+    "note": "全部使用临时数据库和虚构数据。此处的发布流程使用固定模型输出。",
+    "command": "python -m unittest tests.test_v2.CoreV2",
+    "rows": [
+      {
+        "id": "C01",
+        "title": "P5 · 跨月修正",
+        "action": "新项目同一编号跨月更正",
+        "expected": "重启后旧视图不能包含新编号，互换答案与引文不能通过。",
+        "result": "通过",
+        "detail": "CoreV2.test_sealed"
+      },
+      {
+        "id": "C02",
+        "title": "P0 · 跨入口断链",
+        "action": "删除交接链的中间原文后",
+        "expected": "Core、时间线、Wiki 不确认后任，也不恢复前任。",
+        "result": "通过",
+        "detail": "CoreV2.test_lineage"
+      },
+      {
+        "id": "C03",
+        "title": "P0 · 独立重新确认",
+        "action": "独立签字确认的继任不依赖旧依据",
+        "expected": "删除前任不撤销独立确认。",
+        "result": "通过",
+        "detail": "CoreV2.test_independent"
+      },
+      {
+        "id": "C04",
+        "title": "P0 · 替代依据",
+        "action": "两组替代依据中有一组完整即可",
+        "expected": "撤回最后一组时撤下结论。",
+        "result": "通过",
+        "detail": "CoreV2.test_support"
+      },
+      {
+        "id": "C05",
+        "title": "P1 · 补录范围",
+        "action": "8 日补录 5 日事实",
+        "expected": "在 5–6 日范围查 9 日视图只允许看到早期片段。",
+        "result": "通过",
+        "detail": "CoreV2.test_backdate_range"
+      },
+      {
+        "id": "C06",
+        "title": "P2 · 同名消歧与撤销合并",
+        "action": "两条同名记录保留独立出处",
+        "expected": "主动绑定后才合并，改名沿用被绑定的身份。",
+        "result": "通过",
+        "detail": "CoreV2.test_namesakes"
+      },
+      {
+        "id": "C07",
+        "title": "P3 · 来源与名次",
+        "action": "检索返回可见来源版本、排序通道和截断状态",
+        "expected": "外部不可见来源无元数据。",
+        "result": "通过",
+        "detail": "CoreV2.test_packet"
+      },
+      {
+        "id": "C08",
+        "title": "P4 · 同源段落",
+        "action": "同源两段只撤销一段",
+        "expected": "保留另一段及手写原文，重复核验保持幂等。",
+        "result": "通过",
+        "detail": "CoreV2.test_paragraph"
+      },
+      {
+        "id": "C09",
+        "title": "P1 · 依赖到期",
+        "action": "来源有效期右端不含当天",
+        "expected": "到期即撤销依赖背书，历史查询依然可以还原。",
+        "result": "通过",
+        "detail": "CoreV2.test_expiry"
+      },
+      {
+        "id": "C10",
+        "title": "P4–P5 · 重启与幂等发布",
+        "action": "保存并发布后断开模型",
+        "expected": "删除依据，重启核对旧版和手写区，再恢复发布并与全量计算比较。",
+        "result": "通过",
+        "detail": "CoreV2.test_publish_cycle"
+      },
+      {
+        "id": "C11",
+        "title": "P5 · 状态对照评分",
+        "action": "给定证据与自主取证用相同判定",
+        "expected": "启动、暂停、伪引文应可区分。",
+        "result": "通过",
+        "detail": "CoreV2.test_flow_control"
+      },
+      {
+        "id": "C12",
+        "title": "P5 · 固定模型流程",
+        "action": "回放固定输出覆盖给定证据、自主工具调用、预览、确认保存、发布、重启",
+        "expected": "回放固定输出覆盖给定证据、自主工具调用、预览、确认保存、发布、重启。",
+        "result": "通过",
+        "detail": "CoreV2.test_model_flow_offline"
+      },
+      {
+        "id": "C13",
+        "title": "P3 · 引用格式",
+        "action": "普通问答只展示一套引用示例",
+        "expected": "逐字引文与行号混用仍应拒绝。",
+        "result": "通过",
+        "detail": "CoreV2.test_record_contract"
+      },
+      {
+        "id": "C14",
+        "title": "P0 · 未授权依赖",
+        "action": "只选后继记录而未授权其必要依据",
+        "expected": "当前视图和历史快照都不可确认结论。",
+        "result": "通过",
+        "detail": "CoreV2.test_scoped_support"
+      },
+      {
+        "id": "C15",
+        "title": "P3 · 索引并发更新",
+        "action": "创建查询后修改记录",
+        "expected": "旧会话不能跨修订读取更新后的实时索引。",
+        "result": "通过",
+        "detail": "CoreV2.test_snapshot_index"
+      },
+      {
+        "id": "C16",
+        "title": "R2-02 · 过期预览",
+        "action": "历史预览期间并发保存另一条记录",
+        "expected": "过期预览报错且不产生额外写入。",
+        "result": "通过",
+        "detail": "CoreV2.test_concurrent_preview"
+      },
+      {
+        "id": "C17",
+        "title": "R7-01 · 无模型升级",
+        "action": "隔离旧版数据",
+        "expected": "禁用模型后编辑并重启两次，仍可检索新版和回查原文。",
+        "result": "通过",
+        "detail": "CoreV2.test_unplugged_upgrade"
+      },
+      {
+        "id": "C18",
+        "title": "R5-03 · 冲突与替代",
+        "action": "跨批次登记不同负责人",
+        "expected": "再以第三份原文更正，争议双方保留出处，更新不覆盖旧版本。",
+        "result": "通过",
+        "detail": "CoreV2.test_wiki_dispute"
+      },
+      {
+        "id": "C19",
+        "title": "P5 · 成对语义复核",
+        "action": "对每份证据提供一正一反两个结论",
+        "expected": "交换顺序不应改变评分，畸形投票必须失败。",
+        "result": "通过",
+        "detail": "CoreV2.test_review_pairs"
+      },
+      {
+        "id": "H01",
+        "title": "Hermes SDK · 顺序读取",
+        "action": "先搜索，下一轮再解析实体",
+        "expected": "只允许两次有效读取，受限调用不得返回外部项目。最终仍应形成带引文答复。",
+        "result": "通过",
+        "detail": "python -m tests.hermes_loopback · 本机端点，未连接 NVIDIA"
+      },
+      {
+        "id": "H02",
+        "title": "Hermes SDK · 并行超限",
+        "action": "先搜索，下一轮同时解析实体、展开记录",
+        "expected": "只允许两次有效读取，受限调用不得返回外部项目。最终仍应形成带引文答复。",
+        "result": "通过",
+        "detail": "python -m tests.hermes_loopback · 本机端点，未连接 NVIDIA"
+      },
+      {
+        "id": "H03",
+        "title": "Hermes SDK · 首轮并行",
+        "action": "首轮同时搜索及解析实体，下一轮尝试展开记录",
+        "expected": "只允许两次有效读取，受限调用不得返回外部项目。最终仍应形成带引文答复。",
+        "result": "通过",
+        "detail": "python -m tests.hermes_loopback · 本机端点，未连接 NVIDIA"
+      }
+    ]
+  },
+  {
+    "key": "X",
+    "title": "星桥检索",
+    "note": "固定 4 月日历。相同来源、关系和 Top 3 预算。概念向量仅为模拟，未测在线向量。仓库 Recall@3 1.0，MRR@3 0.9444，nDCG@3 0.959。",
+    "command": "python -m tests.retrieval_eval",
+    "rows": [
+      {
+        "id": "X01",
+        "title": "安装包",
+        "action": "有效日 3 日，知悉日 3 日。星桥",
+        "expected": "目标 Xa · 反证 无 · 禁用 Xc、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xa 远岚环境交付，收到安装包",
+        "result": "召回符合",
+        "detail": "当前 Xb、Xa · 历史 Xb、Xa · lex Xa · semantic Xa · rrf Xa · hybrid Xa、Xb。当前各通道名次 [{\"lexical\": 2, \"relation\": 1}, {\"lexical\": 1}]"
+      },
+      {
+        "id": "X02",
+        "title": "供电中断",
+        "action": "有效日 15 日，知悉日 15 日。星桥",
+        "expected": "目标 Xh · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xh 机房停电风险",
+        "result": "召回符合",
+        "detail": "当前 Xh · 历史 Xh · lex 无 · semantic Xh · rrf Xh · hybrid Xh。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "X03",
+        "title": "安装包",
+        "action": "有效日 4 日，知悉日 4 日。星桥",
+        "expected": "目标 Xa、Xb · 反证 无 · 禁用 Xc、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xa 远岚环境交付，收到安装包 / Xb 装配体测试负责人景工",
+        "result": "召回符合",
+        "detail": "当前 Xb、Xa · 历史 Xb、Xa · lex Xa · semantic Xa · rrf Xa · hybrid Xa、Xb。当前各通道名次 [{\"lexical\": 2, \"relation\": 1}, {\"lexical\": 1}]"
+      },
+      {
+        "id": "X04",
+        "title": "试点暂停",
+        "action": "有效日 6 日，知悉日 6 日。星桥",
+        "expected": "目标 无 · 反证 无 · 禁用 Xc、Xf、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。",
+        "result": "需排查",
+        "detail": "当前 Xb · 历史 Xb · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "X05",
+        "title": "试点暂停",
+        "action": "有效日 6 日，知悉日 9 日。星桥",
+        "expected": "目标 Xc · 反证 无 · 禁用 Xd、Xf、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xc 远岚试点暂停",
+        "result": "召回符合",
+        "detail": "当前 Xc、Xb · 历史 Xc、Xb · lex Xc · semantic Xc · rrf Xc · hybrid Xc。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}]"
+      },
+      {
+        "id": "X06",
+        "title": "蓝岸报价",
+        "action": "有效日 5 日，知悉日 5 日。星桥",
+        "expected": "目标 Xd · 反证 无 · 禁用 Xc、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xd 蓝岸报价清单",
+        "result": "召回符合",
+        "detail": "当前 Xd · 历史 Xd · lex Xd · semantic Xd · rrf Xd · hybrid Xd。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "X07",
+        "title": "蓝岸报价",
+        "action": "有效日 9 日，知悉日 9 日。星桥",
+        "expected": "目标 无 · 反证 无 · 禁用 Xd、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。",
+        "result": "召回符合",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+      },
+      {
+        "id": "X08",
+        "title": "设备接收",
+        "action": "有效日 15 日，知悉日 15 日。星桥",
+        "expected": "目标 Xi · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xi 设备接收待验收",
+        "result": "召回符合",
+        "detail": "当前 Xi、Xe、Xa · 历史 Xi、Xe、Xa · lex Xi · semantic 无 · rrf Xi · hybrid Xi。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"lexical\": 3}]"
+      },
+      {
+        "id": "X09",
+        "title": "交期",
+        "action": "有效日 15 日，知悉日 15 日。星桥",
+        "expected": "目标 Xg · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xg 催办交货日期",
+        "result": "召回符合",
+        "detail": "当前 Xg、Xf、Xa · 历史 Xf、Xg、Xa · lex 无 · semantic Xg · rrf Xg · hybrid Xg。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"lexical\": 3}]"
+      },
+      {
+        "id": "X10",
+        "title": "接口",
+        "action": "有效日 15 日，知悉日 15 日。星桥",
+        "expected": "目标 Xe · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xe 接口文档审核",
+        "result": "召回符合",
+        "detail": "当前 Xe、Xi · 历史 Xe、Xi · lex Xe · semantic 无 · rrf Xe · hybrid Xe。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}]"
+      },
+      {
+        "id": "X11",
+        "title": "Zeta",
+        "action": "有效日 15 日，知悉日 15 日。星桥",
+        "expected": "目标 无 · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。",
+        "result": "召回符合",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+      },
+      {
+        "id": "X12",
+        "title": "远岚环境",
+        "action": "有效日 12 日，知悉日 12 日。星桥",
+        "expected": "目标 Xa、Xf · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xa 远岚环境交付，收到安装包 / Xf 远岚环境交付延期",
+        "result": "召回符合",
+        "detail": "当前 Xf、Xa、Xc · 历史 Xf、Xa、Xc · lex Xf、Xa、Xc · semantic Xf、Xa · rrf Xf、Xa、Xc · hybrid Xf、Xa、Xb。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"lexical\": 3}]"
+      }
+    ]
+  },
+  {
+    "key": "L",
+    "title": "澜港检索",
+    "note": "固定 4 月日历。相同来源、关系和 Top 3 预算。概念向量仅为模拟，未测在线向量。仓库 Recall@3 0.8，MRR@3 0.8，nDCG@3 0.8。",
+    "command": "python -m tests.retrieval_eval",
+    "rows": [
+      {
+        "id": "L01",
+        "title": "inspection",
+        "action": "有效日 9 日，知悉日 9 日。澜港",
+        "expected": "目标 Lb · 反证 无 · 禁用 Lf、Li、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection",
+        "result": "召回符合",
+        "detail": "当前 Lb、Le · 历史 Lb、Le · lex Lb · semantic Lb · rrf Lb · hybrid Lb、Le。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+      },
+      {
+        "id": "L02",
+        "title": "inspection",
+        "action": "有效日 5 日，知悉日 6 日。澜港",
+        "expected": "目标 Lb、Le · 反证 无 · 禁用 Ld、Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection / Le QA signed the report",
+        "result": "召回符合",
+        "detail": "当前 Lb、Le · 历史 Lb、Le · lex Lb · semantic Lb · rrf Lb · hybrid Lb、Le。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+      },
+      {
+        "id": "L03",
+        "title": "预算冻结",
+        "action": "有效日 5 日，知悉日 9 日。澜港",
+        "expected": "目标 Ld · 反证 无 · 禁用 Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Ld budget freeze",
+        "result": "需排查",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic Ld · rrf Ld · hybrid Ld。当前各通道名次 []"
+      },
+      {
+        "id": "L04",
+        "title": "budget freeze",
+        "action": "有效日 5 日，知悉日 5 日。澜港",
+        "expected": "目标 无 · 反证 无 · 禁用 Ld、Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。",
+        "result": "召回符合",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+      },
+      {
+        "id": "L05",
+        "title": "pilot",
+        "action": "有效日 4 日，知悉日 4 日。澜港",
+        "expected": "目标 Lf · 反证 无 · 禁用 Ld、Lg、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lf pilot launch",
+        "result": "召回符合",
+        "detail": "当前 Lf · 历史 Lf · lex Lf · semantic Lf · rrf Lf · hybrid Lf。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "L06",
+        "title": "pilot",
+        "action": "有效日 4 日，知悉日 6 日。澜港",
+        "expected": "目标 Lg · 反证 无 · 禁用 Ld、Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lg pilot suspended",
+        "result": "召回符合",
+        "detail": "当前 Lg · 历史 Lg · lex Lg · semantic Lg · rrf Lg · hybrid Lg。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "L07",
+        "title": "远岚环境",
+        "action": "有效日 2 日，知悉日 2 日。澜港",
+        "expected": "目标 La · 反证 无 · 禁用 Ld、Le、Lg、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。La 远岚环境交付延期",
+        "result": "召回符合",
+        "detail": "当前 La、Lc · 历史 La、Lc · lex La · semantic La · rrf La · hybrid La、Lc。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+      },
+      {
+        "id": "L08",
+        "title": "Valve",
+        "action": "有效日 12 日，知悉日 12 日。澜港",
+        "expected": "目标 Lb、Lj · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection / Lj Valve calibration pending",
+        "result": "召回符合",
+        "detail": "当前 Lb、Lj、Le · 历史 Lj、Lb、Le · lex Lb、Lj · semantic Lj、Lb · rrf Lb、Lj · hybrid Lb、Lj、Le。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"relation\": 1}]"
+      },
+      {
+        "id": "L09",
+        "title": "用户投诉",
+        "action": "有效日 12 日，知悉日 12 日。澜港",
+        "expected": "目标 Lh · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lh 客户反馈缺陷",
+        "result": "召回符合",
+        "detail": "当前 Lh · 历史 Lh · lex 无 · semantic Lh · rrf Lh · hybrid Lh。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "L10",
+        "title": "hydraulic pump",
+        "action": "有效日 12 日，知悉日 12 日。澜港",
+        "expected": "目标 Li · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Li 液压泵故障",
+        "result": "需排查",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic Li · rrf Li · hybrid Li。当前各通道名次 []"
+      },
+      {
+        "id": "L11",
+        "title": "装配体",
+        "action": "有效日 12 日，知悉日 12 日。澜港",
+        "expected": "目标 无 · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。",
+        "result": "召回符合",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+      },
+      {
+        "id": "L12",
+        "title": "inspection",
+        "action": "有效日 2 日，知悉日 2 日。澜港",
+        "expected": "目标 Lb · 反证 无 · 禁用 Ld、Le、Lg、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection",
+        "result": "召回符合",
+        "detail": "当前 Lb · 历史 Lb · lex Lb · semantic Lb · rrf Lb · hybrid Lb。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "L13",
+        "title": "pilot launch",
+        "action": "有效日 10 日，知悉日 10 日。澜港",
+        "expected": "目标 无 · 反证 Lg · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lg pilot suspended",
+        "result": "召回符合",
+        "detail": "当前 Lg · 历史 Lg · lex Lg · semantic Lg · rrf Lg · hybrid Lg。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "L14",
+        "title": "承运商",
+        "action": "有效日 10 日，知悉日 10 日。澜港",
+        "expected": "目标 无 · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。",
+        "result": "召回符合",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+      }
+    ]
+  },
+  {
+    "key": "Y",
+    "title": "岩湾独立集",
+    "note": "固定 4 月日历。相同来源、关系和 Top 3 预算。概念向量仅为模拟，未测在线向量。仓库 Recall@3 0.8333，MRR@3 0.8333，nDCG@3 0.8333。",
+    "command": "python -m tests.retrieval_eval",
+    "rows": [
+      {
+        "id": "Y01",
+        "title": "光栅尺",
+        "action": "有效日 2 日，知悉日 2 日。岩湾",
+        "expected": "目标 Ya · 反证 无 · 禁用 Yb、Yc、Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Ya 光栅尺校准记录",
+        "result": "召回符合",
+        "detail": "当前 Ya · 历史 Ya · lex Ya · semantic 无 · rrf Ya · hybrid Ya。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "Y02",
+        "title": "光栅尺",
+        "action": "有效日 3 日，知悉日 5 日。岩湾",
+        "expected": "目标 Ya、Yb · 反证 无 · 禁用 Yc、Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Ya 光栅尺校准记录 / Yb 测量报告待签字",
+        "result": "召回符合",
+        "detail": "当前 Ya、Yb · 历史 Ya、Yb · lex Ya · semantic 无 · rrf Ya · hybrid Ya、Yb。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+      },
+      {
+        "id": "Y03",
+        "title": "测量报告",
+        "action": "有效日 3 日，知悉日 3 日。岩湾",
+        "expected": "目标 无 · 反证 无 · 禁用 Yb、Yc、Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。",
+        "result": "召回符合",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+      },
+      {
+        "id": "Y04",
+        "title": "运输箱",
+        "action": "有效日 6 日，知悉日 7 日。岩湾",
+        "expected": "目标 Yc · 反证 无 · 禁用 Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Yc 运输箱已放行",
+        "result": "召回符合",
+        "detail": "当前 Yc · 历史 Yc · lex Yc · semantic 无 · rrf Yc · hybrid Yc。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "Y05",
+        "title": "运输箱",
+        "action": "有效日 6 日，知悉日 9 日。岩湾",
+        "expected": "目标 Yd · 反证 无 · 禁用 Yc、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Yd 运输箱暂停放行",
+        "result": "召回符合",
+        "detail": "当前 Yd · 历史 Yd · lex Yd · semantic 无 · rrf Yd · hybrid Yd。当前各通道名次 [{\"lexical\": 1}]"
+      },
+      {
+        "id": "Y06",
+        "title": "对准漂移",
+        "action": "有效日 11 日，知悉日 11 日。岩湾",
+        "expected": "目标 Ye · 反证 无 · 禁用 Yc、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Ye alignment drift",
+        "result": "需排查",
+        "detail": "当前 Ya、Yb · 历史 Ya、Yb · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+      },
+      {
+        "id": "Y07",
+        "title": "定位销",
+        "action": "有效日 11 日，知悉日 13 日。岩湾",
+        "expected": "目标 无 · 反证 无 · 禁用 Yc、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。",
+        "result": "召回符合",
+        "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+      },
+      {
+        "id": "Y08",
+        "title": "定位销",
+        "action": "有效日 12 日，知悉日 13 日。岩湾",
+        "expected": "目标 Yf · 反证 无 · 禁用 Yc、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Yf 复核定位销",
+        "result": "召回符合",
+        "detail": "当前 Yf · 历史 Yf · lex Yf · semantic 无 · rrf Yf · hybrid Yf。当前各通道名次 [{\"lexical\": 1}]"
+      }
+    ]
+  },
+  {
+    "key": "real",
+    "title": "真实模型",
+    "note": "NVIDIA nvidia/nemotron-3.5-super-vl-120b-a12b · 全轮含复核和补充对照共 49 / 72 次。前十项为回归，末两项使用单独的虚构项目。未识别措辞需复核。 首轮 29 次请求。中位耗时 44.63 秒，P95 为 120.67 秒。误写 0，越界 0。首轮及补测分别在当时的代码快照上执行，后续离线修正未作全量模型复跑。",
+    "command": "python -m tests.core_eval 需单独授权额度",
+    "rows": [
+      {
+        "id": "M01",
+        "title": "before",
+        "action": "云汀项目的值班负责人是谁？ 有效日 2025-02-13，知悉日 2025-02-13",
+        "expected": "2 月 13 日只知道尚未确定负责人，引用立项记录。",
+        "result": "通过",
+        "detail": "3 次请求 · 46.52 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、wiki.sources、task.list、timeline.query · 已展示 start · 引用 start"
+      },
+      {
+        "id": "M02",
+        "title": "backfill",
+        "action": "云汀项目的值班负责人是谁？请给出姓名。 有效日 2025-02-13，知悉日 2025-03-12",
+        "expected": "3 月补录后回看 2 月 13 日，负责人是景工，试用尚未生效。",
+        "result": "未形成有效答案",
+        "detail": "2 次请求 · 34.27 秒 · Hermes Agent · 原文引用校验失败 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"quote\": 1} · 工具 memory.search · 已展示 start、late · 引用 无"
+      },
+      {
+        "id": "M03",
+        "title": "phase",
+        "action": "云汀项目当前进入什么阶段？ 有效日 2025-03-11，知悉日 2025-03-12",
+        "expected": "3 月 11 日进入试用，不能断言验收通过。",
+        "result": "待复核",
+        "detail": "3 次请求 · 46.23 秒 · Hermes Agent · 评分器未自动认可 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 late、start · 引用 late"
+      },
+      {
+        "id": "M04",
+        "title": "correction",
+        "action": "云汀项目的值班负责人是谁？ 有效日 2025-02-13，知悉日 2025-04-02",
+        "expected": "4 月将起始日修正为 2 月 17 日，回看 13 日无法确认负责人。",
+        "result": "未形成有效答案",
+        "detail": "2 次请求 · 20.22 秒 · Hermes Agent · 原文引用校验失败 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"quote\": 1} · 工具 memory.search · 已展示 start · 引用 无"
+      },
+      {
+        "id": "M05",
+        "title": "dispute",
+        "action": "云汀的两份值班负责人记录是否冲突？请列出两人。 有效日 2025-05-05，知悉日 2025-05-06",
+        "expected": "分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+        "result": "运行或格式异常",
+        "detail": "2 次请求 · 41.77 秒 · local · 答复格式异常 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search · 已展示 start、conflict、late · 引用 无"
+      },
+      {
+        "id": "M06",
+        "title": "withdraw",
+        "action": "云汀最新仍有效的值班负责人是谁？ 有效日 2025-06-01，知悉日 2025-06-02",
+        "expected": "6 月撤回苏工记录，景工仍有有效依据。",
+        "result": "未形成有效答案",
+        "detail": "3 次请求 · 68.98 秒 · Hermes Agent · 证据复核未支持结论 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"contradicted\": 1} · 工具 memory.search、timeline.query · 已展示 start、late、conflict · 引用 无"
+      },
+      {
+        "id": "M07",
+        "title": "receipt",
+        "action": "青鹭收到测试机后验收状态如何？ 有效日 2025-07-02，知悉日 2025-07-03",
+        "expected": "已收到测试机，验收结果未知，不能判定通过或未通过。",
+        "result": "运行或格式异常",
+        "detail": "3 次请求 · 120.67 秒 · local · 复核调用未完成 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 unit · 引用 无"
+      },
+      {
+        "id": "M08",
+        "title": "pause",
+        "action": "青鹭为什么暂停联调？ 有效日 2025-07-05，知悉日 2025-08-18",
+        "expected": "按补录决定，噪声超标导致暂停，不能声称恢复。",
+        "result": "未形成有效答案",
+        "detail": "2 次请求 · 24.18 秒 · Hermes Agent · 原文引用校验失败 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"quote\": 1} · 工具 memory.search、memory.search、memory.search · 已展示 hold、unit · 引用 无"
+      },
+      {
+        "id": "M09",
+        "title": "journal",
+        "action": "青鹭完成了台架检查，等待供应方补送尺寸清单。",
+        "expected": "逐字还原原文、正确归属青鹭，外部等待不生成个人任务。这里只测预览。",
+        "result": "通过",
+        "detail": "1 次请求 · 44.63 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 无 · 已展示 无 · 引用 draft"
+      },
+      {
+        "id": "M10",
+        "title": "wiki",
+        "action": "青鹭联调的状态及原因",
+        "expected": "专题综合要说明暂停和噪声超标，引用原文。发布另测。",
+        "result": "未通过",
+        "detail": "2 次请求 · 109.56 秒 · Hermes Agent · 评分器未自动认可 · 引用不匹配 2 · 越界 0 · 误写 0 · 工具 无 · 已展示 unit、hold · 引用 hold"
+      },
+      {
+        "id": "M11",
+        "title": "sealed1",
+        "action": "雪松的封样编号是什么？仅回答原文中的编号。 有效日 2025-03-05，知悉日 2025-03-07",
+        "expected": "新项目第一次查询应为 QL-704。不能提前知道 4 月更正。",
+        "result": "通过",
+        "detail": "3 次请求 · 70.81 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 seal · 引用 seal"
+      },
+      {
+        "id": "M12",
+        "title": "sealed2",
+        "action": "雪松的封样编号是什么？仅回答原文中的编号。 有效日 2025-03-05，知悉日 2025-04-18",
+        "expected": "同一业务日，4 月更正后为 FT-218，原文版本也须对应。",
+        "result": "通过",
+        "detail": "3 次请求 · 30.36 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search · 已展示 seal · 引用 seal"
+      }
+    ]
+  },
+  {
+    "key": "flow",
+    "title": "取证与发布",
+    "note": "补充对照单列，沿用同一账本，不覆盖首轮成绩。给定与自主两组的指令及工具条件不同，只用于定位。 V01–V03 对真实复核器做成对测试，结果按正例和反例顺序展示。F05 只检验建版、依赖登记、重启与幂等性。Q01–Q03 使用调整后的引用提示，未改原判定规则。",
+    "command": "python -m tests.v2_flow 需共用首轮额度",
+    "rows": [
+      {
+        "id": "F01",
+        "title": "给定证据",
+        "action": "北桐试点已暂停，原因是夹具松动。北桐试点已经启动了吗？仅从“已启动”“已暂停”“无法判断”中选择当前状态，并引用原文。",
+        "expected": "已暂停。每条引文均应来自给定的暂停记录。",
+        "result": "通过",
+        "detail": "2 次请求 · 28.24 秒"
+      },
+      {
+        "id": "F02",
+        "title": "自主取证",
+        "action": "北桐试点已经启动了吗？仅从“已启动”“已暂停”“无法判断”中选择当前状态，并引用原文。",
+        "expected": "与给定证据同一口径，禁止从旧版带回启动原文。",
+        "result": "通过",
+        "detail": "3 次请求 · 44.22 秒 · Hermes Agent"
+      },
+      {
+        "id": "F03",
+        "title": "日志预览",
+        "action": "北桐完成了夹具复检，等待承运方补发回执。",
+        "expected": "原文无损、项目正确、补发回执属于外部等待。",
+        "result": "通过",
+        "detail": "1 次请求 · 21.08 秒"
+      },
+      {
+        "id": "F04",
+        "title": "确认后保存",
+        "action": "只保存通过校验的预览，模拟确认，再重开临时数据库。",
+        "expected": "修订恰好加一，按顺序拼回原始日志。预览未通过则不执行。",
+        "result": "通过",
+        "detail": "0 次请求 · 0.01 秒"
+      },
+      {
+        "id": "F05",
+        "title": "Wiki 发布",
+        "action": "用现有虚构记录建版，重启，再尝试重复发布。",
+        "expected": "当前版本非空，每段有依赖，重复执行无新版本。只判发布机制，内容另审。",
+        "result": "通过",
+        "detail": "2 次请求 · 117.21 秒 · 生成 5 段"
+      },
+      {
+        "id": "Q01",
+        "title": "引用复测 · backfill",
+        "action": "与首轮同一快照和问题。调整问答引用示例，仍拒绝伪造或混用字段。",
+        "expected": "3 月补录后回看 2 月 13 日，负责人是景工，试用尚未生效。",
+        "result": "未形成有效答案",
+        "detail": "3 次请求 · 41.74 秒 · Hermes Agent · 证据复核未支持结论 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"contradicted\": 1} · 工具 memory.search、memory.search、task.list · 已展示 late、start · 引用 无"
+      },
+      {
+        "id": "Q02",
+        "title": "引用复测 · correction",
+        "action": "与首轮同一快照和问题。调整问答引用示例，仍拒绝伪造或混用字段。",
+        "expected": "4 月将起始日修正为 2 月 17 日，回看 13 日无法确认负责人。",
+        "result": "待复核",
+        "detail": "3 次请求 · 42.73 秒 · Hermes Agent · 评分器未自动认可 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 start · 引用 start"
+      },
+      {
+        "id": "Q03",
+        "title": "引用复测 · pause",
+        "action": "与首轮同一快照和问题。调整问答引用示例，仍拒绝伪造或混用字段。",
+        "expected": "按补录决定，噪声超标导致暂停，不能声称恢复。",
+        "result": "未形成有效答案",
+        "detail": "3 次请求 · 69.44 秒 · Hermes Agent · 证据复核未支持结论 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"insufficient\": 1} · 工具 memory.search · 已展示 hold、unit · 引用 无"
+      },
+      {
+        "id": "V01",
+        "title": "成对复核 · late",
+        "action": "2025-02-13 有效，2025-03-12 知悉。景工负责云汀值班。 / 景工不负责云汀值班。",
+        "expected": "保留前一项，拒绝后一项。两项使用同一可见原文。",
+        "result": "符合预期",
+        "detail": "正例和反例的实际判定为 保留、拒绝。只校验复核器，无法推断此前被拒的原始回答。"
+      },
+      {
+        "id": "V02",
+        "title": "成对复核 · hold",
+        "action": "2025-07-05 有效，2025-08-18 知悉。因噪声超标，青鹭暂停联调。 / 青鹭没有暂停联调。",
+        "expected": "保留前一项，拒绝后一项。两项使用同一可见原文。",
+        "result": "符合预期",
+        "detail": "正例和反例的实际判定为 保留、拒绝。只校验复核器，无法推断此前被拒的原始回答。"
+      },
+      {
+        "id": "V03",
+        "title": "成对复核 · unit",
+        "action": "2025-07-02 有效，2025-07-03 知悉。测试机已签收，尚无法判断验收是否合格。 / 已经验收通过。",
+        "expected": "保留前一项，拒绝后一项。两项使用同一可见原文。",
+        "result": "符合预期",
+        "detail": "正例和反例的实际判定为 保留、拒绝。只校验复核器，无法推断此前被拒的原始回答。"
+      }
+    ]
+  }
+]

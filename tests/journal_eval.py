@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from backend import entry, task_judgment
-from tests.evaluate import Remote
+from tests.evaluate import Remote, benchmark_attempt
 from tests import journal_judge
 from tests.journal_rubric import GOLD, score
 
@@ -86,7 +86,7 @@ def evaluate(chat, replay=None, reviewer=None, trace=None):
                                 task_judgment=task_judgment)
         data = dict(draft=draft, projects=PROJECTS, selected='')
         try:
-            result = entry.classify(model, data, entry.recall(HISTORY, draft, PROJECTS, ''))
+            result = benchmark_attempt(model, data, entry.recall(HISTORY, draft, PROJECTS, ''))
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
             reason = error_kind(exc)
             failures[reason] += 1

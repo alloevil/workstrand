@@ -23,7 +23,11 @@ def configure():
         sys.exit('请检查地址及模型名称 / Check URL and model name')
     print('仅发往所配置的模型 / Only use a trusted endpoint. HTTP 明文传输 / HTTP is unencrypted.')
     auto=input('自动提交项目记录并生成草稿？Send logs for automatic Wiki drafts? [y/N] ').lower()=='y'
-    cfg.update(MODEL_URL=url,MODEL_NAME=name,AUTO_WIKI=auto)
+    exe=os.getenv('HERMES_PYTHON') or ask('HERMES_PYTHON','Hermes Agent · Python')
+    if not exe or not Path(exe).is_file():
+        sys.exit('请指定安装了 Hermes 的 Python / Select your Hermes Python executable')
+    cfg.pop('AGENT_RUNTIME',None)
+    cfg.update(MODEL_URL=url,MODEL_NAME=name,AUTO_WIKI=auto,HERMES_PYTHON=exe)
     cfg.pop('MODEL_KEY',None)
     temp=cfgfile.with_suffix('.tmp')
     temp.write_text(json.dumps(cfg,ensure_ascii=False,indent=2),encoding='utf-8')

@@ -1,11 +1,11 @@
-"""Synthetic delivery flows through the light extractor, journal replay and real agent path."""
+"""Synthetic delivery flows through the production Hermes draft path, journal replay and real agent path."""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 import json
 import sqlite3
 from types import SimpleNamespace
 
-from backend import claims, entry, intelligence, memory_engine as mem, task_judgment
+from backend import claims, entry, intelligence, memory_engine as mem
 
 
 # First event, second event, third event and final status are independent gold labels.
@@ -58,34 +58,25 @@ def measure(index, send):
     question = (f'What is the current delivery status of the {topic} from the first entry? Give only its status.'
                 if lang=='en' else f'第一条记录中提到的{topic}，目前交付状态如何？只回答这项的状态。')
     trace, rows, errors, predicted = [], [], [], []
-    retries = 0
+    count = getattr(send,'request_count',None)
+    start = count() if count else 0
 
     def chat(instruction, payload):
-        nonlocal retries
-        if phase == 'entry' and any(t['step']==step for t in trace):
-            if retries >= 1:
-                raise RuntimeError('Retry reserve used')
-            retries += 1
-        if len(trace) >= 6:
-            raise RuntimeError('Flow limit')
-        call = dict(step=step, phase='review' if instruction==intelligence.REVIEW else phase)
-        trace.append(call)
-        try:
-            call['answer'] = send(instruction, payload)
-            return call['answer']
-        except (ValueError, RuntimeError, OSError) as exc:
-            call['error'] = type(exc).__name__
-            raise
+        # Scripted readers call this shim. Native tool turns go straight to the
+        # gateway, so their request count must come from the gateway itself.
+        if count is None:
+            trace.append(dict(step=step, phase='review' if instruction==intelligence.REVIEW else phase))
+        return send(instruction, payload)
 
     options = dict(MODEL_URL='isolated', MODEL_NAME='fixture')
-    s = SimpleNamespace(chat=chat, dump=mem.wire, task_judgment=task_judgment, opt=options.get,
+    s = SimpleNamespace(chat=chat, opt=getattr(send,'opt',options.get),
                         state=lambda c:dict(rows=rows,rev=1), MODE='local')
     phase = 'entry'
     for step, draft in enumerate([first,second,third],1):
-        data = dict(draft=draft, projects=[project], selected=project)
-        history = entry.recall(rows,draft,[project],project)
+        data = dict(version=3,agent=True,draft=draft,projects=[project],selected=project,memory=False)
+        before = count() if count else 0
         try:
-            parts = entry.classify(s,data,history,'light')['items']
+            parts = entry.suggest(s,data)['items']
             if len(parts)!=1:
                 raise ValueError('Unexpected split')
             rows.append(note(parts[0],step))
@@ -96,11 +87,16 @@ def measure(index, send):
             predicted.append('')
             rows.append(dict(id=f'n{step}', p=project, title=draft, body='', day=f'2025-12-0{step}',
                              time='10:00', captureMode='semantic', wiki=False))
+        if count:
+            trace.append(dict(step=step,phase=phase,requests=count()-before))
     phase, step = 'answer', 4
+    before = count() if count else 0
     with closing(sqlite3.connect(':memory:')) as conn:
         mem.setup(conn,rows)
         s.db = lambda: conn
         result = intelligence.agent(s,dict(project=project,q=question,lang=lang,use=True))
+    if count:
+        trace.append(dict(step=step,phase='answer_and_review',requests=count()-before))
     records = list(mem.projected(rows).values())
     quote = first.rstrip('。.')
     def check(state):
@@ -113,11 +109,15 @@ def measure(index, send):
                 status=records[0].get('workStates',{}).get(quote,{}).get('state'),
                 supported=bool(expected), false_admits=wrong, correct=bool(expected and result['items']==[expected]),
                 checked=len(checked), incorrect_checked=sum(i!=expected for i in checked),
-                result=result, calls=trace)
+                result=result, calls=trace, requests=count()-start if count else 0,
+                scripted_calls=0 if count else len(trace),
+                transport_errors=send.transport_errors() if count else [])
 
 
 def summary(rows):
-    return dict(flows=len(rows), requests=sum(len(r['calls']) for r in rows),
+    return dict(flows=len(rows), requests=sum(r['requests'] for r in rows),
+                scripted_calls=sum(r['scripted_calls'] for r in rows),
+                transport_errors=sum(len(r['transport_errors']) for r in rows),
                 exact_events=sum(a==b for r in rows for a,b in zip(r['predicted'],r['labels'])),
                 extraction_errors=sum(len(r['errors']) for r in rows),
                 fallbacks=sum(r['result']['fallback'] for r in rows),
@@ -131,8 +131,12 @@ def summary(rows):
 def run(remote, directory):
     directory.mkdir(exist_ok=False)
     rows = []
-    with remote.session() as send, ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(measure,n,send) for n in range(len(CASES))]
+    def flow(index):
+        # Separate local tokens, counters and errors for concurrent workflows.
+        with remote.session(limit=6) as send:
+            return measure(index, send)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [pool.submit(flow,n) for n in range(len(CASES))]
         for future in as_completed(futures):
             row = future.result()
             (directory/f"case-{row['case']:02}.json").write_text(mem.wire(row),'utf-8')
@@ -153,7 +157,10 @@ def scripted(index):
             kind = 'note' if stage=='unspecified' else 'delivery'
             return mem.wire(dict(items=[dict(text=data['draft'], event_type=kind, stage=stage, evidence=data['draft'])]))
         return mem.wire(dict(items=[frame(first.rstrip('。.'),gold)]))
-    return measure(index, respond)
+    from unittest.mock import patch
+    from tests.review_fixture import reader
+    with patch('backend.runtime_agent.run_hermes',reader):
+        return measure(index, respond)
 
 
 if __name__=='__main__':

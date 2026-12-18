@@ -2,24 +2,9 @@
 import threading,datetime,webbrowser,os,sys,sqlite3
 from fastapi import FastAPI,Request,HTTPException
 from fastapi.responses import HTMLResponse,JSONResponse
-from pydantic import BaseModel,Field,ConfigDict
 from apscheduler.schedulers.background import BackgroundScheduler
 from starlette.concurrency import run_in_threadpool
 import uvicorn
-
-class AgentQuery(BaseModel):
-    model_config=ConfigDict(extra='forbid')
-    q:str=Field(min_length=1,max_length=1600)
-    role:str='research'
-    project:str|None=None
-    lang:str='zh'
-    start:str=''
-    end:str=''
-    rev:int
-    use:bool=False
-    semantic:bool=False
-    sag:bool=False
-    previous:list[str]=Field(default_factory=list,max_length=4)
 
 def backup(s):
     folder=s.DATA/'daily'
@@ -62,8 +47,6 @@ def create_app(s):
     async def invoke(path:str,request:Request):
         try:
             d=await request.json()
-            if path=='agent':
-                d=AgentQuery.model_validate(d).model_dump()
             if path=='document':
                 from backend.office import extract_text
                 return await run_in_threadpool(extract_text,d)

@@ -7,9 +7,9 @@ import sqlite3
 import json
 import re
 import urllib.request
-from backend import memory_engine as memory
+from backend import memory_engine as memory, facts as ledger
 from backend.capture import evidence
-from backend.events import replay, effective, work_id
+from backend.events import replay, work_id
 
 SCHEMA = "workstrand/ontology-1"
 BASE = {"dependsOn": "dependency", "owner": "single", "phase": "single"}
@@ -87,34 +87,47 @@ def analyze_as_of(database, project, until, *, changed="", extension=None):
             raise ValueError('Journal integrity check failed')
         if not history['first'] or cutoff < history['first']:
             raise ValueError('No journal coverage at this instant')
-        previous = ''
-        for ts, in conn.execute('SELECT ts FROM journal ORDER BY seq'):
-            if ts < previous:
-                raise ValueError('Journal timestamps out of order')
-            previous = ts
     return analyze(history['rows'], project, stamp.date().isoformat(),
                    changed=changed, extension=extension)
 
 
 def analyze(rows, project, day, *, changed="", extension=None):
-    """One named project. Day selects effective records, never a historical database replay."""
+    """Validate the original journal before applying the requested effective day."""
+    return analyze_snapshot(ledger.validate_lineage(rows,day),project,day,changed=changed,extension=extension)
+
+
+def analyze_snapshot(rows, project, day, *, changed="", extension=None):
+    """A snapshot already checked by the Core may contain redacted backfilled notes."""
     _day(day)
     if not isinstance(project, str) or not project.strip() or project == '*' or len(project) > 160:
         raise ValueError('Choose one project')
     if not isinstance(changed, str) or len(changed) > 160:
         raise ValueError('Invalid changed object')
     modes = predicates(extension)
-    scoped = [effective(x, day) for x in rows if x.get("p") == project and not x.get("demo")
-              and not x.get("wiki") and _day(x["day"]) <= day]
+    scoped = [item for x in rows if x.get("p") == project and not x.get("demo")
+              and not x.get("wiki") and (item := ledger.as_of(x, day)) is not None]
     pool = {x["id"]: x for x in scoped}
     if len(pool) != len(scoped):
         raise ValueError("Duplicate note")
     entities, edges, changes, issues, tasks, decisions = {}, [], [], [], [], []
     groups, dependencies, children, open_by_note = (defaultdict(list) for _ in range(4))
-    def entity(name, kind):
-        key = kind + ":" + name
+    def entity(name, kind, identity=None):
+        key = memory.digest([project,kind,identity]) if identity else kind + ":" + name
         entities[key] = dict(id=key, type=kind, name=name)
         return key
+
+    def relation(a, name, obj, start, end, ref, identity=None):
+        b = (entity(obj, ledger.KINDS[name],identity) if name in ledger.KINDS and 'fact' in ref else
+             entity(obj, 'Person') if name == 'owner' else
+             project_id if obj == project else entity(obj, 'Resource'))
+        i = edge(a, name, b, ref['quote'], start, end)
+        edges[i]['source'] = ref
+        if modes.get(name) == 'single':
+            groups[(a, name)].append(i)
+        if name == 'provides':
+            dependencies[a].append((b, i))
+        elif modes.get(name) == 'dependency':
+            dependencies[b].append((a, i))
 
     facts, states, events = replay(scoped, evidence, _evidence)
     for row in scoped:
@@ -139,6 +152,25 @@ def analyze(rows, project, day, *, changed="", extension=None):
                               source=_evidence(x, quote)))
             return len(edges)-1
         edge(source, 'belongsTo', project_id, x['title'])
+        for claim in ledger.visible(x, day):
+            subject = claim['subject']
+            a = project_id if subject == project else entity(subject, 'Resource')
+            ref = dict(_evidence(x,claim['evidence']['quote']), fact=claim['id'])
+            ref.update(version=claim['evidence']['version'], day=claim['valid_from'])
+            kind, obj = claim['predicate'], claim['object']
+            identity=claim.get('entityId',claim['id']) if kind in ('owner','task','decision') else None
+            relation(a, kind, obj, claim['valid_from'], claim['valid_to'], ref,identity)
+            if kind in ('task','decision'):
+                node = edges[-1]['object']
+                edge(node,'recordedIn',source,ref['quote'],claim['valid_from'],claim['valid_to'])
+                if kind=='task':
+                    done = ref['quote'] in (x.get('closed') or [])
+                    tasks.append(dict(id=node,source=ref,origin='fact',workId=identity,done=done))
+                    if not done:
+                        open_by_note[uid].append(node)
+                else:
+                    explicit_decisions.add(ref['quote'])
+                    decisions.append(dict(id=node,state='confirmed',source=ref,origin='fact'))
         parent = x.get('parent')
         if parent in pool and parent != uid:
             edge(source, 'follows', entity(parent, 'Note'), x['title'])
@@ -146,8 +178,11 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 children[parent].append(uid)
         reviews = memory.states(x, pool)
         last = {v['quote']: v for v in x.get('decisions', [])}
+        provided = {f['evidence']['quote'] for f in ledger.visible(x, day)}
         for line, kind, origin in facts[uid]:
             m = REL.match(line)
+            if line in provided and (m or kind in ('todo','decision')):
+                continue
             status = reviews.get(line, 'pending')
             if m:
                 if status in ('stale', 'withdrawn'):
@@ -164,13 +199,7 @@ def analyze(rows, project, day, *, changed="", extension=None):
                 if start > day or (end and end <= day):
                     continue
                 a = project_id if subject == project else entity(subject, 'Resource')
-                b = (entity(obj, 'Person') if name == 'owner' else
-                     project_id if obj == project else entity(obj, 'Resource'))
-                i = edge(a, name, b, line, start, end)
-                if modes[name] == 'single':
-                    groups[(a, name)].append(i)
-                if modes[name] == 'dependency':
-                    dependencies[b].append((a, i))
+                relation(a, name, obj, start, end, _evidence(x, line))
                 continue
             if kind == 'risk':
                 risks.append(dict(source=_evidence(x, line), **states[uid, line]))
@@ -276,32 +305,70 @@ def agent_context(report, limit=20):
 
 
 def dispatch(server, query):
-    if not isinstance(query, dict) or set(query)-{'project','day','changed','rev','view','limit'}:
+    from backend.work_memory import Scope
+    if not isinstance(query, dict) or set(query)-{'project','day','changed','rev','view','limit','knownAt'}:
         raise ValueError('Unexpected query fields')
-    with server.db() as conn:
-        conn.execute('BEGIN')
-        snap = server.state(conn)
-    if query.get('rev',snap['rev']) != snap['rev']:
+    scope = Scope.parse(dict(project=query['project'], knownAt=query.get('knownAt')))
+    rev, rows = scope.snapshot(server)
+    if query.get('rev', rev) != rev:
         return None
-    report = analyze(snap['rows'] or [], query['project'], query['day'],
+    report = analyze(rows, query['project'], query['day'],
                      changed=query.get('changed',''), extension=server.cfg.get('ONTOLOGY_EXTENSION'))
     if query.get('view') == 'context':
         report = agent_context(report, query.get('limit',20))
     elif query.get('view','graph') != 'graph':
         raise ValueError('Unknown view')
-    return dict(**report, rev=snap['rev'])
+    return dict(**report, rev=rev)
 
 
 def query(project, day, *, changed='', view='graph', rev=None):
-    """Query the local instance only, ignoring proxies and refusing redirects."""
-    url = 'http://127.0.0.1:8765'
+    """Query the local ontology."""
     payload = dict(project=project, day=day, changed=changed, view=view)
     if rev is not None:
         payload['rev']=rev
-    request = urllib.request.Request(url+'/ontology', data=memory.wire(payload).encode(),
+    return _post('/ontology', payload)
+
+
+def read_tool(tool, args=None, *, semantic=False, **scope):
+    """Run one read tool against the local Workstrand instance."""
+    return _post('/core', dict(tool=tool, args={} if args is None else args, scope=scope, semantic=semantic))
+
+
+def _post(path, payload):
+    """Loopback only, no redirects or proxy environment."""
+    url = 'http://127.0.0.1:8765'
+    request = urllib.request.Request(url+path, data=memory.wire(payload).encode(),
                                      headers={'Origin':url,'Content-Type':'application/json'})
     class LocalOnly(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
     with urllib.request.build_opener(urllib.request.ProxyHandler({}),LocalOnly()).open(request,timeout=15) as response:
         return json.load(response)
+
+
+if __name__ == '__main__':
+    import argparse
+    from backend.tools import TOOLS
+    cmd = argparse.ArgumentParser(description='Read scoped Workstrand evidence as JSON')
+    cmd.add_argument('tool', choices=sorted(TOOLS))
+    cmd.add_argument('value', nargs='?')
+    cmd.add_argument('--project')
+    cmd.add_argument('--rev', type=int)
+    cmd.add_argument('--start')
+    cmd.add_argument('--end')
+    cmd.add_argument('--valid-on', dest='validOn')
+    cmd.add_argument('--known-at', dest='knownAt')
+    cmd.add_argument('--id', dest='ids', action='append')
+    cmd.add_argument('--semantic', action='store_true')
+    options = vars(cmd.parse_args())
+    tool = options.pop('tool')
+    key = TOOLS[tool][1]
+    value = options.pop('value')
+    if bool(key) != bool(value):
+        cmd.error('Expected ' + ('JSON object' if isinstance(key,dict) else key or 'no argument'))
+    try:
+        args = json.loads(value) if isinstance(key,dict) else {key:value} if key else {}
+    except ValueError:
+        cmd.error('Expected valid JSON')
+    print(memory.wire(read_tool(tool, args,
+                               **{k:v for k,v in options.items() if v is not None})))

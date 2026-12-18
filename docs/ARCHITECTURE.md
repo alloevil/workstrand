@@ -1,5 +1,11 @@
 # Workstrand · 架构与数据模型
 
+## 后续架构方向
+
+采用 **Hermes Agent + 标准化工具 + 确定性数据核心**。Hermes 负责选择工具，Workstrand 负责范围、原始证据、版本和写入。浏览器、本机 CLI 与 MCP 的目标是共享工具契约。详见[工作记忆技术设计](WORK_MEMORY_DESIGN.zh-CN.md)开头的迁移顺序与验收场景。
+
+Hermes Agent 是唯一模型运行时。标准工具受同一项目、时间与版本快照约束。
+
 ## V16 只读工作本体
 
 [工作本体数据契约](../ontology.schema.json) 对当前项目按生效日期生成只读视图。原有 workstrand/1 导出继续可用。界面、Python 和 MCP 的影响分析共享 [workstrand.py](../workstrand.py)，使用[同一套证据和边界](versions/V16.md#semantics)。
@@ -148,7 +154,7 @@ Free-form items retain the separate model review. They never receive the determi
 
 ## 组件选择和扩展条件
 
-基础版保留标准库。增强版使用 FastAPI、Pydantic、Microsoft Agent Framework、APScheduler。日志和编辑器使用 React 与 TypeScript，与原生 JavaScript 工作区共享数据。前端预构建包随源码分发。
+基础版保留标准库。增强版使用 FastAPI、Pydantic、Hermes Agent (optional external Python)、APScheduler。日志和编辑器使用 React 与 TypeScript，与原生 JavaScript 工作区共享数据。前端预构建包随源码分发。
 
 本版适用于文字日志。每次提交仍携带整个工作区，单次请求小于 32 MiB，备份最多保留十个工作区快照，浏览器配额通常更小。应先用代表性数据测量保存和搜索延迟。数据增长后优先改成按记录提交、增量索引和分页查询，再评估 SQLite FTS5 和中文分词。引入多人同步前必须设计身份验证、隔离、加密和冲突处理。MCP 写入、任意 YAML 本体、自动身份合并均尚未实现。
 
@@ -165,5 +171,5 @@ src/ontology.js contains extraction, graph export and a deterministic index over
 - backend/memory_engine.py maintains a source journal, independent of automatic extraction, plus disposable FTS5 and vector indexes. A journal digest covers the previous digest, UTC timestamp, record ID and source snapshot. Deleted rows use a tombstone. Integrity is local and unauthenticated.
 - backend/intelligence.py groups notes, validates exact quotes, hashes batches and rejects stale project updates. Jobs are persisted in SQLite. The manual synthesis and background jobs share the projection and validation functions. Current decision state depends on the source version and linked evidence snapshots.
 - backend/enhanced.py is an optional localhost ASGI transport. server.py retains the portable transport and dispatches both through the same methods. backend/probe.py uses only synthetic data. mcp_server.py offers opt-in stdio access.
-- The seven roles use shared read-only search, lookup and decision tools. The framework can make multiple tool calls, with a fallback to Chat Completions. Structured outputs are checked against scoped excerpts. The model never calls save or review endpoints.
+- The seven roles use shared read-only search, lookup and decision tools. Hermes can make up to two read calls. If the model is unavailable, Workstrand displays local source excerpts only. Structured outputs are checked against scoped excerpts. The model never calls save or review endpoints.
 - src/ui.tsx renders the Agent, Decisions and Overview views. src/bridge.js mediates access to the original renderer, editor and storage paths. Bundled React notices are in THIRD_PARTY.txt.

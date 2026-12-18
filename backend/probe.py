@@ -1,28 +1,28 @@
 """Synthetic tests only. Never use workspace notes as probes."""
-import json,urllib.request
+import json
+from . import runtime_agent
+
+
 def check(s):
-    def test(payload):
-        headers={'Content-Type':'application/json'}
-        if s.opt('MODEL_KEY'):
-            headers['Authorization']='Bearer '+s.opt('MODEL_KEY')
-        raw=json.dumps(dict(model=s.opt('MODEL_NAME'),**payload)).encode()
-        req=urllib.request.Request(s.opt('MODEL_URL'),raw,headers)
-        with urllib.request.urlopen(req,timeout=30) as r:
-            return json.load(r)['choices'][0]['message']
     out={'json':False,'tools':False}
     try:
-        row=test(dict(messages=[dict(role='user',content='Return JSON {"ok":true}')],response_format={'type':'json_object'}))
-        out['json']=json.loads(row['content'])=={'ok':True}
-    except Exception:
+        out['json']=json.loads(s.chat('Return JSON only.', 'Return {"ok":true}'))=={'ok':True}
+    except (ValueError, OSError, RuntimeError):
         pass
+    def probe(name,args):
+        if name!='probe' or args!={'num':7}:
+            raise ValueError('Invalid probe')
+        out['tools']=True
+        return {'ok':True}
+    schema=dict(name='probe',description='Return test value',parameters=dict(type='object',
+                properties=dict(num=dict(type='integer')),required=['num'],additionalProperties=False))
     try:
-        fn=dict(name='probe',description='Return test value',parameters=dict(type='object',properties={'num':{'type':'integer'}},required=['num']))
-        row=test(dict(messages=[dict(role='user',content='Call probe with num=7.')],tools=[dict(type='function',function=fn)]))
-        call=row['tool_calls'][0]['function']
-        out['tools']=call['name']=='probe' and json.loads(call['arguments'])=={'num':7}
-    except Exception:
-        pass
+        runtime_agent.run_hermes(s,'Use the provided tool.', 'Call probe with num=7.',[schema],probe)
+    except (ValueError,OSError,RuntimeError):
+        out['tools']=False
     return out
+
+
 def calibration(s):
     """A single request with invented data only. Evaluate proposed groups, not extraction."""
     from backend.fusion import reconcile

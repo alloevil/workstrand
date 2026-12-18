@@ -6,7 +6,7 @@
 |---|---|---|
 | 浏览器版 | 试用记录、项目总览、决策替代、回收站、手动备份 | 打开 dist/index.html 或私有网址 |
 | 本机基础版 | SQLite、变更回放、全文检索、内网模型、自动 Wiki | Windows 双击 settings.bat，macOS / Linux 运行 sh settings.sh --zh |
-| 本机增强版 | Microsoft Agent Framework、FastAPI、Office 文本提取、定时备份、可选日报 | 使用下方步骤 |
+| 本机增强版 | Hermes Agent (optional external Python)、FastAPI、Office 文本提取、定时备份、可选日报 | 使用下方步骤 |
 
 浏览器、独立 HTML 与 Python 服务的存储彼此独立。基础版和增强版在同一目录下共享数据库。所有前端依赖已打包，不需要安装 Node 才能使用。
 
@@ -24,7 +24,7 @@
 1. 解压 Workstrand.zip。解压 Workstrand-Wheels-Win64-Py312.zip，将其中的 wheels 目录放到 start-plus.bat 旁边。检查 wheels 下直接有 55 个 whl 文件。
 2. 双击 start-plus.bat。它会创建 .venv-plus，用程序包中的 windows.lock 离线安装并校验依赖，再打开设置。无需管理员权限。其他 Python 版本可先运行 settings.bat 使用基础版。
 3. 填写内网模型完整的 /v1/chat/completions 地址、模型名和可选密钥。连接测试成功后启动，打开 Agent 助手，点击「测试模型能力」。JSON 和 Tools 都只用虚构数据测试。
-4. 保持服务窗口运行。更换设置前停止旧服务。模型不支持工具调用、地址格式不匹配或框架报错时，Agent 会尝试直接 Chat Completions，再失败时只提供来源。若模型没有返回有效引文，可能只剩检索结果。
+4. 保持服务窗口运行。更换设置前停止旧服务。模型能力依赖独立安装的 Hermes Agent。服务失败时只显示本地原文，不再切换其他模型入口。
 
 其他平台用 Python 3.12 在虚拟环境中从获准的软件源安装依赖。macOS 与 Linux 的示例如下。
 

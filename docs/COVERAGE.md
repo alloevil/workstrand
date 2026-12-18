@@ -59,6 +59,8 @@
 | dialog.vault | 加密 | dialog_checks.py#backups |
 | api./ | 标准请求 | resilience.py#verify |
 | api./acceptance | 标准请求 | resilience.py#verify |
+| api./core | 标准请求 | resilience.py#verify |
+| api./facts | 拒绝无效请求 | resilience.py#verify |
 | api./agent | 标准请求 | resilience.py#verify |
 | api./ask | 标准请求 | resilience.py#verify |
 | api./calibrate | 标准请求 | resilience.py#verify |
