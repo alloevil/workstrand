@@ -187,6 +187,51 @@ class Composition(TestCase):
         self.assertEqual(self.hits('probe calibration'), [])
 
 
+class DoubledConsonants(TestCase):
+    def test_same_action_group_controls_spelling(self):
+        lex = lexicon.Lexicon({'action': [['occur', 'occurring'], ['refer'], ['referring'],
+                                         ['travel', 'traveling', 'travelling'], ['hand over', 'overring'],
+                                         ['set', 'setting']],
+                               'object': [['prefer', 'preferring']]})
+        self.assertEqual(lex.index['occurred'][('occurred',)], {('action', 0)})
+        for form in ('occured', 'occuring', 'referred', 'travelled', 'preferred', 'overred', 'setted'):
+            self.assertNotIn(form, lex.index)
+        self.assertIn('traveled', lex.index)
+        # Explicit ownership takes precedence over a corrected guess.
+        other = lexicon.Lexicon({'action': [['occur', 'occurring']], 'attribute': [['occurred']]})
+        self.assertEqual(other.index['occurred'][('occurred',)], {('attribute', 0)})
+
+    def test_public_spelling_and_supplement_boundaries(self):
+        lex = lexicon._primary
+        for form in ('submited', 'submiting', 'stired', 'stiring', 'distiled', 'distiling',
+                     'reseted', 'reseting', 'resetted', 'cancelled'):
+            self.assertNotIn(form, lex.index, form)
+        for base, past in [('submit', 'submitted'), ('stir', 'stirred'), ('distil', 'distilled'),
+                           ('scan', 'scanned'), ('cancel', 'canceled'), ('reset', 'reset')]:
+            self.assertEqual(lex.index[past][(past,)], lex.index[base][(base,)])
+        self.assertEqual({form for _, form in lex.corrected}, {('submitted',), ('stirred',)})
+        self.assertTrue(lex.explicit.isdisjoint(lex.corrected))
+        self.assertFalse(lexicon._pair('submitted report'))
+        rows = {'us': dict(note('us'), body='Canceled purchase order.'),
+                'uk': dict(note('uk'), body='Cancelled purchase order.')}
+        self.assertEqual(lexicon.candidates('撤销采购单', {'uk': rows['uk']}), ['uk'])
+        self.assertEqual(lexicon.candidates('撤销采购单', rows), ['us'])
+
+    def test_corrected_action_is_not_the_actor_or_an_identifier_fragment(self):
+        for query, hits, misses in [
+            ('submit manager', [], ['Manager submitted test report.', 'Manager submitted approval.',
+                                    'Manager submitted confidential test report.', 'Manager submitted approved test report.',
+                                    'Manager submitted the confidential test report.',
+                                    'Manager submitted report.', 'Manager submitted Q42.']),
+            ('提交报告', ['Submitted report.', 'Report submitted.', 'Report submitted delayed.'],
+             ['Unsubmitted report.', 'Submitted_1 report.', 'Submitted-42 report.', 'Submitted9 report.']),
+            ('打印报告', ['Report printed approval.'], []),
+        ]:
+            with self.subTest(query=query):
+                rows = {str(i): dict(note(str(i)), body=t) for i, t in enumerate(hits + misses)}
+                self.assertCountEqual(lexicon.candidates(query, rows), [str(i) for i in range(len(hits))])
+
+
 class AnchoredOverlap(TestCase):
     def test_unique_explicit_bilingual_anchors_only(self):
         native = {'object': [['箱体', 'housing'], ['托盘', 'tray'], ['印章', 'seal'], ['封条', 'seal']]}
@@ -268,6 +313,35 @@ class GlossarySearch(TestCase):
 
     def lookup(self, **bounds):
         return self.read('memory.search', dict(query=self.query), **bounds)
+
+    def test_anchored_past_tense_in_both_directions(self):
+        for english, chinese, wrong in [
+            ('submitted service ticket', '提交工单', ['submited service ticket', 'submiting service ticket']),
+            ('stirred buffer solution', '搅拌缓冲液', ['stired buffer solution', 'stiring buffer solution']),
+        ]:
+            for query, body in [(english, chinese), (chinese, english)]:
+                self.save([dict(note(), body=body)])
+                for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+                    with self.subTest(query=query, bounds=bounds):
+                        packet = tools.Reader(self.session(**bounds)).respond('look_up', dict(query=query))
+                        self.assertEqual([(r['body'], r['ranks']) for r in packet['records']],
+                                         [(body, {'glossary': 1})])
+                        self.assertIn('caution', packet)
+                        if body == chinese:
+                            for typo in wrong:
+                                self.assertFalse(self.session(**bounds).lookup(typo), typo)
+
+    def test_corrected_past_checks_the_target_after_modifiers(self):
+        modifiers = ['', 'confidential ', 'approved ', 'the confidential ']
+        self.save([dict(note(), body='Report submitted delayed.'),
+                   *[dict(note(str(i)), body=f'Manager submitted {m}test report.')
+                     for i, m in enumerate(modifiers)]])
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            with self.subTest(bounds=bounds):
+                reader = tools.Reader(self.session(**bounds))
+                self.assertFalse(reader.respond('look_up', dict(query='提交经理'))['records'])
+                packet = reader.respond('look_up', dict(query='提交报告'))
+                self.assertEqual([(r['id'], r['ranks']) for r in packet['records']], [('n', {'glossary': 1})])
 
     def test_whole_statement_or_denial_survives_newer_mentions(self):
         for query, originals, mentions in [
