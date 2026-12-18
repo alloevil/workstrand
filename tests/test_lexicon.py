@@ -123,6 +123,61 @@ class Composition(TestCase):
         self.assertEqual(self.hits('probe calibration'), [])
 
 
+class AnchoredOverlap(TestCase):
+    def test_unique_explicit_bilingual_anchors_only(self):
+        native = {'object': [['箱体', 'housing'], ['托盘', 'tray'], ['印章', 'seal'], ['封条', 'seal']]}
+        terms = {'equipment': (
+            '箱体|housing|enclosure|箱|trays',   # single character and inferred plural conflict
+            '箱体|housings|derived',              # inferred anchors cannot authorize a join
+            '箱体|容器', 'tray|plate',            # one language
+            '箱体|tray|mixed', '印章|seal|stamp', # different owners and ambiguous anchor
+            '箱体|housing|case', '托盘|tray|CASE',
+            '托盘|tray|托板', '托板|tray|cascade',
+        ), 'condition': ('箱体|housing|wrongrole',)}
+        primary = lexicon.Lexicon(native)
+        expected = {('enclosure',): ('object', 0)}
+        for groups in (terms, {d: reversed(groups) for d, groups in terms.items()}):
+            self.assertEqual(lexicon._overlap(native, groups, primary), expected)
+        self.assertNotIn('enclosure', primary.index)
+
+    def test_public_supplements_match_only_complete_clauses(self):
+        self.assertEqual({''.join(form) for form in lexicon._secondary.extra},
+                         {'stock', 'cancelled', '标定'})
+        for query, text in [
+            ('stock shortage', '存货短缺。'),
+            ('库存短缺', 'Noted. Stock shortage.'),
+            ('cancelled purchase order', '补充记录。撤销采购单。'),
+            ('标定变频器', 'Calibrate the variable frequency drive.'),
+            ('sensor calibration', '传感器标定。'),
+            ('A1 inventory', 'A1 stock'),
+        ]:
+            with self.subTest(query=query):
+                rows = {'n': dict(note(), title='', body=text)}
+                self.assertFalse(lexicon._primary.candidates(query, rows))
+                self.assertEqual(lexicon.candidates(query, rows), ['n'])
+
+    def test_no_fragments_or_inferred_supplements(self):
+        for query, texts in [
+            ('A1 inventory', ['A1 stock price target', 'old A1 stock', 'A2 stock', 'A1 stocks',
+                              'Unless approved, A1 stock', 'A1 stock, price target']),
+            ('calibrate', ['标定', '目标定价']),
+            ('sensor calibration', ['传感器目标定价', '传感器[excluded]标定', '传感器。标定', '传感器\n标定',
+                                    '精密传感器标定', '如果获批，传感器标定', '传感器标定，尚未执行',
+                                    '传感器标定' + ' ' * 81 + '完成']),
+            ('sterile sensor calibration', ['传感器标定']),
+            ('unknown inventory', ['unknown stock']),
+        ]:
+            with self.subTest(query=query):
+                rows = {str(i): dict(note(str(i)), title='', body=t) for i, t in enumerate(texts)}
+                self.assertEqual(lexicon.candidates(query, rows), [])
+        self.assertFalse(lexicon.candidates('sensor calibration', {'n': dict(note(), title='传感器', body='标定')}))
+
+    def test_primary_hit_prevents_supplementary_scan(self):
+        rows = {'n': dict(note(), body='传感器校准'), 'extra': dict(note('extra'), body='传感器标定')}
+        with patch.object(lexicon._secondary, 'candidates', side_effect=AssertionError('unnecessary fallback')):
+            self.assertEqual(lexicon.candidates('sensor calibration', rows), ['n'])
+
+
 class GlossarySearch(TestCase):
     query, phrase = 'cancellation of purchase order', '撤销采购单'
     setUp = fixtures.Refactor.setUp
@@ -144,6 +199,46 @@ class GlossarySearch(TestCase):
 
     def lookup(self, **bounds):
         return self.read('memory.search', dict(query=self.query), **bounds)
+
+    def test_supplements_remain_scoped_navigation_leads(self):
+        self.save([dict(note(), body=self.phrase), dict(note('foreign', '海桥'), body=self.phrase)])
+        query = 'cancelled purchase order'
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            with self.subTest(bounds=bounds):
+                self.config['LOCAL_TERMS'] = True
+                session = self.session(**bounds)
+                result = tools.Reader(session).respond('look_up', dict(query=query))
+                hit, = result['records']
+                self.assertEqual((hit['id'], hit['ranks']), ('n', {'glossary': 1}))
+                self.assertIn('caution', result)
+                self.check_claim(session, '采购单已撤销', {'quote': self.phrase}, False)
+                self.check_claim(session, self.phrase, {'quote': self.phrase}, True)
+                self.config['LOCAL_TERMS'] = False
+                self.assertFalse(self.read('memory.search', dict(query=query), **bounds))
+
+    def test_supplements_never_displace_qualified_alias_hits(self):
+        quote = '雾松仪简称 QX9。'
+        newer = [dict(note('new' + str(i)), body='雾松仪标定。') for i in range(7)]
+        newer += [dict(note('split'), body='雾松仪标定尚未更换过滤器。'),
+                  dict(note('same'), body='QX9 标定。')]
+        self.save([dict(note('def'), body=quote),
+                   dict(note('old'), day='2026-04-05', body='雾松仪校准。'),
+                   dict(note('negative'), day='2026-04-06', body='雾松仪校准尚未执行。'),
+                   dict(note('translation'), day='2026-04-07', body='QX9 校准。'),
+                   dict(note('direct'), day='2026-04-05', body='QX9 calibration'), *newer])
+        alias, = self.accept(dict(subject='雾松仪', predicate='alias', object='QX9',
+                                  valid_from='2026-04-08', quote=quote), key='def')
+        args = dict(query='QX9 calibration')
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            with self.subTest(bounds=bounds):
+                hits = self.read('memory.search', args, **bounds)
+                self.assertEqual([(h['id'], h['ranks']) for h in hits], [
+                    ('direct', {'lexical': 1}), ('translation', {'glossary': 1}),
+                    ('negative', {'aliasLead': 1}), ('old', {'aliasLead': 2})])
+                self.assertEqual(hits[-1]['aliasBasis']['fact'], alias['id'])
+                self.assertEqual(hits[-2]['body'], '雾松仪校准尚未执行。')
+                for key in ('new0', 'same', 'split'):
+                    self.assertFalse(self.read('memory.search', args, ids=['def', key], **bounds))
 
     def test_single_letter_designator_is_not_an_article(self):
         for query, answer, nearby in [

@@ -55,14 +55,15 @@ def _match(row, fields, query, name, target, local_terms):
     if not local_terms:
         return False
     candidate = dict(row, title=title, body=body)
-    if lexicon.candidates(marked, {row['id']: candidate}):
+    # A single rewritten row cannot establish that the full search was empty.
+    if lexicon.candidates(marked, {row['id']: candidate}, supplemental=False):
         return True
     # A trailing status is not a second object. Keep counterevidence as a
     # lead, without modifying the original wording shown to the reviewer.
     def clauses(field):
         return re.sub(r'(?=尚未|仍未|并未|尚待|(?:已|未)?(?:完成|通过|结束|执行完毕)(?:$|[。！；，]))', '\n', field)
     split = dict(candidate, title=clauses(title), body=clauses(body))
-    return split != candidate and bool(lexicon.candidates(marked, {row['id']: split}))
+    return split != candidate and bool(lexicon.candidates(marked, {row['id']: split}, supplemental=False))
 
 
 def _visible_basis(fact, row):
