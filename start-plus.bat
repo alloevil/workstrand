@@ -2,7 +2,6 @@
 setlocal
 cd /d "%~dp0"
 set "SERVER=fastapi"
-set "AGENT_RUNTIME=microsoft"
 set "PY=.venv-plus\Scripts\python.exe"
 if not exist "%PY%" (
   where py >nul 2>nul
@@ -18,7 +17,7 @@ if not exist "wheels\windows.lock" goto offline
 "%PY%" -m pip install --disable-pip-version-check --no-index --find-links=wheels --require-hashes -r windows.lock || goto fail
 :offline
 "%PY%" -m pip check || goto fail
-"%PY%" -c "import enhanced, agent_framework_openai, mcp, pypdf, docx, openpyxl" || goto fail
+"%PY%" -c "import backend.enhanced, mcp, pypdf, docx, openpyxl" || goto fail
 "%PY%" configure.py --zh
 if errorlevel 1 goto fail
 exit /b 0

@@ -1,6 +1,7 @@
 """Offline acceptance fixtures for attributed suggestions. No real model calls."""
 import json
-from tests.review_fixture import scripted
+from tests.review_fixture import scripted, reader
+from backend import runtime_agent
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -19,6 +20,7 @@ CASES=[
 ]
 
 
+@patch.object(runtime_agent, 'run_hermes', reader)
 def drafts():
     with TemporaryDirectory() as tmp, patch.object(server,'DATA',Path(tmp)), patch.object(server,'AUTO',False):
         server.setup()

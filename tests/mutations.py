@@ -13,7 +13,7 @@ TESTS={'journal':[sys.executable,'-m','unittest','tests.test_upgrade.TestUpgrade
 CASES=[
  ('journal','backend/memory_engine.py',"c.execute('SAVEPOINT journal_view')","return _snapshot(c,until)"),
  ('db','backend/memory_engine.py','trash.pop(key,None)','pass'),
- ('ai','backend/intelligence.py','or not any(q in t for t in texts.get(k,[]))',''),
+ ('ai','backend/intelligence.py','or not any(mem.visible_quote(t,q) for t in texts.get(k,[]))',''),
  ('ai','backend/intelligence.py',"obj['items'][:12]","obj['items'][:3]"),
  ('ai','backend/intelligence.py','for ref in refs:', 'for ref in refs[:1]:'),
  ('integrity','server.py',"('checks', 'ratings', 'reminders')","('checks', 'reminders')"),

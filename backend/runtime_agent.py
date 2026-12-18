@@ -1,45 +1,150 @@
-"""Optional readers. Only the bounded, already scoped evidence set is passed to the worker."""
-import json, os, subprocess, sys, tempfile
+"""Hermes is the only model runtime. Hermes receives scoped evidence on demand over private pipes."""
+import json, os, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parent
-SCHEMA=dict(name='look_up',description='Find a phrase in the supplied evidence only.',
-            parameters=dict(type='object',properties=dict(query=dict(type='string')),required=['query']))
 
-def run(s,runtime,instruction,message,records):
-    url=s.opt('MODEL_URL').rstrip('/')
-    if runtime not in ('pi','hermes') or not url.endswith('/chat/completions'):
+def worker_env(tmp):
+    env = {k:v for k,v in os.environ.items() if k.upper() in
+           ('PATH','SYSTEMROOT','WINDIR','PATHEXT','SSL_CERT_FILE','NODE_EXTRA_CA_CERTS','LANG')}
+    env.update(HOME=tmp, USERPROFILE=tmp, HERMES_HOME=tmp, TMP=tmp, TEMP=tmp, TMPDIR=tmp,
+               HERMES_NO_TELEMETRY='1', OTEL_SDK_DISABLED='true', NO_PROXY='*', PYTHONUTF8='1')
+    return env
+
+
+def config(s, instruction, message):
+    from .work_memory import READ_LIMIT
+    from .entry import LOCK
+    with LOCK:
+        url = (s.opt('MODEL_URL') or '').rstrip('/')
+        name, key = s.opt('MODEL_NAME'), s.opt('MODEL_KEY')
+    if not name:
+        raise ValueError('Missing model')
+    if not url.endswith('/chat/completions'):
         raise ValueError('runtime')
-    payload=dict(instruction=instruction,message=message,records=records,schema=SCHEMA,
-                 baseUrl=url[:-len('/chat/completions')],model=s.opt('MODEL_NAME'),key=s.opt('MODEL_KEY') or 'local')
-    exe=s.opt('HERMES_PYTHON') or sys.executable
-    cmd=['node',str(ROOT/'runtime_pi.mjs')] if runtime=='pi' else [exe,'-I','-X','utf8',str(ROOT/'runtime_agent.py')]
-    with tempfile.TemporaryDirectory() as tmp:
-        env={k:v for k,v in os.environ.items() if k.upper() in ('PATH','SYSTEMROOT','WINDIR','PATHEXT','SSL_CERT_FILE','NODE_EXTRA_CA_CERTS','LANG')}
-        env.update(HOME=tmp,USERPROFILE=tmp,HERMES_HOME=tmp,TMP=tmp,TEMP=tmp,TMPDIR=tmp,
-                   HERMES_NO_TELEMETRY='1',OTEL_SDK_DISABLED='true',NO_PROXY='*',PYTHONUTF8='1')
-        raw=subprocess.run(cmd,input=json.dumps(payload).encode(),cwd=tmp,env=env,
-                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=95,check=True)
-        answer=json.loads(raw.stdout.decode().rsplit('WS_RESULT=',1)[1])
-    return answer['text'],answer['counts']
+    return dict(instruction=instruction, message=message, readLimit=READ_LIMIT, baseUrl=url[:-len('/chat/completions')],
+                model=name, key=key or 'local')
+
+
+def scoped(s, instruction, payload, tool, lookup):
+    """One task-specific read capability, with no workspace or global tools."""
+    from . import tools, work_memory
+    calls = 0
+    name = tools.TOOLS[tool][0]
+    def invoke(requested, args):
+        nonlocal calls
+        if requested!=name:
+            raise ValueError('Tool outside task')
+        if calls>=work_memory.READ_LIMIT:
+            raise work_memory.ReadLimitError('Tool budget exhausted')
+        calls += 1
+        return lookup(tools.argument(tool,args))
+    schema = next(t for t in tools.schemas() if t['name']==name)
+    return run_hermes(s,instruction,payload,[schema],invoke)
+
+
+def run_hermes(s, instruction, message, tools, invoke):
+    """Transport only. The agent picks actions. Only the parent can query the database."""
+    from .work_memory import ReadLimitError
+    from .tools import Reader
+    owner = getattr(invoke,'__self__',None)
+    payload = dict(config(s, instruction, message), tools=tools)
+    if not tools:
+        payload['readLimit'] = 0
+    allowed = {tool['name'] for tool in tools}
+    cmd = [s.opt('HERMES_PYTHON') or sys.executable, '-I', '-X', 'utf8', str(ROOT/'runtime_agent.py')]
+    try:
+        seconds=int(s.opt('HERMES_TIMEOUT_SECONDS') or 95)
+    except (ValueError,TypeError,OverflowError):
+        seconds=95
+    with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+            cmd, cwd=tmp, env=worker_env(tmp), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, encoding='utf-8') as proc:
+        expired=threading.Event()
+        def stop_worker():
+            expired.set()
+            proc.kill()
+        # One bounded deadline includes startup, all tool rounds and generation.
+        timeout = threading.Timer(min(300,max(5,seconds)),stop_worker)
+        timeout.start()
+        try:
+            print(json.dumps(payload), file=proc.stdin, flush=True)
+            while True:
+                line = proc.stdout.readline(1048576)
+                if not line or not line.endswith(chr(10)):
+                    if expired.is_set():
+                        raise TimeoutError('Hermes deadline exceeded')
+                    raise ValueError('Hermes unavailable')
+                if line.startswith('WS_RESULT='):
+                    answer = json.loads(line.split('=',1)[1])
+                    if not isinstance(answer, str) or not answer.strip():
+                        raise ValueError('Missing answer')
+                    return answer
+                if line.startswith('WS_CALL='):
+                    req = json.loads(line.split('=',1)[1])
+                    if req['name'] not in allowed:
+                        raise ValueError('Tool outside task')
+                    try:
+                        handler = owner.respond if isinstance(owner, Reader) else invoke
+                        answer = handler(req['name'], req['args'])
+                        if not isinstance(owner,Reader):
+                            from .tools import packet
+                            answer = packet(req['name'],answer,max(0,payload['readLimit']-1))
+                            payload['readLimit']=answer['remaining']
+                    except ReadLimitError:
+                        # The provider may submit more than one call in a single turn.
+                        # Complete the tool protocol without expanding the scope or budget.
+                        answer = dict(contract='ws.read.v1',status='limit',error='read_limit', remaining=0,
+                                      instruction='Return final JSON using only earlier evidence.')
+                    # The worker forwards this line as tool *text*, without another
+                    # JSON parse. ASCII escapes would be visible to the model.
+                    print(json.dumps(answer,ensure_ascii=False,separators=(',',':')),file=proc.stdin,flush=True)
+        finally:
+            timeout.cancel()
+            if proc.poll() is None:
+                proc.kill()
+
 
 def hermes():
-    p=json.load(sys.stdin)
+    p = json.loads(sys.stdin.readline())
+    channel = sys.stdout
+    sys.stdout = sys.stderr
     from run_agent import AIAgent
     from tools.registry import registry
     from toolsets import create_custom_toolset
-    counts=[]
-    def search(args,**kwargs):
-        q=args.get('query','').strip().lower()[:300]
-        rows=[r for r in p['records'] if q and q in (r['p']+' '+r['title']+' '+r['body']).lower()]
-        counts.append(len(rows))
-        return json.dumps(rows,ensure_ascii=False)
-    create_custom_toolset('workstrand_reader','Workstrand scoped reader',tools=['look_up'])
-    registry.register(name='look_up',toolset='workstrand_reader',schema=p['schema'],handler=search)
-    reader=AIAgent(base_url=p['baseUrl'],api_key=p['key'],model=p['model'],provider='custom',api_mode='chat_completions',
-                   enabled_toolsets=['workstrand_reader'],skip_memory=True,skip_context_files=True,quiet_mode=True,
-                   tool_delay=0,max_iterations=4)
-    result=reader.run_conversation(p['instruction']+'\n'+p['message'])
-    print('WS_RESULT='+json.dumps(dict(text=result['final_response'],counts=counts)),flush=True)
+
+    lock = threading.Lock()
+    remaining = p['readLimit']
+    def bind(name):
+        def call(args, **kwargs):
+            nonlocal remaining
+            with lock:
+                remaining -= 1
+                print('WS_CALL='+json.dumps(dict(name=name,args=args)), file=channel, flush=True)
+                return sys.stdin.readline().strip()
+        return call
+
+    def before_step(*_):
+        # Only the parent authorizes reads. Remove the schema for the final turn too.
+        if remaining <= 0:
+            reader.tools = []
+
+    names = [schema['name'] for schema in p['tools']]
+    create_custom_toolset('workstrand_reader','Workstrand scoped reader',tools=names)
+    for schema in p['tools']:
+        name = schema['name']
+        registry.register(name=name, toolset='workstrand_reader', schema=schema, handler=bind(name))
+    reader = AIAgent(base_url=p['baseUrl'], api_key=p['key'], model=p['model'], provider='custom',
+                     api_mode='chat_completions', enabled_toolsets=['workstrand_reader'],
+                     ephemeral_system_prompt=p['instruction'], step_callback=before_step,
+                     skip_memory=True, skip_context_files=True, quiet_mode=True, tool_delay=0,
+                     max_iterations=p['readLimit']+1)
+    if {t['function']['name'] for t in reader.tools} != set(names):
+        raise ValueError('Unexpected tool set')
+    message = p['message']
+    result = reader.run_conversation(message if isinstance(message,str) else json.dumps(message,ensure_ascii=False))
+    print('WS_RESULT='+json.dumps(result['final_response']), file=channel, flush=True)
+
+
 if __name__=='__main__':
     hermes()

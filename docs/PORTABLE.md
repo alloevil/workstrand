@@ -4,7 +4,7 @@
 
 1. 将整个 ZIP 解压到本机有写权限的独立文件夹。不要在压缩包内直接运行。无需系统 Python、Node、管理员安装或联网下载。
 2. 双击 Start.bat。若浏览器未自动打开，访问 http://127.0.0.1:8765/ 。运行期间保留窗口，按 Ctrl+C 退出。遇到端口占用请先关闭另一份 Workstrand。双击 SelfTest.bat 可在临时目录测试 Python、SQLite 和日志校验。
-3. 可选内网模型。先退出，再双击 Model.bat，输入受信任的完整 Chat Completions 地址和模型名。默认不开自动整理。若选 y，现有项目及后续变动记录会提交到该模型。密钥仅当前进程使用，之后启动可重新输入。换模型前确认端点，建议 HTTPS。禁用模型时关闭程序，移走 config.json 并检查系统相关环境变量。
+3. 可选内网模型。便携包内置的 Python 只负责本地服务。模型功能另需装有 Hermes Agent 0.19.0 的 Python 环境，可用 HERMES_PYTHON 指定解释器绝对路径。先退出，再双击 Model.bat，输入受信任的完整 Chat Completions 地址和模型名。默认不开自动整理。若选 y，现有项目及后续变动记录会提交到该模型。密钥仅当前进程使用，之后启动可重新输入。换模型前确认端点，建议 HTTPS。禁用模型时关闭程序，移走 config.json 并检查系统相关环境变量。
 4. 在项目日志中每行写一条关系，进入「决策中心 → 时态查询」。例子如下。
 
 ```
@@ -22,4 +22,4 @@
 
 ## English
 
-Extract all files into a writable folder. Run Start.bat, keep the console open and browse to http://127.0.0.1:8765/ . Stop with Ctrl+C. SelfTest.bat uses temporary data. Model.bat configures a trusted Chat Completions endpoint and prompts for a session key. Automatic drafts opt in to sending existing and future project notes. Back up data/ with the service stopped. This archive contains the basic edition and the embedded CPython 3.14.10 runtime. See runtime/LICENSE.txt and THIRD_PARTY.txt. The only runtime configuration change is the module path in python314._pth.
+Extract all files into a writable folder. Run Start.bat, keep the console open and browse to http://127.0.0.1:8765/ . Stop with Ctrl+C. SelfTest.bat uses temporary data. Hermes Agent is installed separately. Set HERMES_PYTHON to the interpreter with hermes-agent==0.19.0 installed. Model.bat configures a trusted Chat Completions endpoint and prompts for a session key. Automatic drafts opt in to sending existing and future project notes. Back up data/ with the service stopped. This archive contains the standard edition and the embedded CPython 3.14.10 runtime. See runtime/LICENSE.txt and THIRD_PARTY.txt. The only runtime configuration change is the module path in python314._pth.

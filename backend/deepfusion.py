@@ -25,7 +25,7 @@ def plan(page,locked,project):
     oversized=0
     frozen=0
     for i,item in enumerate(page['items']):
-        if i in locked or item.get('conflict'):
+        if i in locked or item.get('conflict') or 'proof' in item:
             frozen+=1
             continue
         length=len(mem.wire(dict(id=99,batches=[i],project=project,text=item['text'],

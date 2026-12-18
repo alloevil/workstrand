@@ -74,6 +74,15 @@ def exercise(package):
             assert call('/state')['rows'][0]['title']=='Updated help page'
             history=call('/journal',dict(until=first))
             assert history['ok'] and history['rows']==[row]
+            # Read the old version through the user-facing route with no model or live index.
+            query=dict(q='Initial',project='Help',rev=2,validOn=row['day'],knownAt=first,
+                       use=True,sag=True,sagContext=True,semantic=True,previous=['Updated help page'])
+            view=call('/agent',query)
+            assert view['historical'] and view['runtime']=='local' and view['sagText']==''
+            assert [r['title'] for r in view['records']]==['Initial help page']
+            assert 'Updated help page' not in json.dumps(view)
+            assert not call('/agent',dict(query,ids=[]))['records']
+            assert call('/state')['rev']==2
             leap=dict(row,day='2024-02-29',reminders=[dict(id='x',until='dismissed')])
             assert call('/save',dict(rev=2,rows=[leap]))['rows']==[leap]
         print(package,'restart and history OK')

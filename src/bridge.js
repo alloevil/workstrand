@@ -376,6 +376,18 @@ function desk(){
    if(ok)tip(restore?word('提醒已恢复','Reminder restored'):until?word('已移至稍后查看','Moved to set aside'):word('已取消提醒','Reminder cancelled'))
    return ok
   },
+  async commitFacts(proposal){
+   if(!here||practice||busy||revision!==rev||proposal.rev!==revision)throw Error('stale')
+   setSaving(true)
+   try{
+    await call('facts',{...proposal,confirm:true})
+    const state=await call('state')
+    readState(state)
+    activeThread=[];answer=query='';refs=[];seq++
+    launchArgs={facts:true,project:proposal.project}
+    render()
+   }finally{setSaving(false)}
+  },
   ...journalState(rows),impactExample:globalThis.impactExample?.[uiLocale.startsWith('zh')?'zh':'en'],language:globalThis.WSLocale,page,args,rev:revision,here,model,config:here?runtimeState:{},today,word,decisionLabel,decisionStatus,decisionForm,
   checked,topicName,reportArchive,category,taskFlip,reviewChange,allKinds,resolveName,snapshotTopic,downloadTopic,modelDraft,
   topicKey:topic,chooseTopic:key=>{topic=key},publicDemo:!!globalThis.workstrandDemo,hosted:!globalThis.workstrandDemo&&!local&&!standalone,
@@ -442,7 +454,7 @@ function desk(){
   source:id=>get(id)?.wiki?edit(id):trace(id),
   thread:practice?demoThread:activeThread,
   rememberThread:t=>{if(sandbox)demoThread=t;else activeThread=t},
-  draft:(title,text,p)=>{const previous=filter;query=title;filter=p||'__none__';try{edit(null,true,text)}finally{filter=previous}},
+  draft:(title,text,p,refs=[])=>{const previous=filter;query=title;filter=p||'__none__';try{edit(null,true,text,refs)}finally{filter=previous}},
   snapshot:async until=>{
    if(here)return call('journal',{until})
    const at=Date.parse(until)
@@ -451,7 +463,7 @@ function desk(){
     const versions=x.versions||[],j=versions.findIndex(v=>Date.parse(v.archivedAt)>at)
     const v=j<0?x:versions[j]
     return {...v,id:x.id,identityLog:(v.identityLog||[]).filter(r=>Date.parse(r.at)<=at),versions:versions.slice(0,j<0?versions.length:j),decisions:(v.decisions||[]).filter(r=>Date.parse(r.at)<=at)}
-   }),trash:trash().filter(t=>!get(t.note.id))}
+   }),trash:trash().filter(t=>Date.parse(t.at)<=at&&!get(t.note.id))}
   },
   restore:restoreNote,
   replace:async(x,o,text,reason)=>{
@@ -605,8 +617,9 @@ function releaseEditor(){
  if(editorRoot){editorRoot.unmount();editorRoot=null}
 }
 if(typeof modal!=='undefined')modal.addEventListener?.('close',()=>{if(!modal.open)releaseEditor()})
-function edit(id,w=false,body=''){
+function edit(id,w=false,body='',derivedRefs){
  const x=get(id)||{id:uid(),title:body?query:'',day:page===0?day:page===1&&from&&from===until?from:today,time:clock(),p:page===4?group:filter==='__none__'?'':filter||project,body,wiki:w}
+ if(!id&&w&&derivedRefs)x.derivedRefs=derivedRefs.map(({id,quote})=>({id,quote}))
  if(id&&dateIssues(x).some(i=>i.target!==x))return repairEntry(x)
  const rows=data.filter(y=>practice||!y.demo)
  const links=connections(x)
@@ -655,6 +668,7 @@ function composeEntries(preview){
   if(!preview&&part.raw!==title+(row.body?'\n'+row.body:''))row.sourceRaw=part.raw
   if(preview){
    const {raw,template,fields,evidence,facts,corrected}=part
+   if(part.dismissed?.length)row.corrections=part.dismissed.map(text=>({text,kind:''}))
    row.organised={raw,batch,index:i,count:parts.length,template,fields,evidence,facts,corrected:!!corrected,
     event:part.event,sources:part.sources.map(s=>({project:s.project,day:s.day,ref:s.ref}))}
   }

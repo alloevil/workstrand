@@ -161,3 +161,19 @@ python -m tests.extraction_eval --replay dist/journal-evaluations/comparison
 | `original_e2e`, `agenda_decisions` | Number passing all original checks out of 12, and cases where the corresponding scheduled meeting acquired a decision. Inspect rejected outputs alongside this list. |
 
 A small comparison can reveal concrete regressions. It cannot establish the 95% target for the full template suite. Keep the original 112-draft replay separate because its saved answers lack the new event fields.
+
+## Record-bound claims
+
+Run `python -m unittest tests.test_desk.ProofCarryingClaims` without credentials. The tests cross each of the 14 supported work states with all 14 proposed states. All 14 matching combinations must pass and all 182 mismatches must fail. The suite also checks dates, projects, swapped references, repeated quotes, spoofed verification fields, modified fragments, historical reports, filtered evidence and mixed structured and free-form responses.
+
+The 36-draft comparison only tests journal extraction. It does not measure how often a live model chooses a claim frame. The separate `tests.claim_eval` suite still measures review of free-form prose. Neither result estimates the truth of the underlying records.
+
+### Delivery workflows
+
+Run `python -m tests.pcc_eval` for 12 scripted, synthetic workflows without network access. Run `python -m unittest tests.test_capture` for the cross-language replay, evidence, ambiguity and editing checks. Each three-entry workflow uses the version 3 draft endpoint with a preselected project and history disabled, a fresh in-memory database, scoped search and the Agent answer path. Field offsets and event detection still go through the production validators.
+
+For a separate opt-in live run, pass a bounded `tests.evaluate.Remote` and a new directory to `tests.pcc_eval.run`. Only repository fixtures are sent. Each workflow uses a separate loopback session with a six-request ceiling shared by draft recognition, tool turns, retries and review. The provider gateway enforces the aggregate limit across workers. The first failed draft attempt is recorded and its original text is preserved. The evaluator does not retry classification on its own.
+
+The summary counts outbound attempts in `requests` and offline fixture responses in `scripted_calls`. A successful scripted run has 48 simulated calls and zero outbound requests. The live case reports group tool turns and review under `answer_and_review`, and list transport errors separately. Keep synthetic results local. Scripted responses test the contract only.
+
+Count an exact answer only when the sole returned claim matches the expected source and state. Report event labels out of 36, exact answers out of 12, checked items out of returned items and fallbacks separately. Independently propose the gold state and both wrong alternatives per flow. Missing evidence counts against the 12 positive probes, while an accepted alternative counts against the 24 negative probes. These are controlled cases with explicit wording, known projects and one event per draft.

@@ -2,7 +2,6 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from collections import Counter
-from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -11,7 +10,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 from backend import entry, task_judgment
-from tests.evaluate import Remote
+from tests.evaluate import Remote, benchmark_attempt
 from tests.extraction_cases import corpus, inputs, template_check
 from tests.journal_eval import error_kind
 
@@ -30,7 +29,7 @@ def measure(case, engine, chat):
                             task_judgment=task_judgment)
     row = dict(key=case.key, engine=engine, draft=case.draft, replies=replies)
     try:
-        items = entry.classify(model,data,history,engine)['items']
+        items = benchmark_attempt(model,data,history,engine)['items']
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         return dict(row,error=error_kind(exc))
     template, checks = template_check(case,items)
@@ -98,8 +97,7 @@ def run(folder, remote, full=False, workers=4, engines=ENGINES):
     pool_lock=Lock()
     extra=remote.budget-count
     rows=[]
-    context=remote.session() if isinstance(remote,Remote) else nullcontext(remote)
-    with context as send, (folder/'trace.jsonl').open('x',encoding='utf8') as trace:
+    with (folder/'trace.jsonl').open('x',encoding='utf8') as trace:
         def job(c,engine):
             calls=0
             start=monotonic()
@@ -111,7 +109,7 @@ def run(folder, remote, full=False, workers=4, engines=ENGINES):
                             raise RuntimeError('Retry budget exhausted')
                         extra-=1
                     calls+=1
-                return send(instruction,payload)
+                return remote(instruction,payload)
             return dict(measure(c,engine,bounded),calls=calls,elapsed_s=round(monotonic()-start,3))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             # Rotate order within each group of requests.

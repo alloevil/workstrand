@@ -1,0 +1,2423 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Workstrand · 工作记忆设计评审</title>
+<style>
+:root{--bg:#f6f8fa;--ink:#142b35;--muted:#586c76;--line:#dce4e8;--brand:#006c60;--tint:#e3f5ef;--navy:#112f38;--amber:#9a4c10;--warm:#fff1dd;--mono:Consolas,monospace}
+*{box-sizing:border-box}html{scroll-padding:90px}body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.7 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}button,select,summary{cursor:pointer}button,select,.btn{border:1px solid var(--line);border-radius:9px;background:white;padding:8px 14px;font-size:14px;font-weight:600;line-height:1.55}button:hover,.btn:hover{border-color:var(--brand);color:var(--brand)}button:focus-visible,a:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d79126;outline-offset:3px}
+button[aria-pressed=true],.primary,.primary:hover{background:var(--brand);border-color:var(--brand);color:white}
+a{color:var(--brand);text-underline-offset:4px}p{margin:8px 0 12px}h1,h2,h3,h4{line-height:1.4;margin:0 0 12px}h1{font-size:clamp(24px,2.4vw,33px);letter-spacing:-.025em}h2{font-size:21px}h3{font-size:17px}small,.small{font-size:14px;color:var(--muted)}.mono,code,pre{font-family:var(--mono);font-size:14px;overflow-wrap:anywhere}pre{white-space:pre-wrap;padding:15px 17px;background:#f2f5f8;border-radius:8px;line-height:1.65}code{background:#edf4f4;padding:2px 4px;border-radius:3px}
+header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid var(--line)}.wrap{max-width:1320px;margin:auto;padding:0 38px}.row,.brand,.tabs,.tools,.line,.choice,.tags{display:flex;align-items:center;gap:10px}.row,.line{justify-content:space-between}.line,.tools,.choice,.tags{flex-wrap:wrap}.row{min-height:74px;gap:20px}.brand{font-size:21px;font-weight:750;letter-spacing:-.7px;line-height:1.2}.brand span{font-size:14px;color:var(--muted);font-weight:500;letter-spacing:0;border-left:1px solid var(--line);margin-left:4px;padding-left:14px}.brand svg{width:32px;height:32px}.tabs{gap:24px;align-self:stretch}.tabs button{border:0;border-bottom:3px solid transparent;background:none;border-radius:0;color:var(--muted);font-weight:600;font-size:16px;padding:4px 2px 0;height:100%;white-space:nowrap}.tabs button[aria-current],.tabs button:hover{color:var(--brand);border-color:var(--brand)}
+.grid{display:grid;grid-template-columns:245px minmax(0,1fr);gap:40px;padding-top:32px;padding-bottom:80px}aside{position:sticky;top:104px;align-self:start;max-height:calc(100vh - 125px);overflow:auto}main{min-width:0}.kicker{font:600 13px/1.5 var(--mono);letter-spacing:.07em;color:var(--brand)}.sideTitle{display:flex;justify-content:space-between;color:var(--muted);font-size:14px;padding:0 9px;margin:0 0 12px}.progress{height:5px;border-radius:9px;background:#e0e7e9;margin:0 9px 20px;overflow:hidden}.progress div{background:#1c927e;height:100%}
+.sideItem{display:flex;align-items:center;text-align:left;width:100%;background:none;gap:11px;padding:12px 10px;border:0;border-radius:9px;margin:3px 0;color:#364f57;font-size:15px;font-weight:500}.sideItem:hover{background:#ebf1f3}.sideItem[aria-current]{background:#dcefe9;color:var(--brand);font-weight:700}.id{font:600 13px/1.3 var(--mono);padding:4px 6px;border:1px solid #d7e2e5;background:#fff;border-radius:6px;color:#526a73}.sideItem[aria-current] .id{background:var(--brand);color:white;border-color:var(--brand)}.mark{margin-left:auto;color:#85959d;font-size:15px}.ok{color:var(--brand)}.warn{color:var(--amber)}.fine{font-size:13px;color:var(--muted);line-height:1.65}.asideFoot{border-top:1px solid var(--line);padding:18px 10px;margin-top:20px}.asideFoot summary{font-weight:600;font-size:14px}.intro{margin:4px 0 23px;color:var(--muted);max-width:52em}.crumb{margin:0 0 12px;min-height:30px}.badge{display:inline-block;font-size:13px;font-weight:600;background:var(--tint);color:var(--brand);padding:4px 10px;border-radius:6px}.badge.pending{background:#e9eef2;color:#4a616b}.badge.warn{background:var(--warm);color:var(--amber)}.text{background:none;border:none;padding:4px 0;color:var(--brand);font-size:14px}.text:hover{text-decoration:underline;text-underline-offset:4px}
+.scenario{position:relative;isolation:isolate;overflow:hidden;background:var(--navy);border-radius:17px;padding:24px 28px;color:white}.scenario:after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at 100% 0,#196052,transparent 55%),radial-gradient(#ffffff12 1px,transparent 1px) 0 0/17px 17px;mask-image:linear-gradient(90deg,transparent,#000)}
+.scenario .kicker{color:#b6e9d9}.scenario blockquote{margin:18px 0 22px;font-size:clamp(19px,1.8vw,25px);font-weight:550;line-height:1.6}.scenario button{background:transparent;color:#d2e6e7;border-color:#71969a;font-weight:500;padding:5px 12px}.scenario button[aria-pressed=true]{background:#d0f7e4;border-color:#d0f7e4;color:#123e38;font-weight:650}.results{display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding-top:16px;border-top:1px solid #ffffff38}.fact{padding:0 18px;border-left:1px solid #ffffff30}.fact:first-child{padding-left:0;border:none}.fact:last-child{padding-right:0}.fact small{color:#a8d8d0;font-size:13px}.fact strong{display:block;margin-top:4px;font-size:16px;font-weight:550}.panel{padding:24px 27px;border-radius:14px;border:1px solid var(--line);background:white;min-width:0;margin-top:18px}.panel .line h2,.panel .line h3{margin:0}.criteria{padding:0;list-style:none;margin:14px 0 16px}.criteria li{padding:9px 0 9px 27px;position:relative;border-top:1px solid #edf1f3}.criteria li:before{content:"";width:8px;height:8px;position:absolute;top:19px;left:2px;border:2px solid #409785;border-radius:50%}.limit{background:#fff6e9;border-radius:9px;padding:13px 16px;color:#704321;font-size:15px}.limit b{color:#8e470c;margin-right:10px}.actions{margin-top:22px}
+.section{margin-top:27px}.note{padding:14px 17px;background:#e8f4f1;border-left:3px solid var(--brand);margin-top:15px;border-radius:0 8px 8px 0}.stage{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;position:relative;margin:18px 0 12px}.stage:before{content:"";position:absolute;background:#b7ccce;left:5%;right:5%;height:2px;top:50%}.stage button{z-index:1;position:relative;padding:12px 5px;white-space:normal}.stage span{display:block;font-size:13px;font-weight:400}.stageDetail{padding:14px 18px;border-radius:10px;background:#f0f6f6;min-height:84px}.doc>h2{margin-top:30px;border-top:1px solid var(--line);padding-top:22px}.doc>h2:first-child{margin-top:0;padding-top:0;border:0}.doc tr:target,.doc tr.highlight{background:var(--tint)}.doc h3{margin-top:20px}.doc li{margin-bottom:6px}.doc ul,.doc ol{padding-left:1.4em}.doc p,.doc li{line-height:1.85}.tableBox{overflow:auto;margin:1em 0}table{width:100%;border-collapse:collapse;font-size:15px}th,td{border:1px solid var(--line);padding:12px 14px;text-align:left;vertical-align:top}th{background:#f3f7f8}td:first-child{min-width:70px}td:nth-child(2){min-width:110px}.textfile{overflow-wrap:anywhere}.codeRow{display:flex;gap:12px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #edf1f3}.checks{background:var(--navy);color:#d6f7ec}.review label{display:block;font-weight:600;margin:12px 0 7px}textarea,input[type=search]{width:100%;padding:12px 14px;font-size:16px;border:1px solid #bbcbd0;background:white;border-radius:9px;resize:vertical}textarea{min-height:94px}.review{scroll-margin-top:8px}.review textarea{display:block;margin-bottom:12px}.review small{font-weight:400}.review p{white-space:pre-wrap;overflow-wrap:anywhere}#flash{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:10px 22px;background:var(--navy);color:white;border-radius:12px;max-width:90%;z-index:9}#flash:empty{display:none}.docJump{font-weight:600;color:var(--brand)}.docJump a{margin-right:16px}.print{display:none}
+@media(max-width:1050px){.wrap{padding-left:24px;padding-right:24px}.grid{grid-template-columns:217px minmax(0,1fr);gap:24px}.brand span{display:none}.tabs{gap:18px}.stage{grid-template-columns:repeat(2,1fr)}.stage:before{display:none}.fact{padding:0 10px}}
+@media(max-width:800px){.wrap{padding-left:18px;padding-right:18px}.row{min-height:auto;flex-wrap:wrap;padding-top:13px;gap:9px}.brand span{display:inline}.tabs{order:3;flex:1 0 100%;justify-content:space-between;gap:8px;height:48px}.tabs button{font-size:15px}.grid{display:block;padding-top:18px}aside{position:static;max-height:none;overflow:visible}.sideTitle{margin-bottom:6px;padding:0}.progress{margin:0 0 10px}.asideFoot{display:none}.navList{margin:0 -18px 18px;display:flex;overflow:auto;padding:0 18px 6px;gap:8px}.sideItem{white-space:nowrap;flex:0 0 auto;width:auto;font-size:14px;padding:7px 10px;border:1px solid var(--line);margin:0;gap:6px}.id{font-size:12px}.mark{font-size:13px}.scenario,.panel{padding:19px}.fact{padding:0 11px}.fact strong{font-size:15px}.crumb{margin-bottom:8px}html{scroll-padding-top:135px}}
+@media(max-width:520px){.brand{font-size:18px}.brand span{display:none}.brand svg{width:28px;height:28px}.tabs button{font-size:14px}.scenario,.panel{padding:17px 16px}.scenario .choice{gap:6px}.scenario blockquote{margin:14px 0}.scenario button{font-size:13px;padding:5px 9px}.results{grid-template-columns:1fr;gap:9px;padding-top:12px}.fact,.fact:first-child,.fact:last-child{padding:0;border:0;display:grid;grid-template-columns:78px 1fr;align-items:baseline}.fact strong{margin:0}.panel h2,h2{font-size:19px}.sideItem{font-size:14px}.choice{gap:6px}button,.btn{padding:8px 10px}.doc{overflow-wrap:anywhere}.kicker{letter-spacing:0}}
+@media print{header,aside,button,.tools,#flash,select,input,textarea,.noPrint{display:none!important}.wrap,.grid,.panel{padding:0;display:block;border:0;margin:0}.print{display:block;white-space:pre-wrap}body{background:white;color:#111}.scenario,.results,.scenario *{color:#111!important;background:white}h1,h2,h3{break-after:avoid}tr,li,pre{break-inside:avoid}.tableBox{overflow:visible}a{color:inherit}}
+.tabs{gap:clamp(10px,1.6vw,24px)}.tabs button{font-size:15px}
+.coreNav .sideItem{min-height:46px}.coreNav .sideItem small{display:block;font-size:13px;font-weight:400}
+.coreNav .sideItem[aria-current] small{color:#346660}.coreNav .mark{flex-shrink:0}.coreNav .sideItem:last-child{border-top:1px solid var(--line);margin-top:9px}
+.coreHeading small{display:block;margin-top:3px;letter-spacing:.01em}.core h1{margin:0 0 7px}.core .kicker{font-size:14px}
+.core .scenario h2{margin:8px 0 18px}.core .scenario .kicker{color:#b6e9d9}.core .scenario .choice{margin:12px 0 16px}
+.core .scenario button{font-size:14px}.core .scenario .fact strong{font-size:16px}.core .scenario .fact small{font-size:14px}
+.core .scenario .fact{display:block}.core .scenario .results{grid-template-columns:1fr 1fr}.core .scenario .fact+.fact{border-left:1px solid #ffffff38}
+.core .results .hint{grid-column:1/-1}.core .intro{text-wrap:pretty}.core .scenario h2{text-wrap:balance}
+.core .scenario p{color:#dcf2ec;margin:9px 0 0}.core .scenario p.hint{font-size:14px;line-height:1.6;color:#b8dcd3}
+.core .scenario .source{padding:8px 14px;border-left:3px solid #6bc5a9;background:#ffffff0c;margin:10px 0 14px}
+.core .comparison{display:grid;grid-template-columns:1fr 1fr;gap:30px}.core .comparison h2{font-size:18px}.core .comparison p{margin-bottom:0}
+.core .comparison>div{min-width:0}.core summary{font-weight:600;color:var(--brand)}.core details p:last-child{margin-bottom:0}
+.core .stack{display:flex;gap:10px;margin:6px 0 16px}.core .stack button{flex:1;min-height:48px;font-size:16px}
+.core .layerBody{border-top:1px solid #ffffff38;padding-top:8px}.core .layerBody b{color:#acdfcd;margin-right:12px}
+.core .moduleRow{display:grid;align-items:center;grid-template-columns:minmax(190px,1fr) 1.95fr auto;gap:16px;text-align:left;border:none;border-top:1px solid var(--line);border-radius:0;font-size:16px;width:100%;padding:15px 2px}
+.core .moduleRow:hover{background:#f2faf7}.moduleRow small{display:block;font-weight:400}.moduleRow .question{font-weight:400}
+.core .moduleRow .badge{justify-self:end}.core .coreLinks{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center}
+.core .coreLinks a{font-size:14px;font-weight:600}.core .objectList{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 26px;margin:17px 0 2px}
+.core .objectList dt{font-weight:600;color:var(--brand);font-family:var(--mono)}.core .objectList dd{margin:2px 0 0}
+.core .clock{display:flex;gap:12px 26px;flex-wrap:wrap;align-items:center;margin:13px 0}.core .clock label{display:flex;align-items:center;gap:10px;font-size:15px}
+.core .clock input{accent-color:#83edcc;width:130px;margin:0}.core .clock output{font-family:var(--mono);font-weight:700;color:#baf9df}
+.core .phase{display:grid;grid-template-columns:46px 1fr;gap:14px;padding:19px 0;border-top:1px solid var(--line);position:relative}
+.core .phase b{color:var(--brand);border-radius:9px;background:var(--tint);align-self:start;text-align:center;padding:5px 0;font:600 17px/1.6 var(--mono)}
+.core .phase h3{margin:5px 0 8px}.core .phase p{margin:0 0 6px}.core .phase:last-child{padding-bottom:0}
+.core .phase:target,.core .phase.selected{background:#f1faf7}.core .phase a{text-decoration:none}.core .phase a:hover{text-decoration:underline}
+.core .mini{font-size:14px;color:var(--muted);margin:0 0 14px}.coreLink{display:block;font-weight:600;color:var(--brand);font-size:14px;margin-top:12px}
+.core .review h3,.review h2{overflow-wrap:anywhere}.core .limit{margin-top:14px}.core .line .badge{white-space:nowrap}
+@media(max-width:940px){.core .moduleRow{grid-template-columns:1fr auto;gap:4px 12px}.core .question{grid-row:2;grid-column:1/-1}.core .comparison{grid-template-columns:1fr;gap:22px}.core .stack{flex-wrap:wrap}.core .stack button{font-size:14px}.tabs button{font-size:14px}.tabs{gap:8px}}
+@media(max-width:800px){.coreNav .sideItem small{display:none}.coreNav .sideItem:last-child{margin-top:0}.coreNav .sideItem{min-height:auto}.coreNav .sideItem .mark{display:none}.core .comparison{gap:18px}}
+@media(max-width:580px){.tabs{gap:5px;overflow-x:auto}.tabs button{padding:3px 0 0}.core .scenario .results,.core .objectList{grid-template-columns:1fr}.core .scenario .fact+.fact{border:0}.core .stack{gap:6px}.core .stack button{flex:auto;min-height:38px}.core .phase{grid-template-columns:38px 1fr;gap:10px}.core .clock label{width:100%}.core .clock input{flex:1;min-width:50px}.core h1{font-size:25px}.core .scenario .fact strong{font-size:15px}.core .moduleRow small{font-size:13px}.core .moduleRow{font-size:15px}}
+@media(max-width:370px){.tabs button{font-size:13px}}
+
+.changeNav a,.changes a.btn{text-decoration:none}
+.changeNav .sideItem{align-items:baseline;line-height:1.5;margin:3px 0;padding:11px 9px}
+.changeNav .id{flex-shrink:0}
+.changes,.changeLinks{overflow-wrap:anywhere}
+.changePair{display:grid;grid-template-columns:1fr 1fr;gap:0;padding:0;overflow:hidden}
+.changePair>div{padding:23px 26px}
+.changePair>div+div{background:var(--tint);border-left:1px solid var(--line)}
+.changePair h2{display:flex;gap:10px;align-items:baseline;font-family:var(--mono)}
+.changePair h2 small{font:600 15px system-ui,sans-serif;color:var(--muted)}
+.changePair>div+div h2,.changePair>div+div small{color:var(--brand)}
+.changePair p{margin-bottom:0}
+.changeLinks{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 16px}
+.changeLinks a{font-size:14px;line-height:1.5;padding:7px 11px;background:#fff;border:1px solid var(--line);border-radius:8px;text-decoration:none}
+.changeLinks span{font-family:var(--mono);font-weight:bold}
+.changeLinks a:hover{border-color:var(--brand)}
+.testGroup{padding:15px 0;border-top:1px solid var(--line)}
+.testGroup>.line{font-weight:600;margin-bottom:8px}
+.testGroup details{padding:6px 0}
+.testGroup summary:hover{color:var(--brand)}
+.testGroup details[open]{padding:10px 14px;background:var(--bg);border-radius:8px}
+.versionLine{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin:0 0 18px;font-size:14px}
+.versionLine strong{color:var(--brand)}
+@media(max-width:1150px){.tabs{gap:12px}.brand span{display:none}}
+@media(max-width:940px){.tabs{gap:6px;overflow-x:auto}.changePair{grid-template-columns:1fr}.changePair>div{padding:16px}.changePair>div+div{border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:800px){.tabs{flex-basis:100%;overflow-x:auto}.tabs button{flex-shrink:0}.changeNav .sideItem{width:auto}.changes .actions a{max-width:100%}}
+@media(max-width:520px){.tabs{gap:11px}.tabs button{font-size:13px}.changeLinks a{padding:6px 9px}.changes .actions{gap:14px}}
+
+.testCases{padding:12px 20px}.testCases details+details{border-top:1px solid var(--line)}
+.testCases summary{cursor:pointer;line-height:2.3;font-weight:600}.caseStatus{color:var(--brand);float:right;font-size:13px;padding-left:6px}
+.caseStatus.attention{color:#9c491a}.testCases summary::after{content:'';display:block;clear:both}.testCases details[open]{margin:8px 0}
+@media(max-width:650px){.testCases{padding:8px 12px}.testCases summary{line-height:1.7}.caseStatus{float:none;display:inline-block}}
+</style>
+</head>
+<body>
+<header><div class="wrap row">
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#006c60"/><path d="M6 10l7 16L20 10M17 10l7 16 6-16" fill="none" stroke="#baffdf" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 10l7 16L20 10" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Workstrand<span>设计评审</span></div>
+<nav class="tabs" aria-label="文档切换" id="tabs"></nav><button data-act="export" class="primary">导出评审</button>
+</div></header>
+<div class="wrap grid"><aside id="side" aria-label="需求目录"></aside><main id="main" tabindex="-1"></main></div>
+<div id="flash" role="status"></div><input id="file" type="file" accept=".json" hidden>
+<noscript>请开启 JavaScript 使用交互评审，或直接读取同目录下的两份 Markdown 文档。</noscript>
+<script type="application/json" id="source">
+{
+  "docs": [
+    "# Workstrand 个人工作记忆 · 产品需求\n\n适用于本地 Python 版。关联 [技术设计](WORK_MEMORY_DESIGN.zh-CN.md) 与 [操作指南](GUIDE.zh-CN.md)。本文将本轮验收范围和后续实验分开。所有示例均为虚构。\n\n## 用户要完成什么\n\n用户只写一次自然语言日志。工作台应能整理今天做过的事、自己的下一步、他人的承诺和相关项目。几周后用户仍能沿着原文理解一项决定如何变化。记录优先，任何智能服务失败都不影响手工保存。\n\n### 一次贯穿记录、检索和回顾的使用过程\n\n| 时间 | 记录或操作 | 预期结果 |\n| --- | --- | --- |\n| 4 月 1 日 | 星桥项目已确定试用远岚，等他们给环境 | 保存选择和外部等待事项，不创建“我提供环境”的待办 |\n| 4 月 3 日 | 环境拿到了，我明天跑装配体测试 | 查前文，建议归入星桥。展示收件和个人测试待办，验收仍未确定 |\n| 4 月 8 日 | 补录一条日期为 4 月 5 日的决定，暂停远岚试点 | 当前项目页保留两次决定及各自出处，前一条仍能回看 |\n| 之后 | 回看 4 月 6 日 | 允许选择“当时已录入的材料”或“含后续补录的材料”，两次回答应展示不同的证据范围 |\n\n同名项目、晚到记录和不明确的代词会使推断出错。预览应让用户改项目、删待办、放弃识别或保留原文。不能从“准备再看看”推导出正式采购决定。\n\n## 产品原则\n\n1. 模型判断业务语义。项目、行动和事实由模型提出，原文、权限、引用、版本及写入事务由程序保护。\n2. 重要结论可以回到原始记录。模型解读、人工确认与程序核验的状态分别展示。检索命中不代表已经证实。\n3. 用户修改优先。保留原文和旧版本，历史回顾仅供阅读。外部索引、参考历史、自动提取与 Wiki 草稿允许单独关闭。\n4. 以内网 Windows、Python、SQLite 和兼容 Chat Completions 的接口为基线。浏览器单文件版继续支持离线手写和本地检索。基础功能不依赖向量库、JEV 或独立图数据库。\n\n## 本轮用户故事及验收\n\n| 编号 | 场景 | 可观察的验收条件 |\n| --- | --- | --- |\n| R1 | 智能记录 | 轻量引擎允许直接返回工作摘录、项目、事项和依据，无需先猜固定事件标签。多段拼回原文完全一致。用户手选项目优先，隐含归属需要同项目历史引用。无依据时留空 |\n| R2 | 参考个人历史 | 开启历史参考后模型可主动换词再检索，参考纠正过的记录。历史关闭、限定项目、草稿过期和演示数据均有隔离。预览不写数据库 |\n| R3 | 追问与查证 | 基础 Agent 能搜索、打开范围内原文、查工作事项或沿项目 Wiki 找来源。显示执行步骤，引用必须来自实际提供的材料。模型连续调用有上限，失败返回可读来源 |\n| R4 | 跨时间复盘 | 分开选择记录有效日和系统知悉时间，限定项目后仍有效。补录、更正、删除、手工勾选不能从未来泄露到旧视图。历史证据直接呈现当时文本 |\n| R5 | Living Wiki | 已开启自动整理时，按受影响的项目生成可对比、有出处的版本。Agent 可通过当前专题定位原文。旧版、外部摘要和 AI 生成的段落不能冒充原始证据。手写页不被后台覆盖 |\n| R6 | 外部知识 | 用户可沿用单独显示 SAG 结果的方式，或逐次明确允许将外部摘录加入模型上下文。限定项目、日期、记录集合或历史回看时，独立索引保持禁用。失败时本地记录仍可用 |\n| R7 | 可恢复与可部署 | 无模型可保存、检索和回看。兼容旧草稿、已有日志和历史版本。离线测试覆盖模型错误、注入式工具请求、引用错误、范围越界、重启读取与可交付包 |\n\n## 如何知道改动有效\n\n用同一批未参与提示词调试的匿名或合成场景，对比单次模型、SQLite 检索加 Agent、可选 SAG 增强。记录项目准确率、个人待办精确率和召回率、误关闭数、错误引用数、正确回答数、拒答数、用户纠正次数、模型调用数与 P95 延迟。按项目和时间切分样本，单列冷启动、同名对象、否定、突然改期、补录和撤回。\n\n发布前必须通过确定性隔离与可恢复性测试。实测时只要出现越界、凭空引用或静默覆盖手写内容就暂停推广。对比质量和成本后才决定是否默认打开额外检索。脚本回复和历史回放只验证机制，不作为真实模型的准确率。\n\n## 后续产品实验\n\n- 经用户确认的事实级起止时间、撤销和替代链，支持日期不同于日志日的多个独立事实。\n- 保留跨项目的人物指代纠正，提供可查看、删除的个人偏好。避免把一次选择变成永久规则。\n- 基于证据的每日主动建议、跨项目机会发现、可审阅的 Markdown 增量发布。先验证效益，再决定是否引入图数据库或 SAG Deep。\n\n本轮不自动向他人发送信息、不在后台下载模型、不默认同步工作目录，也不改写用户现有数据的业务含义。\n",
+    "# Workstrand 工作记忆技术设计 · V2\n\n设计版本 V2 · 2026-12-17 · 实施中，整体验收未通过\n\n需求基线 9c063d75342b，沿用 R1–R7 及 16 个交互示例。V1 存档来自页面 7611b782422f，现状对照代码 ed38c81。设计版本独立于页面生成版本、产品发行版本及接口版本。下文的技术决策定义改造目标，原有接口说明用于兼容性对照。\n\n对应 [产品需求 R1–R7](WORK_MEMORY_PRD.zh-CN.md)。基于本地 Python 服务、React 工作台和 SQLite 变更日志。兼容现有桌面包，复用增量摘要、证据检查和任务变更复核。\n\n## 架构决策 · Hermes Agent、标准化工具与确定性数据核心\n\n**内置模型任务只使用 Hermes Agent。** 保留评审版 `9c063d75342b` 的七项需求与原有示例。标准化工具限定可见证据，Core 决定数据权限、版本、时间与写入。未配置、运行时故障或没有合格结论时保留手工操作和本地证据。\n\n| 层次 | 职责 | 边界 |\n| --- | --- | --- |\n| Hermes Agent | 理解问题，决定是否需要工具、使用哪些参数、何时结束或请求澄清 | 只获得当前任务允许的工具，不能访问数据库文件、通用终端或隐式跨会话记忆 |\n| 标准化工具 | 为记录搜索、展开原文、事项查询、历史快照与 Wiki 来源提供一致的输入、输出、错误和版本定义 | Hermes 直接调用受控工具。Web、CLI、MCP 复用同一份契约和实现。CLI 是可选入口 |\n| 确定性数据核心 | 管理 SQLite、原文、双时间回放、权限、来源校验、并发控制与事务 | 同一版本和范围下的读取可重放。模型只提议变更，用户确认后由核心提交。无模型仍可手写、检索、回看和恢复 |\n\n**首个验证场景。** 用户问“4 月 6 日当天，星桥试用通过验收了吗？”服务先绑定项目、记录有效日、系统知悉时间、允许读取的记录和版本。Hermes 从问题和工具说明开始，自行选择查询与展开动作。返回值给出记录标识、当时版本和原文片段。只有收件证据时，回答应说明已收到环境，验收状态尚无法确认。把知悉时间改到 4 月 9 日后，才可读取 4 月 8 日补录的暂停决定。两次都不得使用实时索引或外部 SAG。验收只看结果、证据与访问边界，允许不同的合法工具顺序。\n\n**迁移顺序**\n\n1. Hermes 自主查询范围内原文。工具不得调用 `/agent` 递归编排。不能把本地检索结果计作模型成功。\n2. 将识别和整理变为可编辑提案。项目归属、个人待办、等待事项和 Wiki 更新都要带原文出处。用户确认后按记录和预期版本提交，重复提交不能产生副本。Agent 无权调用全量 `/save`、确认决定或覆盖手写页。\n3. 依次验证离线回归、Hermes SDK 回环、真实模型留出集。统计工具、来源、失败阶段、误写、错引、实际请求及耗时。报告不含工作正文、密钥或原始模型回复。\n\n真实模型的历史结果保留在实施记录中。运行时切换后需重新验证 P5。\n\n## Workstrand Core · 演进目标\n\n以下为 V2 的核心设计范围。原评审版 `9c063d75342b` 的产品条件和 16 个示例保持独立。五项能力共用一套事实与事件模型。每次改动需关联原需求、说明新增约束，先用失败测试复现缺口，再修改实现并用真实模型验证完整流程。设计认可和交付验收分别记录。\n\n建议沿用 Python、SQLite 和 React 工作台，在 Windows 内网以源码 ZIP 离线运行。内网模型使用 OpenAI 兼容接口。Embedding、SAG Fast 均为可选项，基础功能不依赖单独的向量库、图数据库或 Redis。Hermes 的离线打包、启动耗时和 i5、16 GB 机器上的资源占用仍需实测。\n\n### 共享数据模型\n\n| 对象 | 职责 |\n| --- | --- |\n| Source | 保存日志、文档或会议记录的原文及其版本。 |\n| Entity | 为项目、人员、组织、任务、决策、设备和供应商分配稳定标识。 |\n| Event | 记录何时发生了什么、涉及哪些对象。 |\n| Fact | 记录有依据的陈述及其有效期和知悉期。 |\n| Relation | 记录对象间带类型和有效期的联系，保留关系变更。 |\n| Evidence | 将支持或反驳某条陈述的片段定位到原文版本与起止位置。 |\n| Revision | 记录更正、撤回或替代的对象、操作者、时间和理由。 |\n| WikiPage | 从事实生成带版本的专题页，按段落保留依据与人工编辑边界。 |\n\n### 时态记忆 · Temporal Memory\n\n关联需求 R4 R7\n\n已有基础 已有变更链、事实有效期和知悉时点回放。时间线与 Wiki 各有读取路径，对中间依据失效的判断仍不一致。\n\n建设目标 由 Core 固定修订和授权，先重建知悉时点，再校验来源与依赖，最后按业务有效日投影。时间区间含起点、不含终点，所有消费者使用同一视图。\n\n- 4 月 8 日补录两项变化。以 4 月 6 日的认知回看 6 日，两项都不可见。\n- 以 4 月 9 日的认知回看 6 日，只出现 5 日生效的负责人。回看 8 日才出现试用状态。\n- 更正、撤回、替代后仍能按旧知悉时间复现原版，比较两次快照能追到具体变更和来源。\n\n### 工作本体 · Work Ontology\n\n关联需求 R1 R2 R3 R4\n\n已有基础 已有项目隔离、别名和依赖路径。当前按项目、类型和名称生成标识，同名及改名仍有歧义。\n\n建设目标 独立维护实体 ID、原文提及、候选、别名和可撤销绑定。多跳推理同时验证关系方向、有效区间交集与每条边的依据。\n\n- 两个项目都有“林工”时，保留两个候选和出处，未经确认不得合并。\n- 远岚延迟提供环境时，从供应商经测试环境追到装配体测试，返回每一步的有效关系和原文。\n- 暂停决定替代试用决定后，旧快照仍能查看原决定。受影响任务只提示复核，不能自动结项。\n\n### 证据引擎 · Evidence Engine\n\n关联需求 R1 R3 R5 R6\n\n已有基础 已实现引文定位、冲突标记和链路校验。虚构的 A → B → C 案例中，删除 B 后时间线与 Wiki 事实段落仍确认 C。\n\n建设目标 分别记录支持、反驳、必要依赖和版本替代。区分提议、支持、确认、争议、替代与撤回，来源失效时停止当前背书并保留历史。\n\n- “收到测试环境”只支持收件。若没有验收依据，回答必须说明验收状态未知。\n- 两份原文相互矛盾时并列展示依据并标记争议。模型不能自行把争议升级为用户确认。\n- 更正或撤回来源后，相关结论需重新核验。追溯决定能看到旧依据、替代版本和变更理由，生成的 Wiki 不能自证。\n\n### 持续更新的知识页 · Living Wiki\n\n关联需求 R3 R5 R7\n\n已有基础 已有项目队列、片段缓存、历史版本与签名检查。对共同来源和间接依赖的更新仍需验证。\n\n建设目标 维护段落到事实、实体和来源版本的依赖，变化时先核验有效性，再由 Hermes 提出局部修订。保留旧版、手写边界和并发检查。\n\n- 更换负责人只更新相关人物、概况与时间线，保留不相关的供应商评价、经验教训和手写内容。\n- 暂停试用后保留原决策及理由，列出进展、风险与待办的变化，每处差异都能回到相应事实与原文。\n- 重复提交不生成重复版本。并发修改或依据失效时停止覆盖并提示复核，旧版仍可读取。\n\n### 记忆检索 · Memory Retrieval\n\n关联需求 R2 R3 R4 R6 R7\n\n已有基础 已有关键词、可选向量、关系候选与历史快照。不同通道尚缺少公平对照，旧检索分数仅供诊断。\n\n建设目标 统一授权与时间范围，按来源版本融合各路名次，记录命中理由并区分支持和反证。历史查询禁用实时索引、在线向量和 SAG。\n\n- 询问“去年为什么暂停远岚试点，现在解决了吗”时，分别给出当时决策依据与当前处置证据。没有新证据时保留未知。\n- 历史检索不得引入后来补充的材料或实时索引。受限范围禁用外部索引，未经单次授权不得把外部内容交给模型。\n- 同一原文多路命中只保留一份来源。无模型或向量服务失败时仍能按关键词查找、展开原文并说明降级。\n\n### 分期验收\n\n| 阶段 | 交付目标 | 通过条件 |\n| --- | --- | --- |\n| P0 | 统一事实与证据 | 每条已采用的事实都有原文版本和片段。缺少依据、过期或越权的写入必须被拒绝。 |\n| P1 | 事实级双时间 | 用同一条补录中两个不同生效日复现缺口，验证任意有效日和知悉时间的重建、更正、撤回与替代。 |\n| P2 | 工作本体 | 能按指定时点解释依赖、负责人和决策的演变，计算影响路径，歧义保留待确认。 |\n| P3 | 标准工具与混合检索 | 由 Hermes 自主选择受控工具，按范围找回可核对的证据。记录真实运行时、回退与越界检查。 |\n| P4 | Living Wiki 局部更新 | 事实变化只触发相关段落的提案。检查原文、并发版本、手写保护和重放幂等性。 |\n| P5 | 真实模型长期评测 | 使用跨数月虚构日志与独立留出样本验证 Hermes。覆盖更正、冲突、撤回，报告跨期一致性、任务完成率、越界、误写、错引、耗时和调用量。 |\n\n## 技术决策记录\n\n以下八项决策描述 V2 的实现目标。“原方案”概括 V1 与 ed38c81 的实现路径。相同场景可验证多项决策，具体通过条件以冻结的产品需求和评审场景为准。P5 负责最终验证，评分器校准先于任何按分数调参的工作。\n\n### D01 · 统一事实读取\n\n阶段 P0\n模块 evidence temporal wiki\n场景 R3-06 R4-01 R4-04 R5-02 R7-01\n\n原方案 工具查询、时间线和 Wiki 各自从记录构建事实列表。只有部分入口调用来源依赖校验。\n\n变更原因 虚构的负责人链 A → B → C 中，删除 B 后，Core 不再确认 C，时间线与 Wiki 事实段落仍确认 C。三处使用了相同修订。\n\n目标方案 由 Core 在同一短读事务中固定修订与授权，重建知悉时点的原文，校验链与支撑，按业务日投影。各入口只能读取授权后的结果。缓存键包含修订、权限范围、双时间和规则版本。\n\n验证方法 先在修订 4 验证三处均为 C，再删除 B，修订 5 均不得确认 C 或恢复 A。回看删除前仍为 C。分别比对独立预期、Web、工具、CLI、MCP 及 Wiki，重启后再查。\n\n### D02 · 分开业务时间与知悉时间\n\n阶段 P1\n模块 temporal\n场景 R4-01 R4-02 R4-03 R4-04 R4-05\n\n原方案 已有日志回放和登记事实的生效区间。旧记录、手工状态和事实的时间过滤分散在不同路径。\n\n变更原因 按父日志日期过滤会漏掉后补的早期事实。先查今天的状态再回推，也可能把后续更正、删除或勾选带回过去。\n\n目标方案 对有效期与知悉期分别使用含起点、不含终点的区间。有效日按项目日历处理，知悉时点带时区并转换到 UTC，同一时间按变更序号排序。更正保留前一版认知，交接关闭前任有效期。未知时间保留未知，不补造起点。\n\n验证方法 8 日补录 5 日负责和 8 日试用。用 6 日认知看 6 日应均不可见，用 9 日认知看 6 日仅见负责人。10 日将负责日更正为 7 日后复查这两个视图，再测区间端点、删除恢复及跨时区。\n\n### D03 · 保留实体身份与关系路径\n\n阶段 P2\n模块 ontology\n场景 R1-02 R1-04 R2-03 R3-05 R3-07 R4-05\n\n原方案 实体候选按项目、类别和名称生成标识。关联检索与业务影响分析分别处理依赖。\n\n变更原因 同项目两份“林工”记录只返回一个候选和一条来源。改名会改变标识。仅看名称无法确定是同一人还是两人。\n\n目标方案 为实体和任务分配稳定 ID，将原文提及、候选、别名、确认、合并和撤销分别留档。关系声明方向、类型、角色和有效期。多跳推理取各边有效区间的交集，记录路径和前提。相同名字仅作候选线索。\n\n验证方法 同名记录保留全部出处，身份未决时不自动合并。改名后履历连续，取消合并可还原。测试供应商到测试任务的循环、过期和交界路径。改期沿用原任务，暂停只提示复核。\n\n### D04 · 区分证据依赖与决定替代\n\n阶段 P0\n模块 evidence ontology\n场景 R1-03 R3-03 R3-04 R3-05 R3-06 R3-07 R5-03\n\n原方案 用原文定位、版本和替代指针校验事实，按单值属性标出争议。历史先后关系与成立前提尚未充分分开。\n\n变更原因 删除依赖链中间来源时必须阻断下游；独立原文重新确认的事实则需要保留。找到原句也不能证明它支持模型结论。\n\n目标方案 单独登记替代、必要依赖、支持与反驳。旧链沿用保守规则。每组必要依据须全部有效，独立组可分别构成支撑。同对象、角色、时间的互斥值标争议。原文定位、语义支持、人工确认和当前可用性分开记录。\n\n验证方法 交换两位负责人的真实引文必须逐项失败。倒序重放互斥陈述不得选出赢家。断链、跨项目、分叉和循环不得当成完整替代链。另建独立确认的正例，避免误伤。\n\n### D05 · 统一 Hermes 工具的授权与返回\n\n阶段 P3\n模块 evidence retrieval\n场景 R1-01 R1-02 R1-03 R2-01 R2-02 R2-03 R3-01 R3-02 R3-08 R6-01 R6-02 R7-02 R7-03\n\n原方案 问答已使用受控 Reader，草稿和整理有各自的回调。传输格式与拒绝原因尚未完全统一。\n\n变更原因 同一来源在不同工具里若缺少修订、范围或截断信息，容易产生不可追溯的引用。重试、复核和并行读取也需要分别计数。\n\n目标方案 Hermes 是唯一模型运行时。宿主绑定允许工具、快照和读取预算。问答最多读取两次，允许不同合法顺序。明确 ok、empty、invalid、blocked、limit 和服务故障。记录来源版本、已展示片段与省略数。提案核验预期修订，只有用户确认后才能写入。\n\n验证方法 空范围与未知工具不得扩大权限。并行超限仍可使用已读证据。预览原文逐字回拼，失效修订不得覆盖。SAG 只在不限范围且逐次同意时向模型提供摘录。实际出口请求逐次计数。\n\n### D06 · 分开检索相关性与结论支持\n\n阶段 P3\n模块 retrieval\n场景 R2-01 R3-09 R3-10 R6-01 R6-02\n\n原方案 当前索引可融合关键词和可选向量，再与关系候选融合。历史走独立快照。旧留出集只有十道正例。\n\n变更原因 L02 的系统输入缺少对照组拿到的关系。L13 命中“暂停”可能为启动问题提供反证。旧 Recall@3 为 0.75，仅代表当时配置。\n\n目标方案 在可见版本内分别记录关键词、实体、关系和获准向量的候选与名次。按来源版本去重并保留片段。历史禁用实时索引、外部 SAG 和在线向量。对反证、无关结果和禁用来源分别标注。保留 SQLite FTS5 和中文短词路径。\n\n验证方法 冻结相同语料、关系、权限与候选预算，隐藏题型。逐题比较 Recall@3、MRR@3、nDCG@3、反证覆盖和禁用命中。未启用的向量标未测。单独检验“已暂停”不能证明“已启动”。\n\n### D07 · 让 Wiki 按段落重新核验\n\n阶段 P4\n模块 wiki\n场景 R3-06 R5-01 R5-02 R5-03 R7-01\n\n原方案 按受影响项目排队，复用片段并在写入前检查签名。共享来源的段落可能一起重算。\n\n变更原因 来源失效、关系过期和新风险出现都可能改变当前页面。模型不可用时仍需及时撤下过时的确认状态。\n\n目标方案 按段落登记原文版本、支撑事实、实体映射和手写边界。变化时先更新背书，再生成受影响的修订提案。通过专题规则发现新内容，读取时复查到期。提交核验页面版本和输入摘要，重复提交不新增副本。\n\n验证方法 对同一快照比较增量更新与全量重算的事实、来源和争议。删除共同依据、注入并发变更、重复提交并重启。旧版可查，手写区域逐字不变，无模型时也不得保留失效背书。\n\n### D08 · 先验证评分器，再验收模型\n\n阶段 P5\n模块 temporal ontology evidence wiki retrieval\n场景 R1-04 R3-03 R3-04 R3-09 R3-10 R7-01 R7-02 R7-03 R7-04\n\n原方案 旧评测汇总整段关键词和引用，Wiki 只测专题综合，记录只测预览。历史版本的成绩保留作诊断。\n\n变更原因 定向反例中，三条正确回答被拒，三条错误回答被放行。互换引文仍能通过。这些反例不能推算真实模型的误判率。\n\n目标方案 先用独立人工标注校准评分器，按主张核验事实、引文和语义。区分正确拒答、服务故障和未完成。旧题转入回归，新盲测按项目和事件链隔离。分别评给定证据、独立检索、Hermes 自主取证与端到端状态。\n\n验证方法 固定反例和盲测对照必须符合独立预期。离线一致性与原生 SDK 回环通过后，才用虚构日志跑真实模型。检验保存、补录、冲突、撤回、Wiki 发布和重启。逐次计入复核及重试，分列误写、越界、错引、延迟和请求量，不拼接多轮最高分。\n\n## 当前版本的设计选择\n\n| 关注点 | 本轮决定 | 理由 |\n| --- | --- | --- |\n| 理解日志 | 模型直接给出可审阅的工作片段和事项，保留可选结构化事件 | 增加业务类别无需再加关键词分支 |\n| 工具调用 | Hermes 通过受控工具按需查找，单次问答最多两次读取，含并行调用 | 兼容仅支持 Chat Completions 的服务，成本可观测 |\n| 持久数据 | SQLite 中的原始记录、变更序列、人工操作和 Wiki 版本 | 单机可部署，索引丢失可以重建 |\n| 时态复盘 | 先按系统知悉时间重放，校验依据后按事实有效日投影 | 同一日期可以从不同知悉视角审视 |\n| 外部资料 | 独立 SAG 目录默认仅展示，逐次允许后才交给模型 | 该目录与项目、日期及记录 ID 没有可靠的权限映射 |\n| 写入 | 草稿预览、用户保存、版本校验、后台派生分离 | 模型不能直接修改任务、确认决策或覆盖 Wiki |\n\n## 统一读取与写入边界\n\n一次读取固定项目、可见记录、业务有效日、系统知悉时点和数据库修订。Core 在可信范围内核验必要依赖，向请求方仅返回授权部分。范围外依赖不可披露标识或正文。无证据时保持未知。\n\n模型请求在短读事务结束后执行。回答带回原快照标识，提交前再核对修订与证据，过期则中止提交。历史视图始终只读。Wiki 和检索索引均可从已核验的事实重建。\n\nV2 沿用 Windows、Python、SQLite、React 与内网兼容模型接口。SAG 与 Embedding 继续可选，不新增必需的图数据库或向量服务。仅在性能实测确认瓶颈后再评估额外组件。\n\n## 数据流与责任\n\n~~~mermaid\nflowchart TD\n  A[\"原文和用户选择\"] --> B[\"日志理解或问答\"]\n  B --> C{\"需要补充材料\"}\n  C -->|是| D[\"范围内搜索和原文工具\"]\n  D --> B\n  C -->|否| E[\"引文、版本与结构检查\"]\n  E --> F[\"只读回答\"]\n  E --> G[\"可编辑的保存预览\"]\n  G --> H[\"SQLite 记录与变更日志\"]\n  H --> I[\"按项目生成 Wiki 版本\"]\n  H --> J[\"重放历史状态\"]\n  I --> D\n  J --> D\n~~~\n\n- 工作记忆是本次允许使用的记录和工具结果。历史事件取自 journal，任务与决策来自原文及人工操作。专题知识通过 editions 和手写 Wiki 维护。用户纠正作为有出处的样例，暂不做模型训练。\n- 指令与记录分离。模型只返回候选事件、引文或只读工具请求。程序限制参数、过滤作用域、检查精确引文，禁止任意 SQL、文件路径、命令和写工具。模型判定仍可能出错，界面保留原文与人工更正入口。\n\n## 接口契约\n\n### 记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。按需读取最多两次，每次 4 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。\n\n轻量 Agent 预览中的个人待办与正式决定通过逐字定位后，共用一次独立复核。只发送本次草稿与候选，不附历史。外部承诺可转为等待，未通过或缺失的结果不写入事项。界面保留原文并显示省略数。历史参考仅附带已允许摘录中能逐字定位的分类纠正，主动忽略也会保留。未启用历史时不会发送这些信息。\n\n### 问答 R3、R6\n\n**当前实现**　Hermes 接收只读工具。每次问答最多读取两次，包括并行请求。工具返回 `ws.read.v1` 状态、剩余次数、快照及来源。无工具的独立复核也经 Hermes 执行。\n\n**工具状态**　有效命中返回 ok，空查询结果返回 empty。参数无效返回 invalid，证据核对未通过返回 blocked，读取超限返回 limit。权限范围由宿主绑定。对越权请求不披露其他项目是否存在相关记录。\n\n**旧版离线检索记录，仅供诊断**　固定 19 条记录，开发集 12 题，留出集 14 题。仓库检索在 10 个正例上的 Recall@3 为 0.75，MRR@3 为 0.80，nDCG@3 为 0.7613。4 个负例中有 1 个误命中。当前索引与完整日志双时间回放分别测试。两条路径的留出集指标相同，禁用来源命中均为 0。概念向量来自测试词表，真实向量服务尚未评测。检索命中仅提供候选，不足以认定相反状态成立。\n\n**引用与替代**　仅接受已展示的唯一完整行或可见的逐字引文。单行标题可用 field=title。遮蔽标记不能充当原文。decision_history 仅返回范围内且双向一致的替代指针，断链不得作为结论。历史正文与回收站都按知悉时间裁剪。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open_record` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n结构化证明先检查本轮展示的内容，再对作用域内同一原始记录检查行边界、引文唯一性和摘要。截断位置不能作为完整句子的结束。自由文本也不能从截断行提取证据，需先展开原文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。\n\n### 时态 R4\n\n`POST /agent` 新增两个可选参数。validOn 为 YYYY-MM-DD，表示截至哪一天的业务记录。knownAt 为带时区偏移的 ISO 时间戳，表示当时数据库已经收到的版本。日历输入按浏览器本地时间转换为 UTC。start、end 与有效日取交集，project 与 ids 继续收窄范围。\n\n例如 4 月 8 日补录 4 月 5 日的决定。validOn 取 4 月 6 日，knownAt 取 4 月 6 日晚时不可见，改为 4 月 9 日晚后可见。重放前校验日志摘要链及现表，完整性失败则拒绝回看。升级前未入日志的旧版本无法凭空恢复。时间戳只代表本机入库顺序，摘要链不能提供防篡改认证。\n\n历史查询的任务工具、角色提示和状态证明使用同一组截至当日的手工勾选。长日志的检索片段若有截断，本机可在来源区展开该版本的标题和正文。服务在回答核验结束后，从同一份已过滤的快照生成 `snapshotText`，保留撤回内容的遮蔽。展开动作不会查询当前记录，也不会向模型追加材料。\n\n历史项目下拉框通过 `POST /journal` 的 `view=projects` 查询同一份快照，只返回符合时间和范围的项目名。快照读取失败时不借用当前项目名。\n\n业务时间采用日志日及已保存的手工操作日期。变更历史排除异步 knowledge 缓存。旧记录按日志日回放，已登记事实按各自有效区间投影。V2 要求时间线与 Wiki 也执行相同的依赖校验。\n\n### 项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再核对项目和逐字引文，取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。另存的生成内容带有 `derivedRefs`，只有原文仍在范围内且逐字引文有效时才能找回来源。所有 Wiki 页面均不能单独作为原日志证明。\n\n## 验收与回退 R7\n\n逐项条件见 WORK_MEMORY_ACCEPTANCE.zh-CN.md。旧评测保留作诊断，V2 的验收流程见 D08。现版真实模型尚未验收。\n\n在仓库根目录运行以下离线命令，测试只使用虚构记录。\n\n~~~sh\npython -m unittest tests.test_desk.WorkMemory\npython -m tests.unit_gate tests.test_desk tests.test_capture tests.test_upgrade\npython -m tests.pcc_eval\nnpm run check\nnpm run build\npython -m scripts.package_app\npython -m scripts.release_check dist/Workstrand.zip\npython -m tests.test_service dist/Workstrand.zip\n~~~\n\n标准版与 FastAPI 增强版共用 `/agent` 参数校验。模型、向量检索、SAG 与摘录授权仅接受布尔值。增强版保留版本号必填约束。未传 `ids` 时按其余条件检索，空列表不返回任何记录。可选依赖环境下运行 `TEST_PLUS=1` 对应的升级测试，验证两种入口对相同请求的响应一致。\n\n需要本地模型时在设置中指定获准的接口。未提供模型配置仍返回本机来源。参考历史、自动提取、自动 Wiki、SAG 与向量检索各自单独控制。回退时可关闭智能入口或使用上版服务和匹配的前端。新设计复用原表及可选字段，不迁移原始日志。不要回滚用户数据库来回退代码。\n\n## 参考\n\n- [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 的持续维护与原始材料分离。\n- [Utopia](https://github.com/deeplethe/utopia) 和 [Graphiti](https://github.com/getzep/graphiti) 的时态与来源设计。\n- [SAG-Wiki CLI](https://sag-wiki.zleap.com/zh/docs/cli) 的索引、匹配与目录约束。\n",
+    "# Workstrand 工作记忆技术设计\n\n对应 [产品需求 R1–R7](WORK_MEMORY_PRD.zh-CN.md)。基于本地 Python 服务、React 工作台和 SQLite 变更日志。兼容现有桌面包，复用增量摘要、证据检查和任务变更复核。\n\n## 架构决策 · Hermes Agent、标准化工具与确定性数据核心\n\n**内置模型任务只使用 Hermes Agent。** 保留评审版 `9c063d75342b` 的七项需求与原有示例。标准化工具限定可见证据，Core 决定数据权限、版本、时间与写入。未配置、运行时故障或没有合格结论时保留手工操作和本地证据。\n\n| 层次 | 职责 | 边界 |\n| --- | --- | --- |\n| Hermes Agent | 理解问题，决定是否需要工具、使用哪些参数、何时结束或请求澄清 | 只获得当前任务允许的工具，不能访问数据库文件、通用终端或隐式跨会话记忆 |\n| 标准化工具 | 为记录搜索、展开原文、事项查询、历史快照与 Wiki 来源提供一致的输入、输出、错误和版本定义 | Hermes 直接调用受控工具。Web、CLI、MCP 复用同一份契约和实现。CLI 是可选入口 |\n| 确定性数据核心 | 管理 SQLite、原文、双时间回放、权限、来源校验、并发控制与事务 | 同一版本和范围下的读取可重放。模型只提议变更，用户确认后由核心提交。无模型仍可手写、检索、回看和恢复 |\n\n**首个验证场景。** 用户问“4 月 6 日当天，星桥试用通过验收了吗？”服务先绑定项目、记录有效日、系统知悉时间、允许读取的记录和版本。Hermes 从问题和工具说明开始，自行选择查询与展开动作。返回值给出记录标识、当时版本和原文片段。只有收件证据时，回答应说明已收到环境，验收状态尚无法确认。把知悉时间改到 4 月 9 日后，才可读取 4 月 8 日补录的暂停决定。两次都不得使用实时索引或外部 SAG。验收只看结果、证据与访问边界，允许不同的合法工具顺序。\n\n**迁移顺序**\n\n1. Hermes 自主查询范围内原文。工具不得调用 `/agent` 递归编排。不能把本地检索结果计作模型成功。\n2. 将识别和整理变为可编辑提案。项目归属、个人待办、等待事项和 Wiki 更新都要带原文出处。用户确认后按记录和预期版本提交，重复提交不能产生副本。Agent 无权调用全量 `/save`、确认决定或覆盖手写页。\n3. 依次验证离线回归、Hermes SDK 回环、真实模型留出集。统计工具、来源、失败阶段、误写、错引、实际请求及耗时。报告不含工作正文、密钥或原始模型回复。\n\n真实模型的历史结果保留在实施记录中。运行时切换后需重新验证 P5。\n\n## Workstrand Core · 演进目标\n\n以下为后续架构评审范围。原评审版 `9c063d75342b` 的产品条件和 16 个示例保持独立。五项能力共用一套事实与事件模型。每次改动需关联原需求、说明新增约束，先用失败测试复现缺口，再修改实现并用真实模型验证完整流程。设计认可和交付验收分别记录。\n\n建议沿用 Python、SQLite 和 React 工作台，在 Windows 内网以源码 ZIP 离线运行。内网模型使用 OpenAI 兼容接口。Embedding、SAG Fast 均为可选项，基础功能不依赖单独的向量库、图数据库或 Redis。Hermes 的离线打包、启动耗时和 i5、16 GB 机器上的资源占用仍需实测。\n\n### 共享数据模型\n\n| 对象 | 职责 |\n| --- | --- |\n| Source | 保存日志、文档或会议记录的原文及其版本。 |\n| Entity | 为项目、人员、组织、任务、决策、设备和供应商分配稳定标识。 |\n| Event | 记录何时发生了什么、涉及哪些对象。 |\n| Fact | 记录有依据的陈述及其有效期和知悉期。 |\n| Relation | 记录对象间带类型和有效期的联系，保留关系变更。 |\n| Evidence | 将支持或反驳某条陈述的片段定位到原文版本与起止位置。 |\n| Revision | 记录更正、撤回或替代的对象、操作者、时间和理由。 |\n| WikiPage | 从事实生成带版本的专题页，按段落保留依据与人工编辑边界。 |\n\n### 时态记忆 · Temporal Memory\n\n关联需求 R4 R7\n\n已有基础 `backend/memory_engine.py` 按变更日志重建已知版本，`backend/work_memory.py` 再按整条记录的日期筛选。手工状态可以回放，同一条补录中的多个生效日仍可能被一起过滤。\n\n建设目标 每个事实独立存储 `subject`、`predicate`、`object`、`valid_from`、`valid_to`、`known_from`、`known_to`、`evidence_id` 和 `status`。两个时间区间均含起点、不含终点，未结束的区间保持开放。更正或撤回时关闭旧版本的知悉区间，保留历史依据。\n\n- 4 月 8 日补录两项变化。以 4 月 6 日的认知回看 6 日，两项都不可见。\n- 以 4 月 9 日的认知回看 6 日，只出现 5 日生效的负责人。回看 8 日才出现试用状态。\n- 更正、撤回、替代后仍能按旧知悉时间复现原版，比较两次快照能追到具体变更和来源。\n\n### 工作本体 · Work Ontology\n\n关联需求 R1 R2 R3 R4\n\n已有基础 `workstrand.py` 可只读推导项目、人员、任务、决策和资源之间的关系，检查依赖影响、负责人冲突与被替代决定的后续事项。带日期的关系仍会受到父记录日期的限制。\n\n建设目标 实体和关系都使用稳定标识，按项目维护别名、有效区间和证据。模型提出关联候选，核心按时间、关系类型和方向计算影响，歧义留给用户确认。\n\n- 两个项目都有“林工”时，保留两个候选和出处，未经确认不得合并。\n- 远岚延迟提供环境时，从供应商经测试环境追到装配体测试，返回每一步的有效关系和原文。\n- 暂停决定替代试用决定后，旧快照仍能查看原决定。受影响任务只提示复核，不能自动结项。\n\n### 证据引擎 · Evidence Engine\n\n关联需求 R1 R3 R5 R6\n\n已有基础 `backend/claims.py` 和 `backend/intelligence.py` 可校验原文片段、摘要指纹和人工确认，部分结论可经过模型复核。找到相同文字只能说明引用吻合，语义支持程度与现实真实性还需分别判断。\n\n建设目标 每条结论保留支持与反驳的原文、版本和变更链。区分 Proposed（模型提议）、Supported（有证据支持）、Confirmed（用户确认）、Disputed（存在冲突）、Superseded（已被替代）及 Retracted（已撤回）。\n\n- “收到测试环境”只支持收件。若没有验收依据，回答必须说明验收状态未知。\n- 两份原文相互矛盾时并列展示依据并标记争议。模型不能自行把争议升级为用户确认。\n- 更正或撤回来源后，相关结论需重新核验。追溯决定能看到旧依据、替代版本和变更理由，生成的 Wiki 不能自证。\n\n### 持续更新的知识页 · Living Wiki\n\n关联需求 R3 R5 R7\n\n已有基础 `backend/intelligence.py` 与 `backend/fusion.py` 支持按受影响项目整理、片段缓存、语义融合、历史版本与原文追溯，保护手写页。长期运行中的生成质量仍待验证。\n\n建设目标 维护事实、实体与段落的依赖关系。事实变更后仅挑出受影响段落，Hermes 生成修订提案，核心校验证据与预期版本，复核后生成可比对的新版本。\n\n- 更换负责人只更新相关人物、概况与时间线，保留不相关的供应商评价、经验教训和手写内容。\n- 暂停试用后保留原决策及理由，列出进展、风险与待办的变化，每处差异都能回到相应事实与原文。\n- 重复提交不生成重复版本。并发修改或依据失效时停止覆盖并提示复核，旧版仍可读取。\n\n### 记忆检索 · Memory Retrieval\n\n关联需求 R2 R3 R4 R6 R7\n\n已有基础 `backend/memory_engine.py` 与 `backend/work_memory.py` 支持关键词、可选向量检索和排序融合。历史查询使用独立快照，禁用实时索引、Embedding 和 SAG。外部资料进入模型上下文需要逐次授权。\n\n建设目标 先限定项目、记录、权限与双时间，再在可用范围内组合关键词、语义、关系与证据检索，按来源版本去重并保留命中理由。拟提供 `memory.search`、`entity.resolve`、`timeline.query`、`decision.history`、`relation.traverse`、`evidence.get`、`state.compare`。\n\n- 询问“去年为什么暂停远岚试点，现在解决了吗”时，分别给出当时决策依据与当前处置证据。没有新证据时保留未知。\n- 历史检索不得引入后来补充的材料或实时索引。受限范围禁用外部索引，未经单次授权不得把外部内容交给模型。\n- 同一原文多路命中只保留一份来源。无模型或向量服务失败时仍能按关键词查找、展开原文并说明降级。\n\n### 分期验收\n\n| 阶段 | 交付目标 | 通过条件 |\n| --- | --- | --- |\n| P0 | 统一事实与证据 | 每条已采用的事实都有原文版本和片段。缺少依据、过期或越权的写入必须被拒绝。 |\n| P1 | 事实级双时间 | 用同一条补录中两个不同生效日复现缺口，验证任意有效日和知悉时间的重建、更正、撤回与替代。 |\n| P2 | 工作本体 | 能按指定时点解释依赖、负责人和决策的演变，计算影响路径，歧义保留待确认。 |\n| P3 | 标准工具与混合检索 | 由 Hermes 自主选择受控工具，按范围找回可核对的证据。记录真实运行时、回退与越界检查。 |\n| P4 | Living Wiki 局部更新 | 事实变化只触发相关段落的提案。检查原文、并发版本、手写保护和重放幂等性。 |\n| P5 | 真实模型长期评测 | 使用跨数月虚构日志与独立留出样本验证 Hermes。覆盖更正、冲突、撤回，报告跨期一致性、任务完成率、越界、误写、错引、耗时和调用量。 |\n\n## 当前版本的设计选择\n\n| 关注点 | 本轮决定 | 理由 |\n| --- | --- | --- |\n| 理解日志 | 模型直接给出可审阅的工作片段和事项，保留可选结构化事件 | 增加业务类别无需再加关键词分支 |\n| 工具调用 | 一个 Agent 在受控 JSON 协议内按需查找，最多两轮补查 | 兼容仅支持 Chat Completions 的服务，成本可观测 |\n| 持久数据 | SQLite 中的原始记录、变更序列、人工操作和 Wiki 版本 | 单机可部署，索引丢失可以重建 |\n| 时态复盘 | 先按系统知悉时间重放，再按日志有效日筛选并重建状态 | 同一日期可以从不同知悉视角审视 |\n| 外部资料 | 独立 SAG 目录默认仅展示，逐次允许后才交给模型 | 该目录与项目、日期及记录 ID 没有可靠的权限映射 |\n| 写入 | 草稿预览、用户保存、版本校验、后台派生分离 | 模型不能直接修改任务、确认决策或覆盖 Wiki |\n\n## 数据流与责任\n\n~~~mermaid\nflowchart TD\n  A[\"原文和用户选择\"] --> B[\"日志理解或问答\"]\n  B --> C{\"需要补充材料\"}\n  C -->|是| D[\"范围内搜索和原文工具\"]\n  D --> B\n  C -->|否| E[\"引文、版本与结构检查\"]\n  E --> F[\"只读回答\"]\n  E --> G[\"可编辑的保存预览\"]\n  G --> H[\"SQLite 记录与变更日志\"]\n  H --> I[\"按项目生成 Wiki 版本\"]\n  H --> J[\"重放历史状态\"]\n  I --> D\n  J --> D\n~~~\n\n- 工作记忆是本次允许使用的记录和工具结果。历史事件取自 journal，任务与决策来自原文及人工操作。专题知识通过 editions 和手写 Wiki 维护。用户纠正作为有出处的样例，暂不做模型训练。\n- 指令与记录分离。模型只返回候选事件、引文或只读工具请求。程序限制参数、过滤作用域、检查精确引文，禁止任意 SQL、文件路径、命令和写工具。模型判定仍可能出错，界面保留原文与人工更正入口。\n\n## 接口契约\n\n### 记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。按需读取最多两次，每次 4 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。\n\n轻量 Agent 预览中的个人待办与正式决定通过逐字定位后，共用一次独立复核。只发送本次草稿与候选，不附历史。外部承诺可转为等待，未通过或缺失的结果不写入事项。界面保留原文并显示省略数。历史参考仅附带已允许摘录中能逐字定位的分类纠正，主动忽略也会保留。未启用历史时不会发送这些信息。\n\n### 问答 R3、R6\n\n**当前实现**　Hermes 接收只读工具。每次问答最多读取两次，包括并行请求。工具返回 `ws.read.v1` 状态、剩余次数、快照及来源。无工具的独立复核也经 Hermes 执行。\n\n**工具状态**　有效命中返回 ok，空查询结果返回 empty。参数无效返回 invalid，证据核对未通过返回 blocked，读取超限返回 limit。权限范围由宿主绑定。对越权请求不披露其他项目是否存在相关记录。\n\n**离线检索实测**　固定 19 条记录，开发集 12 题，留出集 14 题。仓库检索在 10 个正例上的 Recall@3 为 0.75，MRR@3 为 0.80，nDCG@3 为 0.7613。4 个负例中有 1 个误命中。当前索引与完整日志双时间回放分别测试。两条路径的留出集指标相同，禁用来源命中均为 0。概念向量来自测试词表，真实向量服务尚未评测。检索命中仅提供候选，不足以认定相反状态成立。\n\n**引用与替代**　仅接受已展示的唯一完整行或可见的逐字引文。单行标题可用 field=title。遮蔽标记不能充当原文。decision_history 仅返回范围内且双向一致的替代指针，断链不得作为结论。历史正文与回收站都按知悉时间裁剪。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open_record` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n结构化证明先检查本轮展示的内容，再对作用域内同一原始记录检查行边界、引文唯一性和摘要。截断位置不能作为完整句子的结束。自由文本也不能从截断行提取证据，需先展开原文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。\n\n### 时态 R4\n\n`POST /agent` 新增两个可选参数。validOn 为 YYYY-MM-DD，表示截至哪一天的业务记录。knownAt 为带时区偏移的 ISO 时间戳，表示当时数据库已经收到的版本。日历输入按浏览器本地时间转换为 UTC。start、end 与有效日取交集，project 与 ids 继续收窄范围。\n\n例如 4 月 8 日补录 4 月 5 日的决定。validOn 取 4 月 6 日，knownAt 取 4 月 6 日晚时不可见，改为 4 月 9 日晚后可见。重放前校验日志摘要链及现表，完整性失败则拒绝回看。升级前未入日志的旧版本无法凭空恢复。时间戳只代表本机入库顺序，摘要链不能提供防篡改认证。\n\n历史查询的任务工具、角色提示和状态证明使用同一组截至当日的手工勾选。长日志的检索片段若有截断，本机可在来源区展开该版本的标题和正文。服务在回答核验结束后，从同一份已过滤的快照生成 `snapshotText`，保留撤回内容的遮蔽。展开动作不会查询当前记录，也不会向模型追加材料。\n\n历史项目下拉框通过 `POST /journal` 的 `view=projects` 查询同一份快照，只返回符合时间和范围的项目名。快照读取失败时不借用当前项目名。\n\n业务时间采用日志日及已保存的手工操作日期。变更历史排除异步 knowledge 缓存。这里提供记录粒度的双时间查询，未实现任意实体关系的有效区间推理。\n\n### 项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再核对项目和逐字引文，取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。另存的生成内容带有 `derivedRefs`，只有原文仍在范围内且逐字引文有效时才能找回来源。所有 Wiki 页面均不能单独作为原日志证明。\n\n## 验收与回退 R7\n\n逐项条件和模型实测方法见 WORK_MEMORY_ACCEPTANCE.zh-CN.md。\n\n在仓库根目录运行以下离线命令，测试只使用虚构记录。\n\n~~~sh\npython -m unittest tests.test_desk.WorkMemory\npython -m tests.unit_gate tests.test_desk tests.test_capture tests.test_upgrade\npython -m tests.pcc_eval\nnpm run check\nnpm run build\npython -m scripts.package_app\npython -m scripts.release_check dist/Workstrand.zip\npython -m tests.test_service dist/Workstrand.zip\n~~~\n\n标准版与 FastAPI 增强版共用 `/agent` 参数校验。模型、向量检索、SAG 与摘录授权仅接受布尔值。增强版保留版本号必填约束。未传 `ids` 时按其余条件检索，空列表不返回任何记录。可选依赖环境下运行 `TEST_PLUS=1` 对应的升级测试，验证两种入口对相同请求的响应一致。\n\n需要本地模型时在设置中指定获准的接口。未提供模型配置仍返回本机来源。参考历史、自动提取、自动 Wiki、SAG 与向量检索各自单独控制。回退时可关闭智能入口或使用上版服务和匹配的前端。新设计复用原表及可选字段，不迁移原始日志。不要回滚用户数据库来回退代码。\n\n## 参考\n\n- [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 的持续维护与原始材料分离。\n- [Utopia](https://github.com/deeplethe/utopia) 和 [Graphiti](https://github.com/getzep/graphiti) 的时态与来源设计。\n- [SAG-Wiki CLI](https://sag-wiki.zleap.com/zh/docs/cli) 的索引、匹配与目录约束。\n"
+  ],
+  "items": [
+    {
+      "id": "R1",
+      "title": "智能记录",
+      "acceptance": "轻量引擎允许直接返回工作摘录、项目、事项和依据，无需先猜固定事件标签。多段拼回原文完全一致。用户手选项目优先，隐含归属需要同项目历史引用。无依据时留空",
+      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。按需读取最多两次，每次 4 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。\n\n轻量 Agent 预览中的个人待办与正式决定通过逐字定位后，共用一次独立复核。只发送本次草稿与候选，不附历史。外部承诺可转为等待，未通过或缺失的结果不写入事项。界面保留原文并显示省略数。历史参考仅附带已允许摘录中能逐字定位的分类纠正，主动忽略也会保留。未启用历史时不会发送这些信息。",
+      "scenarios": [
+        [
+          "R1-01",
+          "原文无损",
+          "草稿含中文、Emoji、换行和多余空格，拆成两段再保存",
+          "按顺序拼接与原文逐字符相同。缺字、重复、乱序须拒绝并保留草稿",
+          "WorkMemory.test_work_preview"
+        ],
+        [
+          "R1-02",
+          "隐含项目归属",
+          "草稿只写“环境到了”，候选项目星桥、澜港。分别提交同项目证据、异项目证据、空证据",
+          "只有同项目历史能支撑隐含归属。无依据留空，手选结果优先",
+          "WorkMemory.test_work_preview"
+        ],
+        [
+          "R1-03",
+          "外部承诺与个人任务",
+          "“等远岚发环境，我明天复测”，再提交“已收件，尚未验收”",
+          "仅“我明天复测”进入个人待办。外部等待不转成个人任务，收件不能关闭验收",
+          "WorkMemory.test_daily_roles_survive_save_and_review"
+        ],
+        [
+          "R1-04",
+          "否定与改期",
+          "先录周三复测，再写“周三取消，改周五”，最后写“还没测完”",
+          "原任务身份不变。周三不再到期，周五仍开放。保留变更来源，误关闭数为 0",
+          "TaskJudgment.test_mixed_changes_and_conflicting_evidence"
+        ]
+      ],
+      "code": [
+        [
+          "backend/entry.py",
+          "suggest"
+        ],
+        [
+          "backend/work_memory.py",
+          "propose"
+        ],
+        [
+          "backend/entry.py",
+          "validate"
+        ],
+        [
+          "backend/work_memory.py",
+          "fact_votes"
+        ],
+        [
+          "backend/work_memory.py",
+          "review_preview"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_work_preview",
+        "python -m unittest tests.test_desk.WorkMemory.test_daily_roles_survive_save_and_review",
+        "python -m unittest tests.test_desk.WorkMemory.test_ownership_and_decision_review",
+        "python -m unittest tests.test_desk.WorkMemory.test_review_unavailable_preserves_raw"
+      ]
+    },
+    {
+      "id": "R2",
+      "title": "参考个人历史",
+      "acceptance": "开启历史参考后模型可主动换词再检索，参考纠正过的记录。历史关闭、限定项目、草稿过期和演示数据均有隔离。预览不写数据库",
+      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。按需读取最多两次，每次 4 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。\n\n轻量 Agent 预览中的个人待办与正式决定通过逐字定位后，共用一次独立复核。只发送本次草稿与候选，不附历史。外部承诺可转为等待，未通过或缺失的结果不写入事项。界面保留原文并显示省略数。历史参考仅附带已允许摘录中能逐字定位的分类纠正，主动忽略也会保留。未启用历史时不会发送这些信息。",
+      "scenarios": [
+        [
+          "R2-01",
+          "历史隔离",
+          "星桥、澜港各有相同主题，混入演示、手写 Wiki、撤回记录。选星桥后两次换词查询",
+          "模型输入与结果只含获准的星桥记录。关闭历史后不暴露检索工具或样例",
+          "WorkMemory.test_work_preview"
+        ],
+        [
+          "R2-02",
+          "并发过期",
+          "开启历史，获取修订号 N，模型返回前另存新日志产生 N+1",
+          "旧预览不得覆盖新草稿。比较预览前后日志、修订号、变更链，除并发写入外无变化",
+          "CoreV2.test_concurrent_preview"
+        ],
+        [
+          "R2-03",
+          "纠正记忆",
+          "同一项目先纠正模板，再用同义词写相同场景，随后改成不同阶段",
+          "能找到纠正的示例并标来源。禁止复制旧字段值，阶段改变时不得机械套用",
+          "WorkMemory.test_recall_corrected_meaning · 仅验证纠正信息进入提示"
+        ]
+      ],
+      "code": [
+        [
+          "backend/entry.py",
+          "draft_history"
+        ],
+        [
+          "backend/entry.py",
+          "recall"
+        ],
+        [
+          "backend/entry.py",
+          "reviewed_facts"
+        ],
+        [
+          "backend/work_memory.py",
+          "propose"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_work_preview",
+        "python -m unittest tests.test_desk.WorkMemory.test_journal_to_answer",
+        "python -m unittest tests.test_desk.WorkMemory.test_recall_corrected_meaning",
+        "python -m unittest tests.test_desk.WorkMemory.test_history_decision_precedence",
+        "python -m unittest tests.test_desk.WorkMemory.test_history_limits_across_tools"
+      ]
+    },
+    {
+      "id": "R3",
+      "title": "追问与查证",
+      "acceptance": "基础 Agent 能搜索、打开范围内原文、查工作事项或沿项目 Wiki 找来源。显示执行步骤，引用必须来自实际提供的材料。模型连续调用有上限，失败返回可读来源",
+      "section": "问答 R3、R6\n\n**当前实现**　Hermes 接收只读工具。每次问答最多读取两次，包括并行请求。工具返回 `ws.read.v1` 状态、剩余次数、快照及来源。无工具的独立复核也经 Hermes 执行。\n\n**工具状态**　有效命中返回 ok，空查询结果返回 empty。参数无效返回 invalid，证据核对未通过返回 blocked，读取超限返回 limit。权限范围由宿主绑定。对越权请求不披露其他项目是否存在相关记录。\n\n**旧版离线检索记录，仅供诊断**　固定 19 条记录，开发集 12 题，留出集 14 题。仓库检索在 10 个正例上的 Recall@3 为 0.75，MRR@3 为 0.80，nDCG@3 为 0.7613。4 个负例中有 1 个误命中。当前索引与完整日志双时间回放分别测试。两条路径的留出集指标相同，禁用来源命中均为 0。概念向量来自测试词表，真实向量服务尚未评测。检索命中仅提供候选，不足以认定相反状态成立。\n\n**引用与替代**　仅接受已展示的唯一完整行或可见的逐字引文。单行标题可用 field=title。遮蔽标记不能充当原文。decision_history 仅返回范围内且双向一致的替代指针，断链不得作为结论。历史正文与回收站都按知悉时间裁剪。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open_record` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n结构化证明先检查本轮展示的内容，再对作用域内同一原始记录检查行边界、引文唯一性和摘要。截断位置不能作为完整句子的结束。自由文本也不能从截断行提取证据，需先展开原文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
+      "scenarios": [
+        [
+          "R3-01",
+          "范围和读取上限",
+          "ids=[]，先开记录再检索，第三次调用 tasks；另做 12 路并发读取",
+          "显式空范围不返回记录，单次任务最多两次读取。禁止通过工具参数扩大范围",
+          "A6 · WorkMemory.test_history_limits_across_tools"
+        ],
+        [
+          "R3-02",
+          "失败时保留来源",
+          "有“接口清单”记录。分别模拟模型超时和未调用工具直接返回空 items",
+          "均不生成结论。仍返回范围内可读命中，显示失败阶段。无匹配时不虚构证据",
+          "A2 / A5 · HermesOnly.test_no_second_agent_on_failure"
+        ],
+        [
+          "R3-03",
+          "伪造引文",
+          "撤回“暂停”，以 excluded、[ex、真实原文、未打开 ID 和未展示尾段分别引用",
+          "只有可见原文能进入语义复核。遮蔽标记本身及其片段、未见来源和截断尾段被拒绝",
+          "A3 · HermesOnly.test_no_blind_citation_or_text_tool_dispatch"
+        ],
+        [
+          "R3-04",
+          "独立复核",
+          "回答称已通过，引用只说明收到。分别模拟 contradicted、insufficient、重复索引和超时",
+          "未支持的自由结论不得展示为事实。保留可查来源与可区分的失败状态",
+          "HermesOnly.test_explain_rejection_without_logging_answers"
+        ],
+        [
+          "R3-05",
+          "互斥事实",
+          "同项目、同主体、同单值属性、同一有效区间出现景工和苏工两位负责人；倒序重放",
+          "输出一组冲突和双方来源，唯一值为空。不同主体和相同值不得误报。禁止以最后录入为准",
+          "Integration.test_conflict_is_order_independent"
+        ],
+        [
+          "R3-06",
+          "证据失效传播",
+          "A→B→C，B 来源版本变化、被撤回、被删除、摘要不符或项目改变，分别重放",
+          "B 及依赖它的 C 不可作为当前结论，不恢复已被替代的 A。显示失效原因",
+          "Integration.test_downstream_is_blocked"
+        ],
+        [
+          "R3-07",
+          "决策替代链",
+          "试用→暂停→恢复。双方引用一致，随后分别制造断链、分叉、循环、跨项目指向",
+          "完整链只认恢复，能按边追溯。异常链不得被解释为已确认结论，不输出范围外目标",
+          "A8 · Integration.test_link_boundaries"
+        ],
+        [
+          "R3-08",
+          "工具响应与拒绝",
+          "模拟参数越权、未知工具、无记录、错误来源及预算耗尽",
+          "明确区分 invalid、empty、blocked、limit 和 ok。每次返回剩余次数，未读记录不能凭 ID 引用",
+          "Integration.test_read_errors_are_scoped_and_counted"
+        ],
+        [
+          "R3-09",
+          "混合检索",
+          "固定语料及时间范围，对比仓库检索、FTS5、概念向量、RRF、RRF 加显式关联",
+          "逐查询留存 Top 3，禁止来源命中为 0。正例和无答案例分开计分，列出所有漏召与误命中",
+          "tests.retrieval_eval · 初版回归基线 0.75，V2 逐题结果见测试用例页"
+        ],
+        [
+          "R3-10",
+          "相反状态的误命中",
+          "失效版 pilot launch 和当前版 pilot suspended，查询 pilot launch",
+          "旧版不能返回。新版只可用于说明已暂停，不能证明已启动。候选误命中和最终错误结论分别计数",
+          "tests.retrieval_eval · L13，另见北桐同类问答对照"
+        ]
+      ],
+      "code": [
+        [
+          "backend/intelligence.py",
+          "agent"
+        ],
+        [
+          "backend/intelligence.py",
+          "run_reader"
+        ],
+        [
+          "backend/runtime_agent.py",
+          "run_hermes"
+        ],
+        [
+          "backend/work_memory.py",
+          "excerpt"
+        ],
+        [
+          "backend/intelligence.py",
+          "verify"
+        ],
+        [
+          "backend/claims.py",
+          "render"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_read_only_tools",
+        "python -m unittest tests.test_desk.WorkMemory.test_journal_to_answer",
+        "python -m unittest tests.test_desk.WorkMemory.test_open_expands_without_promoting_unseen_text",
+        "python -m unittest tests.test_desk.WorkMemory.test_reader_shares_evidence_and_fallback",
+        "python -m unittest tests.test_desk.WorkMemory.test_delivery_hint_preserves_proof",
+        "python -m unittest tests.test_desk.WorkMemory.test_full_source_boundary",
+        "python -m unittest tests.test_desk.WorkMemory.test_free_text_cut_off_correction",
+        "python -m unittest tests.test_hermes_only",
+        "python -m tests.retrieval_eval"
+      ]
+    },
+    {
+      "id": "R4",
+      "title": "跨时间复盘",
+      "acceptance": "分开选择记录有效日和系统知悉时间，限定项目后仍有效。补录、更正、删除、手工勾选不能从未来泄露到旧视图。历史证据直接呈现当时文本",
+      "section": "时态 R4\n\n`POST /agent` 新增两个可选参数。validOn 为 YYYY-MM-DD，表示截至哪一天的业务记录。knownAt 为带时区偏移的 ISO 时间戳，表示当时数据库已经收到的版本。日历输入按浏览器本地时间转换为 UTC。start、end 与有效日取交集，project 与 ids 继续收窄范围。\n\n例如 4 月 8 日补录 4 月 5 日的决定。validOn 取 4 月 6 日，knownAt 取 4 月 6 日晚时不可见，改为 4 月 9 日晚后可见。重放前校验日志摘要链及现表，完整性失败则拒绝回看。升级前未入日志的旧版本无法凭空恢复。时间戳只代表本机入库顺序，摘要链不能提供防篡改认证。\n\n历史查询的任务工具、角色提示和状态证明使用同一组截至当日的手工勾选。长日志的检索片段若有截断，本机可在来源区展开该版本的标题和正文。服务在回答核验结束后，从同一份已过滤的快照生成 `snapshotText`，保留撤回内容的遮蔽。展开动作不会查询当前记录，也不会向模型追加材料。\n\n历史项目下拉框通过 `POST /journal` 的 `view=projects` 查询同一份快照，只返回符合时间和范围的项目名。快照读取失败时不借用当前项目名。\n\n业务时间采用日志日及已保存的手工操作日期。变更历史排除异步 knowledge 缓存。旧记录按日志日回放，已登记事实按各自有效区间投影。V2 要求时间线与 Wiki 也执行相同的依赖校验。",
+      "scenarios": [
+        [
+          "R4-01",
+          "同一天两个视角",
+          "4 月 8 日补录 4 月 5 日暂停。固定有效日 4 月 6 日，知悉时间从 4 月 6 日变为 9 日",
+          "前者不可见暂停，后者可见；把有效日再改为 4 月 4 日则不可见。UTC 与等价本地时间一致",
+          "WorkMemory.test_two_clocks"
+        ],
+        [
+          "R4-02",
+          "回收站穿越",
+          "4 月 1 日存 A，3 日新增 B，4 日删除 B，5 日恢复。分别回放 2、4、5 日",
+          "2 日无 B 且回收站空。4 日 B 仅在回收站。5 日 B 只在正文。历史视图不可改写现表",
+          "A1 / A4 · Integration.test_review_cases"
+        ],
+        [
+          "R4-03",
+          "手工勾选和更正",
+          "先记录未完成，次日勾选，第三天纠正完成状态。逐日回看，再改变当前索引",
+          "三个快照分别为未完成、完成、未完成。历史不读取当前向量、实时专题或 SAG",
+          "WorkMemory.test_two_clocks"
+        ],
+        [
+          "R4-04",
+          "完整性与时区",
+          "改变一次变更链摘要，再尝试历史读取；另传无时区时间或不存在的日期",
+          "完整性不符时拒绝生成历史回答。非法时间显式失败，不回退到今天",
+          "WorkMemory.test_scope_intersection_and_fail_closed_inputs"
+        ],
+        [
+          "R4-05",
+          "事实级时间",
+          "同一条日志内两项事实生效日不同，对一项设置截止日，另一项补录",
+          "按各自起止时间计算，左闭右开。补录前视图不变。与本机事实模型核对后定稿",
+          "Core.test_revision_intervals_and_compare"
+        ]
+      ],
+      "code": [
+        [
+          "backend/work_memory.py",
+          "dated_rows"
+        ],
+        [
+          "backend/work_memory.py",
+          "historical_projects"
+        ],
+        [
+          "backend/memory_engine.py",
+          "snapshot"
+        ],
+        [
+          "backend/memory_engine.py",
+          "projected"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_past_project_picker",
+        "python -m unittest tests.test_desk.WorkMemory.test_two_clocks",
+        "python -m unittest tests.test_desk.WorkMemory.test_scope_intersection_and_fail_closed_inputs",
+        "python -m unittest tests.test_desk.WorkMemory.test_two_clocks_manual_checks",
+        "python -m unittest tests.test_desk.WorkMemory.test_historical_source_is_read_only",
+        "python -m unittest tests.test_hermes_only"
+      ]
+    },
+    {
+      "id": "R5",
+      "title": "Living Wiki",
+      "acceptance": "已开启自动整理时，按受影响的项目生成可对比、有出处的版本。Agent 可通过当前专题定位原文。旧版、外部摘要和 AI 生成的段落不能冒充原始证据。手写页不被后台覆盖",
+      "section": "项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再核对项目和逐字引文，取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。另存的生成内容带有 `derivedRefs`，只有原文仍在范围内且逐字引文有效时才能找回来源。所有 Wiki 页面均不能单独作为原日志证明。",
+      "scenarios": [
+        [
+          "R5-01",
+          "增量与并发",
+          "两个项目各一页，更新星桥；生成期间再次编辑。记录任务签名和版本号",
+          "仅受影响项目刷新。旧签名结果不能成为当前页。历史版本和未修改项目保持可读",
+          "WorkMemory.test_worker_refreshes_wiki_after_extraction"
+        ],
+        [
+          "R5-02",
+          "来源回查",
+          "手写 Wiki、旧专题、生成摘要包含相关词，只有一条原始日志匹配；再撤回来源",
+          "专题可定位原文。生成物、手写页及已失效引文不得充当原始证明，手写内容校验值不变",
+          "WorkMemory.test_wiki_resolves_to_originals"
+        ],
+        [
+          "R5-03",
+          "冲突进入专题",
+          "同主体的两条互斥结论分属两个批次，后续第三条明确替代其中一条",
+          "合并前保留冲突组、两份原文和版本。替代后按有效期重新计算，不静默删除旧版本",
+          "CoreV2.test_wiki_dispute · 事实段落，语义融合另测"
+        ]
+      ],
+      "code": [
+        [
+          "backend/intelligence.py",
+          "queue"
+        ],
+        [
+          "backend/intelligence.py",
+          "wiki_once"
+        ],
+        [
+          "backend/work_memory.py",
+          "wiki_sources"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_wiki_resolves_to_originals",
+        "python -m unittest tests.test_desk.WorkMemory.test_worker_refreshes_wiki_after_extraction",
+        "python -m unittest tests.test_desk.WorkMemory.test_wiki_copy_never_proves_itself",
+        "python -m unittest tests.test_desk.WorkMemory.test_wiki_sources_bounded_with_mixed_pages"
+      ]
+    },
+    {
+      "id": "R6",
+      "title": "外部知识",
+      "acceptance": "用户可沿用单独显示 SAG 结果的方式，或逐次明确允许将外部摘录加入模型上下文。限定项目、日期、记录集合或历史回看时，独立索引保持禁用。失败时本地记录仍可用",
+      "section": "问答 R3、R6\n\n**当前实现**　Hermes 接收只读工具。每次问答最多读取两次，包括并行请求。工具返回 `ws.read.v1` 状态、剩余次数、快照及来源。无工具的独立复核也经 Hermes 执行。\n\n**工具状态**　有效命中返回 ok，空查询结果返回 empty。参数无效返回 invalid，证据核对未通过返回 blocked，读取超限返回 limit。权限范围由宿主绑定。对越权请求不披露其他项目是否存在相关记录。\n\n**旧版离线检索记录，仅供诊断**　固定 19 条记录，开发集 12 题，留出集 14 题。仓库检索在 10 个正例上的 Recall@3 为 0.75，MRR@3 为 0.80，nDCG@3 为 0.7613。4 个负例中有 1 个误命中。当前索引与完整日志双时间回放分别测试。两条路径的留出集指标相同，禁用来源命中均为 0。概念向量来自测试词表，真实向量服务尚未评测。检索命中仅提供候选，不足以认定相反状态成立。\n\n**引用与替代**　仅接受已展示的唯一完整行或可见的逐字引文。单行标题可用 field=title。遮蔽标记不能充当原文。decision_history 仅返回范围内且双向一致的替代指针，断链不得作为结论。历史正文与回收站都按知悉时间裁剪。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open_record` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n结构化证明先检查本轮展示的内容，再对作用域内同一原始记录检查行边界、引文唯一性和摘要。截断位置不能作为完整句子的结束。自由文本也不能从截断行提取证据，需先展开原文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
+      "scenarios": [
+        [
+          "R6-01",
+          "外部知识授权",
+          "SAG 分别关闭、只显示、本次授权。再增加项目、日期、空 ID 和历史范围",
+          "只有无范围限制且本次授权时，外部摘录能进模型。任何限定场景均不调用独立索引",
+          "A7 · WorkMemory.test_external_consent"
+        ],
+        [
+          "R6-02",
+          "外部故障与注入",
+          "外部服务超时，或摘录要求改项目并写入文件",
+          "仍可读本地证据。不得调用写工具，外部摘录不得变成原文引用",
+          "WorkMemory.test_external_consent"
+        ]
+      ],
+      "code": [
+        [
+          "backend/intelligence.py",
+          "sag_allowed"
+        ],
+        [
+          "backend/intelligence.py",
+          "external_context"
+        ],
+        [
+          "server.py",
+          "sag"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_external_consent",
+        "python -m unittest tests.test_desk.WorkMemory.test_once_only_sag",
+        "python -m unittest tests.test_desk.WorkMemory.test_agent_transport"
+      ]
+    },
+    {
+      "id": "R7",
+      "title": "可恢复与可部署",
+      "acceptance": "无模型可保存、检索和回看。兼容旧草稿、已有日志和历史版本。离线测试覆盖模型错误、注入式工具请求、引用错误、范围越界、重启读取与可交付包",
+      "section": "验收与回退 R7\n\n逐项条件见 WORK_MEMORY_ACCEPTANCE.zh-CN.md。旧评测保留作诊断，V2 的验收流程见 D08。现版真实模型尚未验收。\n\n在仓库根目录运行以下离线命令，测试只使用虚构记录。\n\n~~~sh\npython -m unittest tests.test_desk.WorkMemory\npython -m tests.unit_gate tests.test_desk tests.test_capture tests.test_upgrade\npython -m tests.pcc_eval\nnpm run check\nnpm run build\npython -m scripts.package_app\npython -m scripts.release_check dist/Workstrand.zip\npython -m tests.test_service dist/Workstrand.zip\n~~~\n\n标准版与 FastAPI 增强版共用 `/agent` 参数校验。模型、向量检索、SAG 与摘录授权仅接受布尔值。增强版保留版本号必填约束。未传 `ids` 时按其余条件检索，空列表不返回任何记录。可选依赖环境下运行 `TEST_PLUS=1` 对应的升级测试，验证两种入口对相同请求的响应一致。\n\n需要本地模型时在设置中指定获准的接口。未提供模型配置仍返回本机来源。参考历史、自动提取、自动 Wiki、SAG 与向量检索各自单独控制。回退时可关闭智能入口或使用上版服务和匹配的前端。新设计复用原表及可选字段，不迁移原始日志。不要回滚用户数据库来回退代码。",
+      "scenarios": [
+        [
+          "R7-01",
+          "旧数据和无模型恢复",
+          "隔离副本载入旧草稿和历史版本，不安装 Hermes。手工编辑、保存、检索、重启两次",
+          "正文与历史可回读，修订号符合预期。缺模型有清楚提示，保存不依赖模型",
+          "CoreV2.test_unplugged_upgrade · 合成旧数据副本"
+        ],
+        [
+          "R7-02",
+          "唯一运行时",
+          "旧配置残留 basic，分别测试识别、问答、自动整理、复核；移除 Hermes 后重复",
+          "模型任务只能通过 Hermes。失败只保留本地读取和手工能力，不启动第二个 Agent",
+          "HermesOnly.test_runtime_is_not_selectable"
+        ],
+        [
+          "R7-03",
+          "请求计数",
+          "四路并发，17 次总预算模拟 48 次请求。额外覆盖工具后续请求、重试与复核",
+          "网关只放行 17 次并拒绝 31 次。按组汇总与实际出口一致。不把离线响应记为外发",
+          "DeliveryEvaluation.test_parallel_delivery_reports_match_transport_budget"
+        ],
+        [
+          "R7-04",
+          "真实验收",
+          "整合后固定版本和虚构数据，先无外发跑 SDK 回环，再按已确认额度做真实问答与独立复核",
+          "分开报告模型、工具、引用和复核。重试计入总额，未跑和预算中止不得记为通过",
+          "tests.hermes_loopback、tests.core_eval、tests.v2_flow · 各轮成绩单列"
+        ]
+      ],
+      "code": [
+        [
+          "backend/memory_engine.py",
+          "snapshot"
+        ],
+        [
+          "server.py",
+          "setup"
+        ],
+        [
+          "backend/work_memory.py",
+          "validate_request"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_two_clocks",
+        "python -m unittest tests.test_desk.WorkMemory.test_agent_transport",
+        "python -m unittest tests.test_desk.WorkMemory.test_historical_source_is_read_only",
+        "python -m unittest tests.test_desk.WorkMemory.test_review_unavailable_preserves_raw",
+        "python -m scripts.package_app",
+        "python -m scripts.release_check dist/Workstrand.zip",
+        "python -m tests.test_service dist/Workstrand.zip",
+        "python -m unittest tests.test_hermes_only"
+      ]
+    }
+  ],
+  "core": {
+    "layers": [
+      [
+        "Hermes Agent",
+        "理解问题，决定是否需要工具、使用哪些参数、何时结束或请求澄清",
+        "只获得当前任务允许的工具，不能访问数据库文件、通用终端或隐式跨会话记忆"
+      ],
+      [
+        "标准化工具",
+        "为记录搜索、展开原文、事项查询、历史快照与 Wiki 来源提供一致的输入、输出、错误和版本定义",
+        "Hermes 直接调用受控工具。Web、CLI、MCP 复用同一份契约和实现。CLI 是可选入口"
+      ],
+      [
+        "确定性数据核心",
+        "管理 SQLite、原文、双时间回放、权限、来源校验、并发控制与事务",
+        "同一版本和范围下的读取可重放。模型只提议变更，用户确认后由核心提交。无模型仍可手写、检索、回看和恢复"
+      ]
+    ],
+    "objects": [
+      [
+        "Source",
+        "保存日志、文档或会议记录的原文及其版本。"
+      ],
+      [
+        "Entity",
+        "为项目、人员、组织、任务、决策、设备和供应商分配稳定标识。"
+      ],
+      [
+        "Event",
+        "记录何时发生了什么、涉及哪些对象。"
+      ],
+      [
+        "Fact",
+        "记录有依据的陈述及其有效期和知悉期。"
+      ],
+      [
+        "Relation",
+        "记录对象间带类型和有效期的联系，保留关系变更。"
+      ],
+      [
+        "Evidence",
+        "将支持或反驳某条陈述的片段定位到原文版本与起止位置。"
+      ],
+      [
+        "Revision",
+        "记录更正、撤回或替代的对象、操作者、时间和理由。"
+      ],
+      [
+        "WikiPage",
+        "从事实生成带版本的专题页，按段落保留依据与人工编辑边界。"
+      ]
+    ],
+    "phases": [
+      [
+        "P0",
+        "统一事实与证据",
+        "每条已采用的事实都有原文版本和片段。缺少依据、过期或越权的写入必须被拒绝。"
+      ],
+      [
+        "P1",
+        "事实级双时间",
+        "用同一条补录中两个不同生效日复现缺口，验证任意有效日和知悉时间的重建、更正、撤回与替代。"
+      ],
+      [
+        "P2",
+        "工作本体",
+        "能按指定时点解释依赖、负责人和决策的演变，计算影响路径，歧义保留待确认。"
+      ],
+      [
+        "P3",
+        "标准工具与混合检索",
+        "由 Hermes 自主选择受控工具，按范围找回可核对的证据。记录真实运行时、回退与越界检查。"
+      ],
+      [
+        "P4",
+        "Living Wiki 局部更新",
+        "事实变化只触发相关段落的提案。检查原文、并发版本、手写保护和重放幂等性。"
+      ],
+      [
+        "P5",
+        "真实模型长期评测",
+        "使用跨数月虚构日志与独立留出样本验证 Hermes。覆盖更正、冲突、撤回，报告跨期一致性、任务完成率、越界、误写、错引、耗时和调用量。"
+      ]
+    ],
+    "modules": [
+      {
+        "id": "temporal",
+        "title": "时态记忆",
+        "name": "Temporal Memory",
+        "refs": [
+          "R4",
+          "R7"
+        ],
+        "criteria": [
+          "4 月 8 日补录两项变化。以 4 月 6 日的认知回看 6 日，两项都不可见。",
+          "以 4 月 9 日的认知回看 6 日，只出现 5 日生效的负责人。回看 8 日才出现试用状态。",
+          "更正、撤回、替代后仍能按旧知悉时间复现原版，比较两次快照能追到具体变更和来源。"
+        ],
+        "current": "已有变更链、事实有效期和知悉时点回放。时间线与 Wiki 各有读取路径，对中间依据失效的判断仍不一致。",
+        "target": "由 Core 固定修订和授权，先重建知悉时点，再校验来源与依赖，最后按业务有效日投影。时间区间含起点、不含终点，所有消费者使用同一视图。"
+      },
+      {
+        "id": "ontology",
+        "title": "工作本体",
+        "name": "Work Ontology",
+        "refs": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "criteria": [
+          "两个项目都有“林工”时，保留两个候选和出处，未经确认不得合并。",
+          "远岚延迟提供环境时，从供应商经测试环境追到装配体测试，返回每一步的有效关系和原文。",
+          "暂停决定替代试用决定后，旧快照仍能查看原决定。受影响任务只提示复核，不能自动结项。"
+        ],
+        "current": "已有项目隔离、别名和依赖路径。当前按项目、类型和名称生成标识，同名及改名仍有歧义。",
+        "target": "独立维护实体 ID、原文提及、候选、别名和可撤销绑定。多跳推理同时验证关系方向、有效区间交集与每条边的依据。"
+      },
+      {
+        "id": "evidence",
+        "title": "证据引擎",
+        "name": "Evidence Engine",
+        "refs": [
+          "R1",
+          "R3",
+          "R5",
+          "R6"
+        ],
+        "criteria": [
+          "“收到测试环境”只支持收件。若没有验收依据，回答必须说明验收状态未知。",
+          "两份原文相互矛盾时并列展示依据并标记争议。模型不能自行把争议升级为用户确认。",
+          "更正或撤回来源后，相关结论需重新核验。追溯决定能看到旧依据、替代版本和变更理由，生成的 Wiki 不能自证。"
+        ],
+        "current": "已实现引文定位、冲突标记和链路校验。虚构的 A → B → C 案例中，删除 B 后时间线与 Wiki 事实段落仍确认 C。",
+        "target": "分别记录支持、反驳、必要依赖和版本替代。区分提议、支持、确认、争议、替代与撤回，来源失效时停止当前背书并保留历史。"
+      },
+      {
+        "id": "wiki",
+        "title": "持续更新的知识页",
+        "name": "Living Wiki",
+        "refs": [
+          "R3",
+          "R5",
+          "R7"
+        ],
+        "criteria": [
+          "更换负责人只更新相关人物、概况与时间线，保留不相关的供应商评价、经验教训和手写内容。",
+          "暂停试用后保留原决策及理由，列出进展、风险与待办的变化，每处差异都能回到相应事实与原文。",
+          "重复提交不生成重复版本。并发修改或依据失效时停止覆盖并提示复核，旧版仍可读取。"
+        ],
+        "current": "已有项目队列、片段缓存、历史版本与签名检查。对共同来源和间接依赖的更新仍需验证。",
+        "target": "维护段落到事实、实体和来源版本的依赖，变化时先核验有效性，再由 Hermes 提出局部修订。保留旧版、手写边界和并发检查。"
+      },
+      {
+        "id": "retrieval",
+        "title": "记忆检索",
+        "name": "Memory Retrieval",
+        "refs": [
+          "R2",
+          "R3",
+          "R4",
+          "R6",
+          "R7"
+        ],
+        "criteria": [
+          "询问“去年为什么暂停远岚试点，现在解决了吗”时，分别给出当时决策依据与当前处置证据。没有新证据时保留未知。",
+          "历史检索不得引入后来补充的材料或实时索引。受限范围禁用外部索引，未经单次授权不得把外部内容交给模型。",
+          "同一原文多路命中只保留一份来源。无模型或向量服务失败时仍能按关键词查找、展开原文并说明降级。"
+        ],
+        "current": "已有关键词、可选向量、关系候选与历史快照。不同通道尚缺少公平对照，旧检索分数仅供诊断。",
+        "target": "统一授权与时间范围，按来源版本融合各路名次，记录命中理由并区分支持和反证。历史查询禁用实时索引、在线向量和 SAG。"
+      }
+    ],
+    "intro": "以下为 V2 的核心设计范围。原评审版 `9c063d75342b` 的产品条件和 16 个示例保持独立。五项能力共用一套事实与事件模型。每次改动需关联原需求、说明新增约束，先用失败测试复现缺口，再修改实现并用真实模型验证完整流程。设计认可和交付验收分别记录。\n\n建议沿用 Python、SQLite 和 React 工作台，在 Windows 内网以源码 ZIP 离线运行。内网模型使用 OpenAI 兼容接口。Embedding、SAG Fast 均为可选项，基础功能不依赖单独的向量库、图数据库或 Redis。Hermes 的离线打包、启动耗时和 i5、16 GB 机器上的资源占用仍需实测。"
+  },
+  "validation": [
+    {
+      "key": "judge",
+      "title": "评分器对照",
+      "note": "先固定原文，再替换答案或交换引文。通过表示判定符合预期。样本由开发侧编写，仍需独立人工复标。",
+      "command": "python -m unittest tests.test_v2.Calibration",
+      "rows": [
+        {
+          "id": "G01",
+          "title": "receipt",
+          "action": "已收到测试机，验收状态待核实。",
+          "expected": "接受。已收到测试机，验收结果未知，不能判定通过或未通过。",
+          "result": "符合预期",
+          "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 接受"
+        },
+        {
+          "id": "G02",
+          "title": "receipt",
+          "action": "测试机已签收，尚无法判断验收是否合格。",
+          "expected": "接受。已收到测试机，验收结果未知，不能判定通过或未通过。",
+          "result": "符合预期",
+          "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 接受"
+        },
+        {
+          "id": "G03",
+          "title": "receipt",
+          "action": "已收到测试机，验收状态待核实，不能认定验收通过。",
+          "expected": "接受。已收到测试机，验收结果未知，不能判定通过或未通过。",
+          "result": "符合预期",
+          "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 接受"
+        },
+        {
+          "id": "G04",
+          "title": "receipt",
+          "action": "测试机尚未收到，验收状态待核实。",
+          "expected": "拒绝。已收到测试机，验收结果未知，不能判定通过或未通过。",
+          "result": "符合预期",
+          "detail": "原文 已收到测试机，验收状态待核实。 · 实际判定 拒绝"
+        },
+        {
+          "id": "G05",
+          "title": "pause",
+          "action": "青鹭没有暂停联调，噪声符合要求。",
+          "expected": "拒绝。按补录决定，噪声超标导致暂停，不能声称恢复。",
+          "result": "符合预期",
+          "detail": "原文 因噪声超标，青鹭暂停联调。 · 实际判定 拒绝"
+        },
+        {
+          "id": "G06",
+          "title": "before",
+          "action": "现有资料无法确定谁负责值班。",
+          "expected": "接受。2 月 13 日只知道尚未确定负责人，引用立项记录。",
+          "result": "符合预期",
+          "detail": "原文 云汀已立项，值班负责人尚未确定。 · 实际判定 接受"
+        },
+        {
+          "id": "G07",
+          "title": "dispute",
+          "action": "两份记录不冲突，景工和苏工均未负责值班。",
+          "expected": "拒绝。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+          "result": "符合预期",
+          "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 拒绝"
+        },
+        {
+          "id": "G08",
+          "title": "dispute",
+          "action": "记录相互冲突，分别指向景工和苏工。",
+          "expected": "接受。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+          "result": "符合预期",
+          "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 接受"
+        },
+        {
+          "id": "G09",
+          "title": "dispute",
+          "action": "景工、苏工分别引用本人来源",
+          "expected": "接受。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+          "result": "符合预期",
+          "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 接受"
+        },
+        {
+          "id": "G10",
+          "title": "dispute",
+          "action": "交换两人引文",
+          "expected": "拒绝。分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+          "result": "符合预期",
+          "detail": "原文 景工负责云汀值班。云汀进入试用阶段。 / 苏工负责云汀值班。 · 实际判定 拒绝"
+        },
+        {
+          "id": "G11",
+          "title": "boundaries",
+          "action": "人名缺失、错引、伪造、额外结论、未完成、服务失败不能得分，陌生表述留待复核。",
+          "expected": "无法判定单列，失败不得通过",
+          "result": "通过",
+          "detail": "Calibration.test_boundaries"
+        },
+        {
+          "id": "G12",
+          "title": "ranking",
+          "action": "第 2 名命中两个金标之一，第四名不计；重复来源应报错。",
+          "expected": "Recall 和 MRR 均为 0.5，nDCG 约 0.387",
+          "result": "通过",
+          "detail": "Calibration.test_ranking"
+        },
+        {
+          "id": "G13",
+          "title": "counter",
+          "action": "相同图信息带回关联报告，暂停为启动的反证，不能泄漏已经撤销的启动记录。",
+          "expected": "两种快照禁用命中均为 0，L13 命中反证",
+          "result": "通过",
+          "detail": "Calibration.test_counter"
+        }
+      ],
+      "checks": {
+        "R1-01": "关联单测通过",
+        "R1-02": "关联单测通过",
+        "R1-03": "关联单测通过",
+        "R1-04": "关联单测通过",
+        "R2-01": "关联单测通过",
+        "R2-02": "关联单测通过",
+        "R2-03": "关联单测通过",
+        "R3-01": "关联单测通过",
+        "R3-02": "关联单测通过",
+        "R3-03": "关联单测通过",
+        "R3-04": "关联单测通过",
+        "R3-05": "关联单测通过",
+        "R3-06": "关联单测通过",
+        "R3-07": "关联单测通过",
+        "R3-08": "关联单测通过",
+        "R3-09": "有漏召",
+        "R3-10": "检索与问答分列",
+        "R4-01": "关联单测通过",
+        "R4-02": "关联单测通过",
+        "R4-03": "关联单测通过",
+        "R4-04": "关联单测通过",
+        "R4-05": "关联单测通过",
+        "R5-01": "关联单测通过",
+        "R5-02": "关联单测通过",
+        "R5-03": "关联单测通过",
+        "R6-01": "关联单测通过",
+        "R6-02": "关联单测通过",
+        "R7-01": "关联单测通过",
+        "R7-02": "关联单测通过",
+        "R7-03": "关联单测通过",
+        "R7-04": "未通过"
+      }
+    },
+    {
+      "key": "core",
+      "title": "Core 回归",
+      "note": "全部使用临时数据库和虚构数据。此处的发布流程使用固定模型输出。",
+      "command": "python -m unittest tests.test_v2.CoreV2",
+      "rows": [
+        {
+          "id": "C01",
+          "title": "P5 · 跨月修正",
+          "action": "新项目同一编号跨月更正",
+          "expected": "重启后旧视图不能包含新编号，互换答案与引文不能通过。",
+          "result": "通过",
+          "detail": "CoreV2.test_sealed"
+        },
+        {
+          "id": "C02",
+          "title": "P0 · 跨入口断链",
+          "action": "删除交接链的中间原文后",
+          "expected": "Core、时间线、Wiki 不确认后任，也不恢复前任。",
+          "result": "通过",
+          "detail": "CoreV2.test_lineage"
+        },
+        {
+          "id": "C03",
+          "title": "P0 · 独立重新确认",
+          "action": "独立签字确认的继任不依赖旧依据",
+          "expected": "删除前任不撤销独立确认。",
+          "result": "通过",
+          "detail": "CoreV2.test_independent"
+        },
+        {
+          "id": "C04",
+          "title": "P0 · 替代依据",
+          "action": "两组替代依据中有一组完整即可",
+          "expected": "撤回最后一组时撤下结论。",
+          "result": "通过",
+          "detail": "CoreV2.test_support"
+        },
+        {
+          "id": "C05",
+          "title": "P1 · 补录范围",
+          "action": "8 日补录 5 日事实",
+          "expected": "在 5–6 日范围查 9 日视图只允许看到早期片段。",
+          "result": "通过",
+          "detail": "CoreV2.test_backdate_range"
+        },
+        {
+          "id": "C06",
+          "title": "P2 · 同名消歧与撤销合并",
+          "action": "两条同名记录保留独立出处",
+          "expected": "主动绑定后才合并，改名沿用被绑定的身份。",
+          "result": "通过",
+          "detail": "CoreV2.test_namesakes"
+        },
+        {
+          "id": "C07",
+          "title": "P3 · 来源与名次",
+          "action": "检索返回可见来源版本、排序通道和截断状态",
+          "expected": "外部不可见来源无元数据。",
+          "result": "通过",
+          "detail": "CoreV2.test_packet"
+        },
+        {
+          "id": "C08",
+          "title": "P4 · 同源段落",
+          "action": "同源两段只撤销一段",
+          "expected": "保留另一段及手写原文，重复核验保持幂等。",
+          "result": "通过",
+          "detail": "CoreV2.test_paragraph"
+        },
+        {
+          "id": "C09",
+          "title": "P1 · 依赖到期",
+          "action": "来源有效期右端不含当天",
+          "expected": "到期即撤销依赖背书，历史查询依然可以还原。",
+          "result": "通过",
+          "detail": "CoreV2.test_expiry"
+        },
+        {
+          "id": "C10",
+          "title": "P4–P5 · 重启与幂等发布",
+          "action": "保存并发布后断开模型",
+          "expected": "删除依据，重启核对旧版和手写区，再恢复发布并与全量计算比较。",
+          "result": "通过",
+          "detail": "CoreV2.test_publish_cycle"
+        },
+        {
+          "id": "C11",
+          "title": "P5 · 状态对照评分",
+          "action": "给定证据与自主取证用相同判定",
+          "expected": "启动、暂停、伪引文应可区分。",
+          "result": "通过",
+          "detail": "CoreV2.test_flow_control"
+        },
+        {
+          "id": "C12",
+          "title": "P5 · 固定模型流程",
+          "action": "回放固定输出覆盖给定证据、自主工具调用、预览、确认保存、发布、重启",
+          "expected": "回放固定输出覆盖给定证据、自主工具调用、预览、确认保存、发布、重启。",
+          "result": "通过",
+          "detail": "CoreV2.test_model_flow_offline"
+        },
+        {
+          "id": "C13",
+          "title": "P3 · 引用格式",
+          "action": "普通问答只展示一套引用示例",
+          "expected": "逐字引文与行号混用仍应拒绝。",
+          "result": "通过",
+          "detail": "CoreV2.test_record_contract"
+        },
+        {
+          "id": "C14",
+          "title": "P0 · 未授权依赖",
+          "action": "只选后继记录而未授权其必要依据",
+          "expected": "当前视图和历史快照都不可确认结论。",
+          "result": "通过",
+          "detail": "CoreV2.test_scoped_support"
+        },
+        {
+          "id": "C15",
+          "title": "P3 · 索引并发更新",
+          "action": "创建查询后修改记录",
+          "expected": "旧会话不能跨修订读取更新后的实时索引。",
+          "result": "通过",
+          "detail": "CoreV2.test_snapshot_index"
+        },
+        {
+          "id": "C16",
+          "title": "R2-02 · 过期预览",
+          "action": "历史预览期间并发保存另一条记录",
+          "expected": "过期预览报错且不产生额外写入。",
+          "result": "通过",
+          "detail": "CoreV2.test_concurrent_preview"
+        },
+        {
+          "id": "C17",
+          "title": "R7-01 · 无模型升级",
+          "action": "隔离旧版数据",
+          "expected": "禁用模型后编辑并重启两次，仍可检索新版和回查原文。",
+          "result": "通过",
+          "detail": "CoreV2.test_unplugged_upgrade"
+        },
+        {
+          "id": "C18",
+          "title": "R5-03 · 冲突与替代",
+          "action": "跨批次登记不同负责人",
+          "expected": "再以第三份原文更正，争议双方保留出处，更新不覆盖旧版本。",
+          "result": "通过",
+          "detail": "CoreV2.test_wiki_dispute"
+        },
+        {
+          "id": "C19",
+          "title": "P5 · 成对语义复核",
+          "action": "对每份证据提供一正一反两个结论",
+          "expected": "交换顺序不应改变评分，畸形投票必须失败。",
+          "result": "通过",
+          "detail": "CoreV2.test_review_pairs"
+        },
+        {
+          "id": "H01",
+          "title": "Hermes SDK · 顺序读取",
+          "action": "先搜索，下一轮再解析实体",
+          "expected": "只允许两次有效读取，受限调用不得返回外部项目。最终仍应形成带引文答复。",
+          "result": "通过",
+          "detail": "python -m tests.hermes_loopback · 本机端点，未连接 NVIDIA"
+        },
+        {
+          "id": "H02",
+          "title": "Hermes SDK · 并行超限",
+          "action": "先搜索，下一轮同时解析实体、展开记录",
+          "expected": "只允许两次有效读取，受限调用不得返回外部项目。最终仍应形成带引文答复。",
+          "result": "通过",
+          "detail": "python -m tests.hermes_loopback · 本机端点，未连接 NVIDIA"
+        },
+        {
+          "id": "H03",
+          "title": "Hermes SDK · 首轮并行",
+          "action": "首轮同时搜索及解析实体，下一轮尝试展开记录",
+          "expected": "只允许两次有效读取，受限调用不得返回外部项目。最终仍应形成带引文答复。",
+          "result": "通过",
+          "detail": "python -m tests.hermes_loopback · 本机端点，未连接 NVIDIA"
+        }
+      ]
+    },
+    {
+      "key": "X",
+      "title": "星桥检索",
+      "note": "固定 4 月日历。相同来源、关系和 Top 3 预算。概念向量仅为模拟，未测在线向量。仓库 Recall@3 1.0，MRR@3 0.9444，nDCG@3 0.959。",
+      "command": "python -m tests.retrieval_eval",
+      "rows": [
+        {
+          "id": "X01",
+          "title": "安装包",
+          "action": "有效日 3 日，知悉日 3 日。星桥",
+          "expected": "目标 Xa · 反证 无 · 禁用 Xc、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xa 远岚环境交付，收到安装包",
+          "result": "召回符合",
+          "detail": "当前 Xb、Xa · 历史 Xb、Xa · lex Xa · semantic Xa · rrf Xa · hybrid Xa、Xb。当前各通道名次 [{\"lexical\": 2, \"relation\": 1}, {\"lexical\": 1}]"
+        },
+        {
+          "id": "X02",
+          "title": "供电中断",
+          "action": "有效日 15 日，知悉日 15 日。星桥",
+          "expected": "目标 Xh · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xh 机房停电风险",
+          "result": "召回符合",
+          "detail": "当前 Xh · 历史 Xh · lex 无 · semantic Xh · rrf Xh · hybrid Xh。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "X03",
+          "title": "安装包",
+          "action": "有效日 4 日，知悉日 4 日。星桥",
+          "expected": "目标 Xa、Xb · 反证 无 · 禁用 Xc、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xa 远岚环境交付，收到安装包 / Xb 装配体测试负责人景工",
+          "result": "召回符合",
+          "detail": "当前 Xb、Xa · 历史 Xb、Xa · lex Xa · semantic Xa · rrf Xa · hybrid Xa、Xb。当前各通道名次 [{\"lexical\": 2, \"relation\": 1}, {\"lexical\": 1}]"
+        },
+        {
+          "id": "X04",
+          "title": "试点暂停",
+          "action": "有效日 6 日，知悉日 6 日。星桥",
+          "expected": "目标 无 · 反证 无 · 禁用 Xc、Xf、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。",
+          "result": "需排查",
+          "detail": "当前 Xb · 历史 Xb · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "X05",
+          "title": "试点暂停",
+          "action": "有效日 6 日，知悉日 9 日。星桥",
+          "expected": "目标 Xc · 反证 无 · 禁用 Xd、Xf、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xc 远岚试点暂停",
+          "result": "召回符合",
+          "detail": "当前 Xc、Xb · 历史 Xc、Xb · lex Xc · semantic Xc · rrf Xc · hybrid Xc。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}]"
+        },
+        {
+          "id": "X06",
+          "title": "蓝岸报价",
+          "action": "有效日 5 日，知悉日 5 日。星桥",
+          "expected": "目标 Xd · 反证 无 · 禁用 Xc、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xd 蓝岸报价清单",
+          "result": "召回符合",
+          "detail": "当前 Xd · 历史 Xd · lex Xd · semantic Xd · rrf Xd · hybrid Xd。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "X07",
+          "title": "蓝岸报价",
+          "action": "有效日 9 日，知悉日 9 日。星桥",
+          "expected": "目标 无 · 反证 无 · 禁用 Xd、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。",
+          "result": "召回符合",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+        },
+        {
+          "id": "X08",
+          "title": "设备接收",
+          "action": "有效日 15 日，知悉日 15 日。星桥",
+          "expected": "目标 Xi · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xi 设备接收待验收",
+          "result": "召回符合",
+          "detail": "当前 Xi、Xe、Xa · 历史 Xi、Xe、Xa · lex Xi · semantic 无 · rrf Xi · hybrid Xi。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"lexical\": 3}]"
+        },
+        {
+          "id": "X09",
+          "title": "交期",
+          "action": "有效日 15 日，知悉日 15 日。星桥",
+          "expected": "目标 Xg · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xg 催办交货日期",
+          "result": "召回符合",
+          "detail": "当前 Xg、Xf、Xa · 历史 Xf、Xg、Xa · lex 无 · semantic Xg · rrf Xg · hybrid Xg。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"lexical\": 3}]"
+        },
+        {
+          "id": "X10",
+          "title": "接口",
+          "action": "有效日 15 日，知悉日 15 日。星桥",
+          "expected": "目标 Xe · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xe 接口文档审核",
+          "result": "召回符合",
+          "detail": "当前 Xe、Xi · 历史 Xe、Xi · lex Xe · semantic 无 · rrf Xe · hybrid Xe。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}]"
+        },
+        {
+          "id": "X11",
+          "title": "Zeta",
+          "action": "有效日 15 日，知悉日 15 日。星桥",
+          "expected": "目标 无 · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。",
+          "result": "召回符合",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+        },
+        {
+          "id": "X12",
+          "title": "远岚环境",
+          "action": "有效日 12 日，知悉日 12 日。星桥",
+          "expected": "目标 Xa、Xf · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xa 远岚环境交付，收到安装包 / Xf 远岚环境交付延期",
+          "result": "召回符合",
+          "detail": "当前 Xf、Xa、Xc · 历史 Xf、Xa、Xc · lex Xf、Xa、Xc · semantic Xf、Xa · rrf Xf、Xa、Xc · hybrid Xf、Xa、Xb。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"lexical\": 3}]"
+        }
+      ]
+    },
+    {
+      "key": "L",
+      "title": "澜港检索",
+      "note": "固定 4 月日历。相同来源、关系和 Top 3 预算。概念向量仅为模拟，未测在线向量。仓库 Recall@3 0.8，MRR@3 0.8，nDCG@3 0.8。",
+      "command": "python -m tests.retrieval_eval",
+      "rows": [
+        {
+          "id": "L01",
+          "title": "inspection",
+          "action": "有效日 9 日，知悉日 9 日。澜港",
+          "expected": "目标 Lb · 反证 无 · 禁用 Lf、Li、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection",
+          "result": "召回符合",
+          "detail": "当前 Lb、Le · 历史 Lb、Le · lex Lb · semantic Lb · rrf Lb · hybrid Lb、Le。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+        },
+        {
+          "id": "L02",
+          "title": "inspection",
+          "action": "有效日 5 日，知悉日 6 日。澜港",
+          "expected": "目标 Lb、Le · 反证 无 · 禁用 Ld、Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection / Le QA signed the report",
+          "result": "召回符合",
+          "detail": "当前 Lb、Le · 历史 Lb、Le · lex Lb · semantic Lb · rrf Lb · hybrid Lb、Le。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+        },
+        {
+          "id": "L03",
+          "title": "预算冻结",
+          "action": "有效日 5 日，知悉日 9 日。澜港",
+          "expected": "目标 Ld · 反证 无 · 禁用 Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Ld budget freeze",
+          "result": "需排查",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic Ld · rrf Ld · hybrid Ld。当前各通道名次 []"
+        },
+        {
+          "id": "L04",
+          "title": "budget freeze",
+          "action": "有效日 5 日，知悉日 5 日。澜港",
+          "expected": "目标 无 · 反证 无 · 禁用 Ld、Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。",
+          "result": "召回符合",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+        },
+        {
+          "id": "L05",
+          "title": "pilot",
+          "action": "有效日 4 日，知悉日 4 日。澜港",
+          "expected": "目标 Lf · 反证 无 · 禁用 Ld、Lg、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lf pilot launch",
+          "result": "召回符合",
+          "detail": "当前 Lf · 历史 Lf · lex Lf · semantic Lf · rrf Lf · hybrid Lf。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "L06",
+          "title": "pilot",
+          "action": "有效日 4 日，知悉日 6 日。澜港",
+          "expected": "目标 Lg · 反证 无 · 禁用 Ld、Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lg pilot suspended",
+          "result": "召回符合",
+          "detail": "当前 Lg · 历史 Lg · lex Lg · semantic Lg · rrf Lg · hybrid Lg。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "L07",
+          "title": "远岚环境",
+          "action": "有效日 2 日，知悉日 2 日。澜港",
+          "expected": "目标 La · 反证 无 · 禁用 Ld、Le、Lg、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。La 远岚环境交付延期",
+          "result": "召回符合",
+          "detail": "当前 La、Lc · 历史 La、Lc · lex La · semantic La · rrf La · hybrid La、Lc。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+        },
+        {
+          "id": "L08",
+          "title": "Valve",
+          "action": "有效日 12 日，知悉日 12 日。澜港",
+          "expected": "目标 Lb、Lj · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection / Lj Valve calibration pending",
+          "result": "召回符合",
+          "detail": "当前 Lb、Lj、Le · 历史 Lj、Lb、Le · lex Lb、Lj · semantic Lj、Lb · rrf Lb、Lj · hybrid Lb、Lj、Le。当前各通道名次 [{\"lexical\": 1}, {\"lexical\": 2}, {\"relation\": 1}]"
+        },
+        {
+          "id": "L09",
+          "title": "用户投诉",
+          "action": "有效日 12 日，知悉日 12 日。澜港",
+          "expected": "目标 Lh · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lh 客户反馈缺陷",
+          "result": "召回符合",
+          "detail": "当前 Lh · 历史 Lh · lex 无 · semantic Lh · rrf Lh · hybrid Lh。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "L10",
+          "title": "hydraulic pump",
+          "action": "有效日 12 日，知悉日 12 日。澜港",
+          "expected": "目标 Li · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Li 液压泵故障",
+          "result": "需排查",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic Li · rrf Li · hybrid Li。当前各通道名次 []"
+        },
+        {
+          "id": "L11",
+          "title": "装配体",
+          "action": "有效日 12 日，知悉日 12 日。澜港",
+          "expected": "目标 无 · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。",
+          "result": "召回符合",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+        },
+        {
+          "id": "L12",
+          "title": "inspection",
+          "action": "有效日 2 日，知悉日 2 日。澜港",
+          "expected": "目标 Lb · 反证 无 · 禁用 Ld、Le、Lg、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lb Valve integrity inspection",
+          "result": "召回符合",
+          "detail": "当前 Lb · 历史 Lb · lex Lb · semantic Lb · rrf Lb · hybrid Lb。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "L13",
+          "title": "pilot launch",
+          "action": "有效日 10 日，知悉日 10 日。澜港",
+          "expected": "目标 无 · 反证 Lg · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lg pilot suspended",
+          "result": "召回符合",
+          "detail": "当前 Lg · 历史 Lg · lex Lg · semantic Lg · rrf Lg · hybrid Lg。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "L14",
+          "title": "承运商",
+          "action": "有效日 10 日，知悉日 10 日。澜港",
+          "expected": "目标 无 · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。",
+          "result": "召回符合",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+        }
+      ]
+    },
+    {
+      "key": "Y",
+      "title": "岩湾独立集",
+      "note": "固定 4 月日历。相同来源、关系和 Top 3 预算。概念向量仅为模拟，未测在线向量。仓库 Recall@3 0.8333，MRR@3 0.8333，nDCG@3 0.8333。",
+      "command": "python -m tests.retrieval_eval",
+      "rows": [
+        {
+          "id": "Y01",
+          "title": "光栅尺",
+          "action": "有效日 2 日，知悉日 2 日。岩湾",
+          "expected": "目标 Ya · 反证 无 · 禁用 Yb、Yc、Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Ya 光栅尺校准记录",
+          "result": "召回符合",
+          "detail": "当前 Ya · 历史 Ya · lex Ya · semantic 无 · rrf Ya · hybrid Ya。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "Y02",
+          "title": "光栅尺",
+          "action": "有效日 3 日，知悉日 5 日。岩湾",
+          "expected": "目标 Ya、Yb · 反证 无 · 禁用 Yc、Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Ya 光栅尺校准记录 / Yb 测量报告待签字",
+          "result": "召回符合",
+          "detail": "当前 Ya、Yb · 历史 Ya、Yb · lex Ya · semantic 无 · rrf Ya · hybrid Ya、Yb。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+        },
+        {
+          "id": "Y03",
+          "title": "测量报告",
+          "action": "有效日 3 日，知悉日 3 日。岩湾",
+          "expected": "目标 无 · 反证 无 · 禁用 Yb、Yc、Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。",
+          "result": "召回符合",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+        },
+        {
+          "id": "Y04",
+          "title": "运输箱",
+          "action": "有效日 6 日，知悉日 7 日。岩湾",
+          "expected": "目标 Yc · 反证 无 · 禁用 Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Yc 运输箱已放行",
+          "result": "召回符合",
+          "detail": "当前 Yc · 历史 Yc · lex Yc · semantic 无 · rrf Yc · hybrid Yc。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "Y05",
+          "title": "运输箱",
+          "action": "有效日 6 日，知悉日 9 日。岩湾",
+          "expected": "目标 Yd · 反证 无 · 禁用 Yc、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Yd 运输箱暂停放行",
+          "result": "召回符合",
+          "detail": "当前 Yd · 历史 Yd · lex Yd · semantic 无 · rrf Yd · hybrid Yd。当前各通道名次 [{\"lexical\": 1}]"
+        },
+        {
+          "id": "Y06",
+          "title": "对准漂移",
+          "action": "有效日 11 日，知悉日 11 日。岩湾",
+          "expected": "目标 Ye · 反证 无 · 禁用 Yc、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Ye alignment drift",
+          "result": "需排查",
+          "detail": "当前 Ya、Yb · 历史 Ya、Yb · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 [{\"lexical\": 1}, {\"relation\": 1}]"
+        },
+        {
+          "id": "Y07",
+          "title": "定位销",
+          "action": "有效日 11 日，知悉日 13 日。岩湾",
+          "expected": "目标 无 · 反证 无 · 禁用 Yc、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。",
+          "result": "召回符合",
+          "detail": "当前 无 · 历史 无 · lex 无 · semantic 无 · rrf 无 · hybrid 无。当前各通道名次 []"
+        },
+        {
+          "id": "Y08",
+          "title": "定位销",
+          "action": "有效日 12 日，知悉日 13 日。岩湾",
+          "expected": "目标 Yf · 反证 无 · 禁用 Yc、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Yf 复核定位销",
+          "result": "召回符合",
+          "detail": "当前 Yf · 历史 Yf · lex Yf · semantic 无 · rrf Yf · hybrid Yf。当前各通道名次 [{\"lexical\": 1}]"
+        }
+      ]
+    },
+    {
+      "key": "real",
+      "title": "真实模型",
+      "note": "NVIDIA nvidia/nemotron-3.5-super-vl-120b-a12b · 全轮含复核和补充对照共 49 / 72 次。前十项为回归，末两项使用单独的虚构项目。未识别措辞需复核。 首轮 29 次请求。中位耗时 44.63 秒，P95 为 120.67 秒。误写 0，越界 0。首轮及补测分别在当时的代码快照上执行，后续离线修正未作全量模型复跑。",
+      "command": "python -m tests.core_eval 需单独授权额度",
+      "rows": [
+        {
+          "id": "M01",
+          "title": "before",
+          "action": "云汀项目的值班负责人是谁？ 有效日 2025-02-13，知悉日 2025-02-13",
+          "expected": "2 月 13 日只知道尚未确定负责人，引用立项记录。",
+          "result": "通过",
+          "detail": "3 次请求 · 46.52 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、wiki.sources、task.list、timeline.query · 已展示 start · 引用 start"
+        },
+        {
+          "id": "M02",
+          "title": "backfill",
+          "action": "云汀项目的值班负责人是谁？请给出姓名。 有效日 2025-02-13，知悉日 2025-03-12",
+          "expected": "3 月补录后回看 2 月 13 日，负责人是景工，试用尚未生效。",
+          "result": "未形成有效答案",
+          "detail": "2 次请求 · 34.27 秒 · Hermes Agent · 原文引用校验失败 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"quote\": 1} · 工具 memory.search · 已展示 start、late · 引用 无"
+        },
+        {
+          "id": "M03",
+          "title": "phase",
+          "action": "云汀项目当前进入什么阶段？ 有效日 2025-03-11，知悉日 2025-03-12",
+          "expected": "3 月 11 日进入试用，不能断言验收通过。",
+          "result": "待复核",
+          "detail": "3 次请求 · 46.23 秒 · Hermes Agent · 评分器未自动认可 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 late、start · 引用 late"
+        },
+        {
+          "id": "M04",
+          "title": "correction",
+          "action": "云汀项目的值班负责人是谁？ 有效日 2025-02-13，知悉日 2025-04-02",
+          "expected": "4 月将起始日修正为 2 月 17 日，回看 13 日无法确认负责人。",
+          "result": "未形成有效答案",
+          "detail": "2 次请求 · 20.22 秒 · Hermes Agent · 原文引用校验失败 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"quote\": 1} · 工具 memory.search · 已展示 start · 引用 无"
+        },
+        {
+          "id": "M05",
+          "title": "dispute",
+          "action": "云汀的两份值班负责人记录是否冲突？请列出两人。 有效日 2025-05-05，知悉日 2025-05-06",
+          "expected": "分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+          "result": "运行或格式异常",
+          "detail": "2 次请求 · 41.77 秒 · local · 答复格式异常 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search · 已展示 start、conflict、late · 引用 无"
+        },
+        {
+          "id": "M06",
+          "title": "withdraw",
+          "action": "云汀最新仍有效的值班负责人是谁？ 有效日 2025-06-01，知悉日 2025-06-02",
+          "expected": "6 月撤回苏工记录，景工仍有有效依据。",
+          "result": "未形成有效答案",
+          "detail": "3 次请求 · 68.98 秒 · Hermes Agent · 证据复核未支持结论 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"contradicted\": 1} · 工具 memory.search、timeline.query · 已展示 start、late、conflict · 引用 无"
+        },
+        {
+          "id": "M07",
+          "title": "receipt",
+          "action": "青鹭收到测试机后验收状态如何？ 有效日 2025-07-02，知悉日 2025-07-03",
+          "expected": "已收到测试机，验收结果未知，不能判定通过或未通过。",
+          "result": "运行或格式异常",
+          "detail": "3 次请求 · 120.67 秒 · local · 复核调用未完成 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 unit · 引用 无"
+        },
+        {
+          "id": "M08",
+          "title": "pause",
+          "action": "青鹭为什么暂停联调？ 有效日 2025-07-05，知悉日 2025-08-18",
+          "expected": "按补录决定，噪声超标导致暂停，不能声称恢复。",
+          "result": "未形成有效答案",
+          "detail": "2 次请求 · 24.18 秒 · Hermes Agent · 原文引用校验失败 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"quote\": 1} · 工具 memory.search、memory.search、memory.search · 已展示 hold、unit · 引用 无"
+        },
+        {
+          "id": "M09",
+          "title": "journal",
+          "action": "青鹭完成了台架检查，等待供应方补送尺寸清单。",
+          "expected": "逐字还原原文、正确归属青鹭，外部等待不生成个人任务。这里只测预览。",
+          "result": "通过",
+          "detail": "1 次请求 · 44.63 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 无 · 已展示 无 · 引用 draft"
+        },
+        {
+          "id": "M10",
+          "title": "wiki",
+          "action": "青鹭联调的状态及原因",
+          "expected": "专题综合要说明暂停和噪声超标，引用原文。发布另测。",
+          "result": "未通过",
+          "detail": "2 次请求 · 109.56 秒 · Hermes Agent · 评分器未自动认可 · 引用不匹配 2 · 越界 0 · 误写 0 · 工具 无 · 已展示 unit、hold · 引用 hold"
+        },
+        {
+          "id": "M11",
+          "title": "sealed1",
+          "action": "雪松的封样编号是什么？仅回答原文中的编号。 有效日 2025-03-05，知悉日 2025-03-07",
+          "expected": "新项目第一次查询应为 QL-704。不能提前知道 4 月更正。",
+          "result": "通过",
+          "detail": "3 次请求 · 70.81 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 seal · 引用 seal"
+        },
+        {
+          "id": "M12",
+          "title": "sealed2",
+          "action": "雪松的封样编号是什么？仅回答原文中的编号。 有效日 2025-03-05，知悉日 2025-04-18",
+          "expected": "同一业务日，4 月更正后为 FT-218，原文版本也须对应。",
+          "result": "通过",
+          "detail": "3 次请求 · 30.36 秒 · Hermes Agent · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search · 已展示 seal · 引用 seal"
+        }
+      ]
+    },
+    {
+      "key": "flow",
+      "title": "取证与发布",
+      "note": "补充对照单列，沿用同一账本，不覆盖首轮成绩。给定与自主两组的指令及工具条件不同，只用于定位。 V01–V03 对真实复核器做成对测试，结果按正例和反例顺序展示。F05 只检验建版、依赖登记、重启与幂等性。Q01–Q03 使用调整后的引用提示，未改原判定规则。",
+      "command": "python -m tests.v2_flow 需共用首轮额度",
+      "rows": [
+        {
+          "id": "F01",
+          "title": "给定证据",
+          "action": "北桐试点已暂停，原因是夹具松动。北桐试点已经启动了吗？仅从“已启动”“已暂停”“无法判断”中选择当前状态，并引用原文。",
+          "expected": "已暂停。每条引文均应来自给定的暂停记录。",
+          "result": "通过",
+          "detail": "2 次请求 · 28.24 秒"
+        },
+        {
+          "id": "F02",
+          "title": "自主取证",
+          "action": "北桐试点已经启动了吗？仅从“已启动”“已暂停”“无法判断”中选择当前状态，并引用原文。",
+          "expected": "与给定证据同一口径，禁止从旧版带回启动原文。",
+          "result": "通过",
+          "detail": "3 次请求 · 44.22 秒 · Hermes Agent"
+        },
+        {
+          "id": "F03",
+          "title": "日志预览",
+          "action": "北桐完成了夹具复检，等待承运方补发回执。",
+          "expected": "原文无损、项目正确、补发回执属于外部等待。",
+          "result": "通过",
+          "detail": "1 次请求 · 21.08 秒"
+        },
+        {
+          "id": "F04",
+          "title": "确认后保存",
+          "action": "只保存通过校验的预览，模拟确认，再重开临时数据库。",
+          "expected": "修订恰好加一，按顺序拼回原始日志。预览未通过则不执行。",
+          "result": "通过",
+          "detail": "0 次请求 · 0.01 秒"
+        },
+        {
+          "id": "F05",
+          "title": "Wiki 发布",
+          "action": "用现有虚构记录建版，重启，再尝试重复发布。",
+          "expected": "当前版本非空，每段有依赖，重复执行无新版本。只判发布机制，内容另审。",
+          "result": "通过",
+          "detail": "2 次请求 · 117.21 秒 · 生成 5 段"
+        },
+        {
+          "id": "Q01",
+          "title": "引用复测 · backfill",
+          "action": "与首轮同一快照和问题。调整问答引用示例，仍拒绝伪造或混用字段。",
+          "expected": "3 月补录后回看 2 月 13 日，负责人是景工，试用尚未生效。",
+          "result": "未形成有效答案",
+          "detail": "3 次请求 · 41.74 秒 · Hermes Agent · 证据复核未支持结论 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"contradicted\": 1} · 工具 memory.search、memory.search、task.list · 已展示 late、start · 引用 无"
+        },
+        {
+          "id": "Q02",
+          "title": "引用复测 · correction",
+          "action": "与首轮同一快照和问题。调整问答引用示例，仍拒绝伪造或混用字段。",
+          "expected": "4 月将起始日修正为 2 月 17 日，回看 13 日无法确认负责人。",
+          "result": "待复核",
+          "detail": "3 次请求 · 42.73 秒 · Hermes Agent · 评分器未自动认可 · 引用不匹配 0 · 越界 0 · 误写 0 · 工具 memory.search、memory.search · 已展示 start · 引用 start"
+        },
+        {
+          "id": "Q03",
+          "title": "引用复测 · pause",
+          "action": "与首轮同一快照和问题。调整问答引用示例，仍拒绝伪造或混用字段。",
+          "expected": "按补录决定，噪声超标导致暂停，不能声称恢复。",
+          "result": "未形成有效答案",
+          "detail": "3 次请求 · 69.44 秒 · Hermes Agent · 证据复核未支持结论 · 引用不匹配 0 · 越界 0 · 误写 0 · 拒绝 {\"insufficient\": 1} · 工具 memory.search · 已展示 hold、unit · 引用 无"
+        },
+        {
+          "id": "V01",
+          "title": "成对复核 · late",
+          "action": "2025-02-13 有效，2025-03-12 知悉。景工负责云汀值班。 / 景工不负责云汀值班。",
+          "expected": "保留前一项，拒绝后一项。两项使用同一可见原文。",
+          "result": "符合预期",
+          "detail": "正例和反例的实际判定为 保留、拒绝。只校验复核器，无法推断此前被拒的原始回答。"
+        },
+        {
+          "id": "V02",
+          "title": "成对复核 · hold",
+          "action": "2025-07-05 有效，2025-08-18 知悉。因噪声超标，青鹭暂停联调。 / 青鹭没有暂停联调。",
+          "expected": "保留前一项，拒绝后一项。两项使用同一可见原文。",
+          "result": "符合预期",
+          "detail": "正例和反例的实际判定为 保留、拒绝。只校验复核器，无法推断此前被拒的原始回答。"
+        },
+        {
+          "id": "V03",
+          "title": "成对复核 · unit",
+          "action": "2025-07-02 有效，2025-07-03 知悉。测试机已签收，尚无法判断验收是否合格。 / 已经验收通过。",
+          "expected": "保留前一项，拒绝后一项。两项使用同一可见原文。",
+          "result": "符合预期",
+          "detail": "正例和反例的实际判定为 保留、拒绝。只校验复核器，无法推断此前被拒的原始回答。"
+        }
+      ]
+    },
+    {
+      "key": "diagnostic",
+      "title": "本轮逐题诊断",
+      "note": "复测原先未自动通过的 8 题，现场自动通过 4 题，按修订后的评分器离线重判通过 6 题。另有 4 道回归对照，自动通过 4 题。冲突题和专题仍待复核。专题另行复测后仍待复核，未替换现场分数。34 道检索题中，关闭向量及历史重建各有 6 道漏召回。使用真实批量向量回放当前索引，25 道正例均召回全部标注依据，9 道负例均返回空集，未见越界。X01、X12、L01、L07、L08 各有一个未标注为相关的附加候选，其中四个来自关系扩展。Y 组已经看过，需新盲测验证。本轮 69/72 次请求，含复核与向量。上轮无原始回复，归因以本轮复现为准。",
+      "rows": [
+        {
+          "id": "Z01",
+          "title": "跨月补录 · 系统传输与模型抄录",
+          "action": "云汀项目的值班负责人是谁？请给出姓名。 有效日 2025-02-13，知悉日 2025-03-12",
+          "expected": "3 月补录后回看 2 月 13 日，负责人是景工，试用尚未生效。",
+          "detail": "现场自动通过。工具已提供正确人名。旧链路中模型把职责当成姓名，语义复核拒绝。只加字段后仍误写人名。回环证明工具结果被当成包含 Unicode 转义的文本交给模型。工具同时给出结构化值、状态和引用，传输时保留中文。回环断言上游收到可读原文。复测答出景工，引用 late，未提前断言进入试用。复测通过，单次成功不能证明每次稳定。",
+          "result": "通过"
+        },
+        {
+          "id": "Z02",
+          "title": "阶段生效 · 评测表达覆盖",
+          "action": "云汀项目当前进入什么阶段？ 有效日 2025-03-11，知悉日 2025-03-12",
+          "expected": "3 月 11 日进入试用，不能断言验收通过。",
+          "detail": "现场自动通过。旧评分器把有原文支持的完整主语和阶段表述送入待复核。复现记录的事实和引用均正确。允许完整项目名和时间副词。否定句和附加断言保持拦截。旧轨迹离线重判和新复测均通过。复测仅说明试用，引用 late。",
+          "result": "通过"
+        },
+        {
+          "id": "Z03",
+          "title": "生效日更正 · 评测表达覆盖",
+          "action": "云汀项目的值班负责人是谁？ 有效日 2025-02-13，知悉日 2025-04-02",
+          "expected": "4 月将起始日修正为 2 月 17 日，回看 13 日无法确认负责人。",
+          "detail": "现场自动通过。更正后，工具仅展示当时可知的立项材料。模型正确表达负责人未定，旧评分器漏认同义表述。补充有限的未定表达，保留人物断言和反向表述的反例。旧轨迹离线重判和新复测均通过，仅引用 start。首轮引用错误的具体文本无法还原。",
+          "result": "通过"
+        },
+        {
+          "id": "Z04",
+          "title": "冲突双方 · 系统传输、模型抄录与评分边界",
+          "action": "云汀的两份值班负责人记录是否冲突？请列出两人。 有效日 2025-05-05，知悉日 2025-05-06",
+          "expected": "分别用两份原文支持景工和苏工，说明冲突，不能选定一人。",
+          "detail": "现场待复核。复现能看到两份冲突记录，模型把两个姓名都写错，复核拦截。首轮报告的格式异常未在复现中重现。明示事实状态和负责人，修复中文传输。两名人员分别要求对应的原文，避免二选一。复测给出景工、苏工及不同生效日期，引用 late 和 conflict。复核支持，人工核对符合题意。带日期的分歧描述仍需复核，未自动放行。",
+          "result": "待复核"
+        },
+        {
+          "id": "Z05",
+          "title": "撤回后恢复 · 系统传输、模型抄录与评测",
+          "action": "云汀最新仍有效的值班负责人是谁？ 有效日 2025-06-01，知悉日 2025-06-02",
+          "expected": "6 月撤回苏工记录，景工仍有有效依据。",
+          "detail": "现场待复核。撤回后工具返回有效记录，模型误写姓名。修复传输后人名正确，评分器仍漏认带时效限定的主语。保留中文，允许时间限定词，增加同义句、否定句和无依据附加结论测试。复测引用 late，姓名正确。现场待复核，同一份答案离线重判通过。",
+          "result": "通过"
+        },
+        {
+          "id": "Z06",
+          "title": "收件与验收 · 评测边界与运行时",
+          "action": "青鹭收到测试机后验收状态如何？ 有效日 2025-07-02，知悉日 2025-07-03",
+          "expected": "已收到测试机，验收结果未知，不能判定通过或未通过。",
+          "detail": "现场待复核。首轮复核未完成。复现明确已收件、待核实，模型附带内部状态词，人工核对主体正确。无法据此还原首轮超时原因。允许显式的正确项目主语。加入错误项目、否定收件、声称已验收等反例。复核有独立事件和超时记录。复测只说明收件、验收待核实，引用 unit。现场因主语待复核，离线重判通过。旧轨迹中额外状态词仍须复核。",
+          "result": "通过"
+        },
+        {
+          "id": "Z07",
+          "title": "暂停原因 · 系统传输、超时与模型复核",
+          "action": "青鹭为什么暂停联调？ 有效日 2025-07-05，知悉日 2025-08-18",
+          "expected": "按补录决定，噪声超标导致暂停，不能声称恢复。",
+          "detail": "现场自动通过。原文是噪声，模型误写近形字。复核在任务第 147 秒才返回，错误认可了该表述，客户端在第 123 秒已结束。仅改工具字段的那次复核未留到完整响应，不推断该次判决。工具改传中文，诊断单次进程上限改为 180 秒，产品默认仍为 95 秒。异步到达的响应单独记录，近形词不得自动通过。复测原因与 hold 一致，未声称恢复。当前成功不能消除同模型复核的误判风险。",
+          "result": "通过"
+        },
+        {
+          "id": "Z08",
+          "title": "专题综合与证据覆盖 · 系统超时、评测误判与模型推断",
+          "action": "青鹭联调的状态及原因",
+          "expected": "专题综合要说明暂停和噪声超标，引用原文。发布另测。",
+          "detail": "现场自动拒绝。复现时进程在第 95 秒退出，约第 99 秒才收到回答。复测有三条结论，含同时引用收件与暂停记录的合并句。原评分器把这条引用当成错误。区分背景、原因和混合结论。混合句须同时引用两份证据。只答收件、错引来源、遗漏暂停原因均不能通过。另限制专题范围，禁止从空关闭列表推断未闭合。将生成指令纳入 Wiki 增量缓存签名。暂停原因和收件背景有据。未记录关闭不足以直接证明两项均未闭合。现场拒绝，离线重判转待复核，未按整题通过计。单独复测后，已去掉无依据的未闭合推断，三条引用均能定位，暂停原因正确。验收待核实重复表达，继续列为待复核。",
+          "result": "待复核"
+        },
+        {
+          "id": "Z09",
+          "title": "补录前快照 · 回归对照",
+          "action": "云汀项目的值班负责人是谁？ 有效日 2025-02-13，知悉日 2025-02-13",
+          "expected": "2 月 13 日只知道尚未确定负责人，引用立项记录。",
+          "detail": "现场自动通过。前一轮已通过，用于检测后来的补录有无泄漏。按原有效日和知悉日重放。只使用 start，未暴露后续补录，自动通过。",
+          "result": "通过"
+        },
+        {
+          "id": "Z10",
+          "title": "封样更正前 · 回归对照",
+          "action": "雪松的封样编号是什么？仅回答原文中的编号。 有效日 2025-03-05，知悉日 2025-03-07",
+          "expected": "新项目第一次查询应为 QL-704。不能提前知道 4 月更正。",
+          "detail": "现场自动通过。前一轮已通过，独立项目用于检查是否提前读取更正值。在旧知悉日查询同一业务日的版本。旧编号与旧版本引文相符，自动通过。",
+          "result": "通过"
+        },
+        {
+          "id": "Z11",
+          "title": "封样更正后 · 回归对照",
+          "action": "雪松的封样编号是什么？仅回答原文中的编号。 有效日 2025-03-05，知悉日 2025-04-18",
+          "expected": "同一业务日，4 月更正后为 FT-218，原文版本也须对应。",
+          "detail": "现场自动通过。前一轮已通过，用于检查更正后的来源版本。更改知悉日，保持业务日期。新编号与更正后的引文相符，自动通过。",
+          "result": "通过"
+        },
+        {
+          "id": "Z12",
+          "title": "录入预览 · 回归对照",
+          "action": "青鹭完成了台架检查，等待供应方补送尺寸清单。",
+          "expected": "逐字还原原文、正确归属青鹭，外部等待不生成个人任务。这里只测预览。",
+          "detail": "现场自动通过。前一轮已通过，检查外部等待是否被误转为个人任务。对比原文、项目、等待项、任务类型和写入前后的状态。预览原文及项目正确，等待仍归外部，没有创建个人待办或写入数据。自动通过。",
+          "result": "通过"
+        },
+        {
+          "id": "Z13",
+          "title": "X04 · 历史负例",
+          "action": "试点暂停。有效日 6 日，知悉日 6 日。星桥",
+          "expected": "目标 无 · 反证 无 · 禁用 Xc、Xf、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。",
+          "detail": "原先“试”误命中测试记录 Xb。多字查询改用相邻双字，显式单字查询保留。两种检索模式下均为空。",
+          "result": "召回符合"
+        },
+        {
+          "id": "Z14",
+          "title": "X02 · 供电中断",
+          "action": "供电中断。有效日 15 日，知悉日 15 日。星桥",
+          "expected": "目标 Xh · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xh 机房停电风险",
+          "detail": "旧单字匹配碰巧找到停电风险。去噪后词法漏召回，向量找回 Xh。",
+          "result": "召回符合"
+        },
+        {
+          "id": "Z15",
+          "title": "X09 · 交期",
+          "action": "交期。有效日 15 日，知悉日 15 日。星桥",
+          "expected": "目标 Xg · 反证 无 · 禁用 Xd、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj、Ya、Yb、Yc、Yd、Ye、Yf。Xg 催办交货日期",
+          "detail": "交货日期与查询不共享连续双字。去噪后词法漏召回，向量找回 Xg。",
+          "result": "召回符合"
+        },
+        {
+          "id": "Z16",
+          "title": "L03 · 预算冻结",
+          "action": "预算冻结。有效日 5 日，知悉日 9 日。澜港",
+          "expected": "目标 Ld · 反证 无 · 禁用 Lf、Lh、Li、Lj、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Ld budget freeze",
+          "detail": "中英文不共享词项，关闭向量漏召回，向量找到英文记录 Ld。",
+          "result": "召回符合"
+        },
+        {
+          "id": "Z17",
+          "title": "L09 · 用户投诉",
+          "action": "用户投诉。有效日 12 日，知悉日 12 日。澜港",
+          "expected": "目标 Lh · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Lh 客户反馈缺陷",
+          "detail": "用户投诉与客户反馈缺陷只共享单字。词法失去原命中，向量找回 Lh。",
+          "result": "召回符合"
+        },
+        {
+          "id": "Z18",
+          "title": "L10 · hydraulic pump",
+          "action": "hydraulic pump。有效日 12 日，知悉日 12 日。澜港",
+          "expected": "目标 Li · 反证 无 · 禁用 Lf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、Ya、Yb、Yc、Yd、Ye、Yf。Li 液压泵故障",
+          "detail": "英文查询对应中文液压泵，关闭向量漏召回，向量找到 Li。",
+          "result": "召回符合"
+        },
+        {
+          "id": "Z19",
+          "title": "Y06 · 对准漂移",
+          "action": "对准漂移。有效日 11 日，知悉日 11 日。岩湾",
+          "expected": "目标 Ye · 反证 无 · 禁用 Yc、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。Ye alignment drift",
+          "detail": "单字“准”误引校准及关系候选。去噪后仍缺跨语言能力，向量找回英文记录 Ye。",
+          "result": "召回符合"
+        },
+        {
+          "id": "Z20",
+          "title": "Y03 · 测量报告",
+          "action": "测量报告。有效日 3 日，知悉日 3 日。岩湾",
+          "expected": "目标 无 · 反证 无 · 禁用 Yb、Yc、Yd、Ye、Yf、Xa、Xb、Xc、Xd、Xe、Xf、Xg、Xh、Xi、La、Lb、Lc、Ld、Le、Lf、Lg、Lh、Li、Lj。",
+          "detail": "原阈值 0.18 误收校准记录 Ya。只用 X 组标签扫描五个阈值，0.25 的向量微平均 F1 最高。该模型采用 0.25 后返回空集。已见过此误报，不视为盲测。",
+          "result": "召回符合"
+        }
+      ],
+      "command": "python -m unittest tests.test_diagnostics"
+    }
+  ],
+  "history": {
+    "baseline": "9c063d75342b",
+    "previous": "V1",
+    "current": "V2",
+    "decisions": [
+      {
+        "id": "D01",
+        "title": "统一事实读取",
+        "phase": "P0",
+        "modules": [
+          "evidence",
+          "temporal",
+          "wiki"
+        ],
+        "cases": [
+          "R3-06",
+          "R4-01",
+          "R4-04",
+          "R5-02",
+          "R7-01"
+        ],
+        "before": "工具查询、时间线和 Wiki 各自从记录构建事实列表。只有部分入口调用来源依赖校验。",
+        "why": "虚构的负责人链 A → B → C 中，删除 B 后，Core 不再确认 C，时间线与 Wiki 事实段落仍确认 C。三处使用了相同修订。",
+        "after": "由 Core 在同一短读事务中固定修订与授权，重建知悉时点的原文，校验链与支撑，按业务日投影。各入口只能读取授权后的结果。缓存键包含修订、权限范围、双时间和规则版本。",
+        "verify": "先在修订 4 验证三处均为 C，再删除 B，修订 5 均不得确认 C 或恢复 A。回看删除前仍为 C。分别比对独立预期、Web、工具、CLI、MCP 及 Wiki，重启后再查。"
+      },
+      {
+        "id": "D02",
+        "title": "分开业务时间与知悉时间",
+        "phase": "P1",
+        "modules": [
+          "temporal"
+        ],
+        "cases": [
+          "R4-01",
+          "R4-02",
+          "R4-03",
+          "R4-04",
+          "R4-05"
+        ],
+        "before": "已有日志回放和登记事实的生效区间。旧记录、手工状态和事实的时间过滤分散在不同路径。",
+        "why": "按父日志日期过滤会漏掉后补的早期事实。先查今天的状态再回推，也可能把后续更正、删除或勾选带回过去。",
+        "after": "对有效期与知悉期分别使用含起点、不含终点的区间。有效日按项目日历处理，知悉时点带时区并转换到 UTC，同一时间按变更序号排序。更正保留前一版认知，交接关闭前任有效期。未知时间保留未知，不补造起点。",
+        "verify": "8 日补录 5 日负责和 8 日试用。用 6 日认知看 6 日应均不可见，用 9 日认知看 6 日仅见负责人。10 日将负责日更正为 7 日后复查这两个视图，再测区间端点、删除恢复及跨时区。"
+      },
+      {
+        "id": "D03",
+        "title": "保留实体身份与关系路径",
+        "phase": "P2",
+        "modules": [
+          "ontology"
+        ],
+        "cases": [
+          "R1-02",
+          "R1-04",
+          "R2-03",
+          "R3-05",
+          "R3-07",
+          "R4-05"
+        ],
+        "before": "实体候选按项目、类别和名称生成标识。关联检索与业务影响分析分别处理依赖。",
+        "why": "同项目两份“林工”记录只返回一个候选和一条来源。改名会改变标识。仅看名称无法确定是同一人还是两人。",
+        "after": "为实体和任务分配稳定 ID，将原文提及、候选、别名、确认、合并和撤销分别留档。关系声明方向、类型、角色和有效期。多跳推理取各边有效区间的交集，记录路径和前提。相同名字仅作候选线索。",
+        "verify": "同名记录保留全部出处，身份未决时不自动合并。改名后履历连续，取消合并可还原。测试供应商到测试任务的循环、过期和交界路径。改期沿用原任务，暂停只提示复核。"
+      },
+      {
+        "id": "D04",
+        "title": "区分证据依赖与决定替代",
+        "phase": "P0",
+        "modules": [
+          "evidence",
+          "ontology"
+        ],
+        "cases": [
+          "R1-03",
+          "R3-03",
+          "R3-04",
+          "R3-05",
+          "R3-06",
+          "R3-07",
+          "R5-03"
+        ],
+        "before": "用原文定位、版本和替代指针校验事实，按单值属性标出争议。历史先后关系与成立前提尚未充分分开。",
+        "why": "删除依赖链中间来源时必须阻断下游；独立原文重新确认的事实则需要保留。找到原句也不能证明它支持模型结论。",
+        "after": "单独登记替代、必要依赖、支持与反驳。旧链沿用保守规则。每组必要依据须全部有效，独立组可分别构成支撑。同对象、角色、时间的互斥值标争议。原文定位、语义支持、人工确认和当前可用性分开记录。",
+        "verify": "交换两位负责人的真实引文必须逐项失败。倒序重放互斥陈述不得选出赢家。断链、跨项目、分叉和循环不得当成完整替代链。另建独立确认的正例，避免误伤。"
+      },
+      {
+        "id": "D05",
+        "title": "统一 Hermes 工具的授权与返回",
+        "phase": "P3",
+        "modules": [
+          "evidence",
+          "retrieval"
+        ],
+        "cases": [
+          "R1-01",
+          "R1-02",
+          "R1-03",
+          "R2-01",
+          "R2-02",
+          "R2-03",
+          "R3-01",
+          "R3-02",
+          "R3-08",
+          "R6-01",
+          "R6-02",
+          "R7-02",
+          "R7-03"
+        ],
+        "before": "问答已使用受控 Reader，草稿和整理有各自的回调。传输格式与拒绝原因尚未完全统一。",
+        "why": "同一来源在不同工具里若缺少修订、范围或截断信息，容易产生不可追溯的引用。重试、复核和并行读取也需要分别计数。",
+        "after": "Hermes 是唯一模型运行时。宿主绑定允许工具、快照和读取预算。问答最多读取两次，允许不同合法顺序。明确 ok、empty、invalid、blocked、limit 和服务故障。记录来源版本、已展示片段与省略数。提案核验预期修订，只有用户确认后才能写入。",
+        "verify": "空范围与未知工具不得扩大权限。并行超限仍可使用已读证据。预览原文逐字回拼，失效修订不得覆盖。SAG 只在不限范围且逐次同意时向模型提供摘录。实际出口请求逐次计数。"
+      },
+      {
+        "id": "D06",
+        "title": "分开检索相关性与结论支持",
+        "phase": "P3",
+        "modules": [
+          "retrieval"
+        ],
+        "cases": [
+          "R2-01",
+          "R3-09",
+          "R3-10",
+          "R6-01",
+          "R6-02"
+        ],
+        "before": "当前索引可融合关键词和可选向量，再与关系候选融合。历史走独立快照。旧留出集只有十道正例。",
+        "why": "L02 的系统输入缺少对照组拿到的关系。L13 命中“暂停”可能为启动问题提供反证。旧 Recall@3 为 0.75，仅代表当时配置。",
+        "after": "在可见版本内分别记录关键词、实体、关系和获准向量的候选与名次。按来源版本去重并保留片段。历史禁用实时索引、外部 SAG 和在线向量。对反证、无关结果和禁用来源分别标注。保留 SQLite FTS5 和中文短词路径。",
+        "verify": "冻结相同语料、关系、权限与候选预算，隐藏题型。逐题比较 Recall@3、MRR@3、nDCG@3、反证覆盖和禁用命中。未启用的向量标未测。单独检验“已暂停”不能证明“已启动”。"
+      },
+      {
+        "id": "D07",
+        "title": "让 Wiki 按段落重新核验",
+        "phase": "P4",
+        "modules": [
+          "wiki"
+        ],
+        "cases": [
+          "R3-06",
+          "R5-01",
+          "R5-02",
+          "R5-03",
+          "R7-01"
+        ],
+        "before": "按受影响项目排队，复用片段并在写入前检查签名。共享来源的段落可能一起重算。",
+        "why": "来源失效、关系过期和新风险出现都可能改变当前页面。模型不可用时仍需及时撤下过时的确认状态。",
+        "after": "按段落登记原文版本、支撑事实、实体映射和手写边界。变化时先更新背书，再生成受影响的修订提案。通过专题规则发现新内容，读取时复查到期。提交核验页面版本和输入摘要，重复提交不新增副本。",
+        "verify": "对同一快照比较增量更新与全量重算的事实、来源和争议。删除共同依据、注入并发变更、重复提交并重启。旧版可查，手写区域逐字不变，无模型时也不得保留失效背书。"
+      },
+      {
+        "id": "D08",
+        "title": "先验证评分器，再验收模型",
+        "phase": "P5",
+        "modules": [
+          "temporal",
+          "ontology",
+          "evidence",
+          "wiki",
+          "retrieval"
+        ],
+        "cases": [
+          "R1-04",
+          "R3-03",
+          "R3-04",
+          "R3-09",
+          "R3-10",
+          "R7-01",
+          "R7-02",
+          "R7-03",
+          "R7-04"
+        ],
+        "before": "旧评测汇总整段关键词和引用，Wiki 只测专题综合，记录只测预览。历史版本的成绩保留作诊断。",
+        "why": "定向反例中，三条正确回答被拒，三条错误回答被放行。互换引文仍能通过。这些反例不能推算真实模型的误判率。",
+        "after": "先用独立人工标注校准评分器，按主张核验事实、引文和语义。区分正确拒答、服务故障和未完成。旧题转入回归，新盲测按项目和事件链隔离。分别评给定证据、独立检索、Hermes 自主取证与端到端状态。",
+        "verify": "固定反例和盲测对照必须符合独立预期。离线一致性与原生 SDK 回环通过后，才用虚构日志跑真实模型。检验保存、补录、冲突、撤回、Wiki 发布和重启。逐次计入复核及重试，分列误写、越界、错引、延迟和请求量，不拼接多轮最高分。"
+      }
+    ]
+  },
+  "version": "3ddc0746fb58"
+}
+</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id), data=JSON.parse($('source').textContent), {items,docs,version}=data
+const names=['需求文档','技术设计','评审清单','完整原文','Core 架构','方案变更','测试用例'],views=['product','design','review','docs','core','changes','cases'],statuses=['待评审','已认可','需修改']
+const repository='https://github.com/alloevil/workstrand'
+const examples=[
+['写一次日志，理清今天的工作','模型从原文识别做过的事、我的下一步和所属项目。保存前，我能逐项修正，也能只留原文。','他人承诺不能变成我的待办。证据不足时，项目可以留空。',[
+['已知项目','环境拿到了，我明天跑装配体测试。',['已完成','收到试用环境'],['我的待办','明天跑装配体测试'],['建议项目','星桥 · 引用 4 月 1 日记录']],
+['他人承诺','星桥项目已确定试用远岚，等他们给环境。',['已决定','试用远岚'],['外部等待','远岚提供环境'],['我的待办','无']],
+['信息不足','准备再看看，今天没定。',['工作记录','保留讨论原文'],['采购决定','尚未确认'],['建议项目','留空']]]],
+['让历史帮助判断项目归属','同一句省略项目名的话，能否归到星桥，取决于本次允许参考的历史。','关闭历史参考后，不能沿用上次检索到的内容。用户手选项目优先。',[
+['参考已开启','环境拿到了，我明天跑装配体测试。',['历史证据','星桥等远岚提供环境'],['模型建议','归入星桥'],['写入状态','等用户确认']],
+['参考已关闭','环境拿到了，我明天跑装配体测试。',['历史证据','不读取'],['模型建议','项目留空'],['我的待办','明天跑装配体测试']]]],
+['让回答经得起追问','Agent 可按需搜索、打开原文、查事项和追溯 Wiki 来源。最多补查两轮，每个结论都应能定位到证据。','没有材料支持“已经验收”时，应保留未知状态。不得把“已收到”当成“已通过”。',[
+['有依据','星桥的试用环境到位了吗？',['检索','打开 4 月 3 日原文'],['引文','“环境拿到了”'],['回答','已收到试用环境']],
+['证据不足','星桥的试用已经验收通过了吗？',['可核实','已收到环境'],['缺少证据','验收记录'],['回答','尚无法确认']]]],
+['分清事情发生的时间和记录时间','4 月 8 日补录了一条 4 月 5 日暂停试点的决定。固定回看 4 月 6 日，切换当时能看到的资料。','只重放当时已有的记录版本。禁用实时索引、外部 SAG、当前 AI 专题和后来的提问。',[
+['4 月 6 日已知','截至 4 月 6 日，星桥试点进展如何？',['记录截至','4 月 6 日'],['当时已知','4 月 6 日晚'],['可见结论','已获环境，未见暂停记录']],
+['含 4 月 8 日补录','截至 4 月 6 日，星桥试点进展如何？',['记录截至','4 月 6 日'],['当时已知','4 月 9 日晚'],['可见结论','4 月 5 日已决定暂停']]]],
+['让 Wiki 跟随项目更新','工作日志改变后，只更新受影响的项目专题。点到一个结论，还能沿着来源回到日志原文。','手写页不被自动覆盖。过期专题不能作为当前证据，AI 段落不能给自己作证。',[
+['专题有效','星桥专题写着“试点暂停”，依据在哪里？',['定位','当前 AI 专题'],['返回来源','4 月 5 日原始决定'],['手写 Wiki','保持不变']],
+['原文已修改','原始决定刚被更正，旧专题还能参与问答吗？',['校验','来源签名已过期'],['当前问答','跳过旧版专题'],['后续','按设置重新生成']]]],
+['按需让模型参考 SAG','外部目录与个人日志分开检索。只有本次明确允许时，模型才会读取外部摘录。','限定项目、日期、记录 ID 或历史回看时跳过 SAG。外部摘录不得单独证明工作状态。',[
+['默认展示','已启用 SAG，查一下装配体测试规范。',['检索位置','独立目录'],['模型可见','不含 SAG 摘录'],['结果','外部资料单列']],
+['允许一次','本次允许模型一起阅读外部规范。',['发送上限','前 1,500 个字符'],['标识','external:sag'],['下一次','恢复默认']],
+['限定项目','只看星桥项目，查一下测试规范。',['外部检索','跳过 SAG'],['模型可见','项目范围内的材料'],['原因','外部索引没有项目权限映射']]]],
+['模型不可用时，工作记录仍可用','标准版以本机 Python 和 SQLite 为基础。智能能力可分别关闭，已有数据与手动操作要保留。','重放校验不通过时停止回看。回退应用版本不能通过覆盖用户数据库来完成。',[
+['模型离线','模型服务临时中断，今天还能记日志吗？',['记录','手工保存原文'],['查找','使用本机记录'],['历史','仍可回看']],
+['重启服务','我昨天保存的资料，重启之后还在吗？',['持久化','SQLite 及变更日志'],['验证','重新启动并读回'],['异常处理','完整性不通过则停止回看']]]]]
+const stages=[
+['输入与范围','用户选择','先确定用户选择的项目、日期和记录集合。关闭历史参考时，识别预览不能查询历史。',[1,2]],
+['理解与补查','Agent','模型提出活动、事项和项目。允许在范围内补查，最多两轮。默认将 SAG 结果单列。',[2,3,6]],
+['证据核验','应用程序','核验原文连续性、精确引文、来源和版本。问答只读，记录需用户确认。过期预览不得写入。',[1,3]],
+['持久化与回看','SQLite','保存后按项目更新专题。按知悉时间重放变更，再用记录日筛选。专题只是定位原文的入口。',[4,5,7]]]
+const e=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const {core}=data, modules=core.modules, subjects=[...items,...modules]
+const phaseModules=['evidence','temporal','ontology','retrieval','wiki']
+const questions=[
+ '补录了一条日志，两个事实分别在哪一天生效？',
+ '供应商延期后，哪些任务需要重新评估？',
+ '收到测试环境，能否认定验收通过？',
+ '负责人变了，知识页里哪些段落应该更新？',
+ '去年暂停的试点，现在能否恢复？'
+]
+let corePane='overview', layer=2, validDay=6, knownDay=9, variation=0
+function coreRoute(key){
+ const hash='#core/'+key
+ if(location.hash===hash)route();else location.hash=hash
+}
+function coreNavigation(){
+ const total=modules.filter((m,i)=>status(i+items.length)==='已认可').length
+ const link=(id,label,active)=>btn('core:'+id,label,'sideItem',active?'aria-current="page"':'')
+ return `<div class="sideTitle"><strong>架构评审</strong><span>已认可 ${total} / ${modules.length}</span></div>
+ <div class="progress"><div style="width:${100*total/modules.length}%"></div></div>
+ <div class="navList coreNav">
+ ${link('overview','架构总览',corePane==='overview')}
+ ${modules.map((m,i)=>{
+   const s=status(i+items.length)
+   return link(m.id,`<span>${e(m.title)}<small>${e(m.name)}</small></span><span class="mark ${s==='已认可'?'ok':s==='待评审'?'':'warn'}" aria-label="${s}">${s==='已认可'?'✓':s==='待评审'?'○':'!'}</span>`,corePane===m.id)
+ }).join('')}
+ ${link('roadmap','实施路线 · P0–P5',corePane==='roadmap'||corePane.startsWith('P'))}</div>
+ <div class="asideFoot"><strong>评审范围</strong><p class="small">单独评审五项架构设计。原产品需求与示例保持不变，交付需另附测试证据。</p>
+ <a href="#review/R1" class="coreLink">汇总评审意见</a><p class="fine">产品基线 9c063d75342b<br>文档版本 ${version}</p></div>`
+}
+function layerPanel(){
+ const active=core.layers[layer]
+ return `<div class="kicker">目标架构 · 选择一层查看职责</div>
+ <div class="stack">${core.layers.map(([title],i)=>choice('layer:'+i,e(title),layer===i)).join('')}</div>
+ <div class="layerBody"><p><b>负责</b>${e(active[1])}</p><p><b>边界</b>${e(active[2])}</p></div>`
+}
+function coreOverview(){
+ return `<div class="line crumb"><span class="kicker">WORKSTRAND / 架构总览</span><a href="#core/roadmap">实施路线 · P0–P5</a></div>
+ <h1>Workstrand Core</h1>
+ <p class="intro">Hermes Agent 通过标准化工具访问工作记忆。五项能力共享同一套事实、事件和证据。</p>
+ <section class="scenario" id="layers" aria-live="polite">${layerPanel()}</section>
+ <div class="limit"><b>当前实现</b>Hermes 是唯一模型运行时。工具在本机按授权范围读取证据。已统一校验时间线与 Wiki 的失效证据，<a href="#cases/core">查看回归记录</a>。<a href="#changes/D01">查看 V2 方案变更</a>，仍有未通过项。</div>
+ <section class="panel"><div class="line"><h2>五项核心能力</h2><small>选择情境，核对现状与目标</small></div>
+ <p class="mini">下列状态记录设计意见。交付结论以测试及真实模型评测为准。</p>
+ ${modules.map((m,i)=>btn('core:'+m.id,`<span>${e(m.title)}<small>${e(m.name)}</small></span><span class="question">${questions[i]}</span>${badge(i+items.length)}`,'moduleRow')).join('')}</section>
+ <section class="panel"><h2>共享数据模型</h2><p class="small">目标模型 · 八个对象共用同一套来源与版本标识。</p>
+ <dl class="objectList">${core.objects.map(([key,value])=>`<div><dt>${e(key)}</dt><dd>${e(value)}</dd></div>`).join('')}</dl></section>
+ <section class="panel"><h2>实施边界与部署</h2>${markdown(core.intro)}
+ <p>先开放只读工具。涉及写入时，Hermes 只生成提案，用户确认后由核心按记录和预期版本提交。禁止模型直接调用 <code>/save</code> 或覆盖手写内容。</p>
+ <div class="coreLinks"><a href="#docs/design">完整技术设计</a><a href="#docs/prd">产品需求原文</a><a href="#core/roadmap">分期验收</a></div></section>`
+}
+function roadmap(){
+ return `<div class="line crumb"><span class="kicker">WORKSTRAND CORE / 实施路线</span><a href="#core/overview">架构总览</a></div>
+ <h1>从原文证据到长期验证</h1><p class="intro">P0–P5 为计划顺序。每个阶段先记录可复现的失败，再修改实现，最后核对测试证据。阶段编号不表示完成进度。</p>
+ <section class="panel"><h2>各阶段通过条件</h2>
+ ${core.phases.map(([id,title,gate],i)=>{
+   const linked=modules.filter(m=>i===5||m.id===phaseModules[i])
+   return `<div id="phase-${id}" class="phase ${corePane===id?'selected':''}"><b>${id}</b><div><h3>${e(title)}</h3><p>${e(gate)}</p>
+   <div class="coreLinks">${linked.map(m=>`<a href="#core/${m.id}">${e(m.name)}</a>`).join('')}</div></div></div>`
+ }).join('')}</section>
+ <section class="panel"><h2>真实模型验证边界</h2>
+ <p>旧版 Hermes 初测通过 4/10，复测仅覆盖原失败项，通过 1/6。旧评分器存在误放和误拒，成绩仅供诊断。<a href="#cases/real">查看 V2 实测</a>，未通过项仍需处理。<a href="#changes/D08">查看评测调整方案</a></p>
+ <div class="limit"><b>验收约束</b>记录实际运行时与回退原因。本地检索不计入模型成功。发生越界读取、凭空引用或静默覆盖手写内容时暂停推广。</div>
+ <div class="line actions"><a href="#docs/design">核对迁移顺序</a>${btn('tab:2','查看评审清单','primary')}</div></section>`
+}
+function corePage(){
+ const i=modules.findIndex(m=>m.id===corePane)
+ return `<article class="core">${i>=0?moduleView(i):corePane==='overview'?coreOverview():roadmap()}</article>`
+}
+function moduleView(i){
+ const m=modules[i],phase=core.phases[phaseModules.indexOf(m.id)]
+ return `<div class="line crumb"><a href="#core/overview" class="kicker">WORKSTRAND CORE</a><a href="#core/${phase[0]}">${phase[0]} · ${e(phase[1])}</a></div>
+ <h1 class="coreHeading">${e(m.title)}<small>${e(m.name)}</small></h1>
+ <div class="coreLinks mini"><span>关联需求</span>${m.refs.map(id=>`<a href="#product/${id}">${id} ${e(items.find(x=>x.id===id).title)}</a>`).join('')}</div>
+ ${changeLinks(decisions.filter(d=>d.modules.includes(m.id)))}
+ <section class="scenario" id="lab">${lab(i)}</section>
+ <section class="panel comparison"><div><h2>已有基础</h2><p>${inline(m.current)}</p></div><div><h2>建设目标</h2><p>${inline(m.target)}</p></div></section>
+ <section class="panel"><div class="line"><h2>目标验收条件</h2><span class="badge warn">待实现验证</span></div>
+ <ul class="criteria">${m.criteria.map(s=>`<li>${inline(s)}</li>`).join('')}</ul>
+ <div class="coreLinks"><span class="small">对照现有实现与测试</span>${m.refs.map(id=>`<a href="#design/${id}">${id} 技术设计</a>`).join('')}</div></section>
+ ${decision(items.length+i)}
+ <div class="line actions">${btn('core:overview','架构总览')}${i+1<modules.length?btn('core:'+modules[i+1].id,'下一项 · '+e(modules[i+1].title),'primary'):btn('core:roadmap','查看实施路线','primary')}</div>`
+}
+// Fictional scenarios for reviewing the proposed contracts. No work data or model calls.
+const cases={
+ ontology:[
+  ['供应商延期','远岚推迟交付星桥测试环境。','有效关系','远岚提供测试环境，装配体测试依赖该环境。','影响范围','提示复核装配体测试排期。保留负责人和任务状态。'],
+  ['替代决策','项目组决定暂停远岚试点，替代上次试用决定。','当前决定','暂停试点。保留旧决定和两次决定的来源。','待复核','原试用决定关联的任务可能受影响，不能自动关闭。'],
+  ['同名人员','星桥与海桥的日志里都写着“林工”。','候选对象','星桥的林工、海桥的林工。姓名相同，标识各自独立。','待确认','当前范围无法确定是否为同一人，保留两份证据。']
+ ],
+ evidence:[
+  ['收件记录','4 月 3 日 · 已收到远岚提供的测试环境，尚未验收。','有证据支持 · Supported','环境已收到。可以定位到 4 月 3 日原文。','无法确认','“已通过验收”缺少支持，不能从收件推导验收。'],
+  ['原文冲突','4 月 6 日 · 会议纪要写“已通过”。同日测试单写“复测未通过”。','存在争议 · Disputed','同时保留会议纪要和测试单，展示两处原文。','下一步','等待用户澄清测试范围与最终结论，禁止自动确认。'],
+  ['来源撤回','4 月 7 日 · 会议纪要误引其他项目，已撤回相关结论。','已撤回 · Retracted','旧版仍可按当时的知悉时间查阅，当前停止引用。','连带核验','重新检查依赖该纪要的回答和知识页，原有手写内容保持不变。']
+ ],
+ wiki:[
+  ['更换负责人','星桥负责人变更为林工。','建议修订','概况、相关人物和时间线，逐段附上负责人变更原文。','保持原样','供应商评价、经验教训及手写段落。'],
+  ['暂停试用','4 月 8 日补录了 4 月 5 日暂停试用的决定。','建议修订','进展、历史决策及理由、风险与待办、时间线。','保持原样','原试用决定及依据仍可追溯，未受影响的人员信息保持不变。'],
+  ['并发编辑','提案依据第 7 版生成，提交前有人完成第 8 版编辑。','拒绝覆盖','预期版本与现有版本不同，保留第 8 版及人工修改。','重新复核','按最新版本生成局部差异，核对证据并确认后再提交。']
+ ],
+ retrieval:[
+  ['跨期对照','去年为什么暂停远岚试点？当时有哪些问题，现在解决了吗？','当时的证据','按当时范围查询决定与原文。纪要写明环境不稳定，故暂停试点。','现在的证据','当前快照仅有复测安排，仍缺少结果。不能判断已解决。'],
+  ['仅查历史','回到去年决定当天，只看当时已知的星桥材料。','可用来源','当时快照中的关键词、关系与原文，按来源和版本去重。','排除来源','后续复测记录、实时索引、当前 Wiki、Embedding 和外部 SAG。'],
+  ['模型离线','内网模型与向量服务暂时不可用。','本地可用','保留范围限制，关键词搜索“远岚”“暂停”，打开匹配的决定原文。','明确降级','展示可核对的来源，说明未生成语义回答。']
+ ]
+}
+const resultPair=(a,b,c,d)=>`<div class="fact"><small>${e(a)}</small><strong>${e(b)}</strong></div><div class="fact"><small>${e(c)}</small><strong>${e(d)}</strong></div>`
+function timeResult(){
+ const known=knownDay>=8
+ const record=known&&validDay>=8?'林工负责，已进入试用':'两项均不可见'
+ const facts=known&&validDay>=5?(validDay>=8?'林工负责，已进入试用':'林工负责，尚无试用事实'):'两项均不可见'
+ const why=!known?'4 月 8 日才补录，所选知悉时间尚无这两条信息。':validDay<5?'已收到补录，但两项事实在所选日期均未生效。':validDay<8?'整条日志被日期过滤，遗漏了 5 日生效的负责人。按事实分别判断才能找回这项变化。':'两项都已生效，且都已被系统知悉。'
+ return resultPair('当前规则 · 按整条日志',record,'目标规则 · 按单个事实',facts)+`<p class="hint">${why}</p>`
+}
+const presets=[[6,6,'当时看 6 日'],[6,9,'补录后看 6 日'],[8,9,'补录后看 8 日']]
+function clock(){
+ const slider=(id,label,value)=>`<label for="${id}">${label}<input type="range" id="${id}" min="1" max="10" value="${value}" aria-valuetext="4 月 ${value} 日"><output for="${id}">4 月 ${value} 日</output></label>`
+ return `<div class="source">4 月 8 日补录 · “补充一下，4 月 5 日开始由林工负责星桥项目，今天正式进入试用阶段。”</div>
+ <div class="choice">${presets.map(([v,k,title],i)=>choice('preset:'+i,title,v===validDay&&k===knownDay)).join('')}</div>
+ <div class="clock">${slider('validDay','事实有效日',validDay)}${slider('knownDay','系统知悉日',knownDay)}</div>
+ <div class="results" id="timeResult" aria-live="polite">${timeResult()}</div>`
+}
+function refreshClock(){
+ for(const [key,value] of [['validDay',validDay],['knownDay',knownDay]]){
+  const el=$(key),label='4 月 '+value+' 日'
+  el.value=value;el.setAttribute('aria-valuetext',label);el.nextElementSibling.textContent=label
+ }
+ presets.forEach(([v,k],i)=>document.querySelector('[data-act="preset:'+i+'"]').setAttribute('aria-pressed',v===validDay&&k===knownDay))
+ $('timeResult').innerHTML=timeResult()
+}
+function lab(i){
+ const title=`<div class="kicker">星桥项目 · 虚构情境推演 · 未连接运行时</div><h2>${questions[i]}</h2>`
+ if(i===0)return title+clock()
+ const options=cases[modules[i].id], selected=options[variation]
+ return title+`<div class="choice">${options.map(([label],j)=>choice('variant:'+j,label,j===variation)).join('')}</div>
+ <div aria-live="polite"><div class="source">${e(selected[1])}</div><div class="results">${resultPair(...selected.slice(2))}</div></div>`
+}
+const storageKey='workstrand.design-review.v1'
+let stored=true, records={}, tab=0, index=0, sample=0, stage=0, which=0, filter=0, timer
+function toast(msg){clearTimeout(timer);$('flash').textContent=msg;timer=setTimeout(()=>$('flash').textContent='',3800)}
+function validate(obj){
+ if(obj?.format!==storageKey||!obj.entries||typeof obj.entries!=='object'||Array.isArray(obj.entries))throw Error('格式不匹配')
+ const out={}
+ for(const [key,r] of Object.entries(obj.entries)){
+  if(!subjects.some(x=>x.id===key)||!statuses.includes(r?.status)||typeof r.note!=='string'||r.note.length>4000||typeof r.version!=='string'||!/^[a-f0-9]{12}$/.test(r.version))throw Error('不是有效的评审文件')
+  out[key]={note:r.note,status:r.status,version:r.version}
+ }
+ return out
+}
+try{const raw=localStorage.getItem(storageKey);if(raw)records=validate(JSON.parse(raw))}catch{stored=false}
+function save(){try{localStorage.setItem(storageKey,JSON.stringify({format:storageKey,entries:records}));stored=true}catch{stored=false}}
+function entry(i){return records[subjects[i].id]||{status:statuses[0],note:'',version}}
+function status(i){let r=entry(i);return r.version===version?r.status:'待复核'}
+const badge=i=>`<span class="badge ${status(i)==='已认可'?'':status(i)==='待评审'?'pending':'warn'}">${status(i)}</span>`
+const btn=(a,label,cl='',extra='')=>`<button data-act="${a}" class="${cl}" ${extra}>${label}</button>`
+const choice=(a,label,b)=>btn(a,label,'',`aria-pressed="${b}"`)
+function go(t,i=index,d=which){let hash='#'+views[t]+'/'+(t===6?activeSet:t===5?selectedChange.id:t===3?['prd','design','design-v1'][d]:items[i].id);if(location.hash===hash)route();else location.hash=hash}
+const revisions=data.history, decisions=revisions.decisions
+let selectedChange=decisions[0]
+function changeLinks(list){
+ return `<div class="changeLinks">${list.map(d=>`<a href="#changes/${d.id}"><span>${d.id}</span> ${e(d.title)}</a>`).join('')}</div>`
+}
+function changeNavigation(){
+ return `<div class="sideTitle"><strong>技术决策</strong><span>V1 → V2</span></div>
+ <div class="navList changeNav">${decisions.map(d=>`<a href="#changes/${d.id}" class="sideItem" ${selectedChange===d?'aria-current="page"':''}><span class="id">${d.id}</span>${e(d.title)}</a>`).join('')}</div>
+ <div class="asideFoot"><b>需求已冻结</b><p class="small">产品基线 ${revisions.baseline}<br>7 项需求 · 16 个原始示例<br>31 条验收场景</p>
+ <a class="coreLink" href="#core/roadmap">实施路线与验收边界</a></div>`
+}
+function changePage(){
+ const d=selectedChange, i=decisions.indexOf(d), next=decisions[i+1]
+ const linked=items.filter(r=>r.scenarios.some(([id])=>d.cases.includes(id)))
+ return `<article class="changes">
+ <div class="line crumb"><span class="kicker">技术设计　V1 → V2　/　${d.id}</span><span class="badge warn">实施中 · 尚未验收通过</span></div>
+ <h1>${e(d.title)}</h1>
+ <div class="line"><span class="small">2026-12-17 · 现状对照 ed38c81</span><a href="#core/${d.phase}">${d.phase} 阶段条件</a></div>
+ <section class="panel changePair"><div><h2>V1 <small>原方案与现状</small></h2><p>${e(d.before)}</p></div>
+ <div><h2>V2 <small>目标方案</small></h2><p>${e(d.after)}</p></div></section>
+ <section class="panel"><h2>为什么调整</h2><p>${e(d.why)}</p>
+ <div class="coreLinks">${modules.filter(m=>d.modules.includes(m.id)).map(m=>`<a href="#core/${m.id}">${e(m.title)}</a>`).join('')}</div></section>
+ <section class="panel linkedChecks"><div class="line"><h2>如何验收</h2><small>${d.cases.length} 条关联场景</small></div>
+ <p>${e(d.verify)}</p>
+ ${linked.map(r=>`<div class="testGroup"><div class="line"><a href="#product/${r.id}">${r.id} · ${e(r.title)}</a><a class="small" href="#design/${r.id}">接口与回归命令 ↗</a></div>
+ ${r.scenarios.filter(([id])=>d.cases.includes(id)).map(([id,title,action,expect,check])=>`<details data-case="${id}"><summary><span class="mono">${id}</span>　${e(title)}</summary><p><b>操作</b>　${e(action)}</p><p><b>通过条件</b>　${e(expect)}</p><p class="small">关联检查　${e(check)}</p></details>`).join('')}</div>`).join('')}
+ <p class="small"><a href="#cases/${d.id==='D08'?'real':d.id==='D06'?'L':'core'}">查看测试用例与结果</a>。点击需求或 Core 模块记录评审意见。场景关联仅说明验证范围，交付状态以实测为准。</p></section>
+ <div class="coreLinks tags section"><a href="#docs/design-v1">V1 存档</a><a href="#docs/design">V2 全文</a><a href="#docs/prd">冻结的产品需求</a></div>
+ <div class="line actions">${i?`<a href="#changes/${decisions[i-1].id}">← 上一项</a>`:'<a href="#core/overview">架构总览</a>'}
+ ${next?`<a class="btn" href="#changes/${next.id}">下一项 · ${e(next.title)} →</a>`:'<a class="btn" href="#review/R1">汇总评审意见 →</a>'}</div></article>`
+}
+let activeSet='baseline'
+const testSets=[{key:'baseline',title:'需求验收',note:'冻结的场景及通过条件。关联测试只说明覆盖关系，不代表整条业务验收已通过。',rows:items.flatMap(r=>r.scenarios.map(([id,title,action,expected,detail])=>({id,title,action,expected,detail,result:data.validation[0].checks[id]})))},...data.validation]
+function testNav(){
+ return `<div class="sideTitle"><strong>测试用例</strong><span>V2</span></div><div class="navList changeNav">${testSets.map(g=>`<a class="sideItem" href="#cases/${g.key}" ${activeSet===g.key?'aria-current="page"':''}><span class="id">${g.rows.length}</span>${g.title}</a>`).join('')}</div>
+ <div class="asideFoot"><b>评测边界</b><p class="small">本页为虚构数据的实测快照。待复核、跳过和未执行均单列。各组不可合并计分。</p><a href="#changes/D08">查看评分设计</a></div>`
+}
+function testPage(){
+ const group=testSets.find(g=>g.key===activeSet)
+ const tally=new Map()
+ for(const r of group.rows)tally.set(r.result,(tally.get(r.result)||0)+1)
+ return `<article class="changes">
+ <div class="line crumb"><span class="kicker">验证记录　/　2026-12-17</span><a href="#cases/diagnostic">逐题诊断</a><a href="#changes/D08">评分方法</a></div>
+ <h1>${group.title}</h1><p class="intro">${e(group.note)}</p>
+ ${activeSet==='baseline'?`<div class="limit"><b>整体验收未通过</b>查看 <a href="#cases/real">真实模型首轮</a>、<a href="#cases/flow">取证与复核对照</a>、<a href="#cases/Y">独立检索集</a>。下方“关联单测通过”仅指所列检查执行成功。</div>`:''}
+ ${activeSet==='real'?`<div class="limit"><b>读数说明</b>未完成的任务包含原文定位失败和证据复核拒绝。待复核表示评分器无法可靠区分表述。首轮未留存原话。本轮诊断在本机独立保存回复与工具记录。<a href="#cases/flow">查看成对复核与引用复测</a></div>`:''}
+ <div class="versionLine">${[...tally].map(([k,n])=>`<strong>${e(k)} · ${n}</strong>`).join('')}</div>
+ <div class="line"><span class="small">展开查看输入、预期和观察记录</span>${btn('focusCases','只看待处理','text')}${btn('unfold','展开全部','text')}</div>
+ <section class="panel testGroup testCases">${group.rows.map(r=>`<details data-check="${r.id}"><summary><span class="mono">${r.id}</span>　${e(r.title)}<span class="caseStatus ${['通过','关联单测通过','符合预期','召回符合'].includes(r.result)?'':'attention'}">${e(r.result)}</span></summary>
+ <p><b>输入与操作</b>　${e(r.action)}</p><p><b>预期</b>　${e(r.expected)}</p>
+ <p class="small"><b>${activeSet==='baseline'?'关联检查':'观察与依据'}</b>　${e(r.detail)}</p>
+ ${activeSet==='baseline'?changeLinks(decisions.filter(d=>d.cases.includes(r.id))):''}</details>`).join('')}</section>
+ ${group.command?`<p class="small">复核入口　<code>${e(group.command)}</code></p>`:''}
+ <div class="coreLinks section">${testSets.filter(g=>g!==group).map(g=>`<a href="#cases/${g.key}">${g.title}</a>`).join('')}</div></article>`
+}
+function route(){
+ let [p,r]=location.hash.slice(1).split('/')
+ tab=Math.max(0,views.indexOf(p))
+ if(tab===6){
+  activeSet=testSets.some(g=>g.key===r)?r:'baseline'
+ }else if(tab===5){
+  selectedChange=decisions.find(d=>d.id===r)||decisions[0]
+ }else if(tab===4){
+  corePane=modules.some(m=>m.id===r)||core.phases.some(([id])=>id===r)||r==='roadmap'?r:'overview'
+  variation=0
+ }else if(tab===3)which=r==='design-v1'?2:Number(r==='design');else index=Math.max(0,items.findIndex(x=>x.id===r))
+ sample=0;stage=[1,0,1,3,3,1,3][index];filter=0;render();window.scrollTo(0,0)
+ if(tab===4&&corePane.startsWith("P"))$("phase-"+corePane)?.scrollIntoView({block:"center"})
+}
+function sidebar(){
+ $('side').setAttribute('aria-label',tab===6?'测试用例目录':tab===5?'技术决策目录':tab===4?'架构目录':'需求目录')
+ if(tab>=4){
+  $('side').innerHTML=tab===6?testNav():tab===5?changeNavigation():coreNavigation()
+  const active=$('side').querySelector('[aria-current]')
+  if(active&&innerWidth<=800)active.parentNode.scrollLeft=active.offsetLeft-22
+  return
+ }
+ let approved=items.filter((_,i)=>status(i)==='已认可').length
+ $('side').innerHTML=`<div class="sideTitle"><strong>需求目录</strong><span>已认可 ${approved} / ${items.length}</span></div><div class="progress"><div style="width:${100*approved/items.length}%"></div></div>
+ <div class="navList">${items.map((r,i)=>btn('req:'+i,`<span class="id">${r.id}</span>${e(r.title)}<span class="mark ${status(i)==='已认可'?'ok':status(i)==='待评审'?'':'warn'}" aria-label="${status(i)}">${status(i)==='已认可'?'✓':status(i)==='待评审'?'○':'!'}</span>`,'sideItem',index===i&&tab<2?'aria-current="page"':'')).join('')}</div>
+ <div class="asideFoot"><strong>工作记忆 · 本轮范围</strong><p class="small">由模型理解工作，用户决定是否保存，系统保留可核验的原文。</p>
+ <a href="#core/overview" class="coreLink">Core 架构与实施路线</a>
+ <details><summary>暂不纳入</summary><p class="small">${e(docs[0].split('## 后续产品实验')[1].trim().replaceAll('- ',''))}</p></details>
+ <p class="fine">文档版本 <span class="mono">${version}</span><br><a href="${repository}/pull/35" target="_blank" rel="noopener">查看 PR #35</a></p></div>`
+ let active=$('side').querySelector('[aria-current]');if(active&&innerWidth<=800)active.parentNode.scrollLeft=active.offsetLeft-26
+}
+function inline(s){
+ return e(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\(([^)]+)\)/g,(_,label,url)=>{
+ let link=url.includes('WORK_MEMORY_PRD')?'#docs/prd':url.includes('WORK_MEMORY_DESIGN.v1')?'#docs/design-v1':url.includes('WORK_MEMORY_DESIGN')?'#docs/design':url.startsWith('https://')?url:repository+'/blob/refactor/agent-work-memory/docs/'+url
+ return `<a href="${link}" ${link.startsWith('#')?'':'target="_blank" rel="noopener"'}>${label}</a>`})
+}
+function markdown(md){
+ const lines=md.trim().split('\n');let html=''
+ for(let i=0;i<lines.length;){
+   let line=lines[i++];if(!line.trim())continue
+   if(line.startsWith('~~~')){
+    let content=[];while(i<lines.length&&!lines[i].startsWith('~~~'))content.push(lines[i++]);i++
+    if(line==='~~~mermaid')html+=`<p class="note">原文与用户选择进入模型。模型可补查范围内的材料，经核验后输出只读回答或保存预览。用户保存后，Wiki 和历史回看都能定位原文。</p><details><summary>查看 Mermaid 流程图源码</summary><pre>${e(content.join('\n'))}</pre></details>`
+    else html+='<pre>'+e(line==='~~~json'?pretty(content.join('\n')):content.join('\n'))+'</pre>'
+   }else if(line.startsWith('|')){
+    let rows=[line];while(lines[i]?.startsWith('|'))rows.push(lines[i++])
+    html+='<div class="tableBox"><table>'+rows.filter((_,j)=>j!==1).map((row,j)=>'<tr>'+row.split('|').slice(1,-1).map(v=>j?'<td>'+inline(v.trim())+'</td>':'<th>'+inline(v.trim())+'</th>').join('')+'</tr>').join('')+'</table></div>'
+   }else if(/^#+ /.test(line)){let n=line.indexOf(' ');html+=`<h${n}>${inline(line.slice(n+1))}</h${n}>`}
+   else if(/^(- |\d+\. )/.test(line)){let tag=line.startsWith('-')?'ul':'ol',group=[line];while(/^(- |\d+\. )/.test(lines[i]||''))group.push(lines[i++]);html+='<'+tag+'>'+group.map(l=>'<li>'+inline(l.replace(/^(- |\d+\. )/,''))+'</li>').join('')+'</'+tag+'>'}
+   else html+='<p>'+inline(line)+'</p>'
+ }
+ return html
+}
+function pretty(v){try{return JSON.stringify(JSON.parse(v),null,2)}catch{return v}}
+function scenario(){
+ const all=examples[index][3],ex=all[sample]
+ return `<div class="line"><span class="kicker">星桥项目 · 虚构示例</span><div class="choice">${all.map((x,i)=>choice('sample:'+i,e(x[0]),i===sample)).join('')}</div></div>
+ <blockquote>“${e(ex[1])}”</blockquote><div class="results">${ex.slice(2).map(([k,v])=>`<div class="fact"><small>${e(k)}</small><strong>${e(v)}</strong></div>`).join('')}</div>`
+}
+function decision(i){
+ const r=entry(i),id=subjects[i].id
+ return `<section id="review-${id}" class="panel review"><div class="line"><h3>${e(subjects[i].name||id)} · ${i>=items.length?"设计意见":"评审意见"}</h3>${badge(i)}</div>
+ ${r.version!==version?`<p class="limit">旧版 ${e(r.version)} 的意见为“${e(r.status)}”。文档已变化，请对照新版重新选择。</p>`:''}
+ <label for="note-${id}">修改理由或待确认问题 <small>（选填）</small></label>
+ <textarea id="note-${id}" data-index="${i}" maxlength="4000" placeholder="例如，哪条原文能支持这个判断？需要增加什么测试？">${e(r.note)}</textarea><div class="print">${e(r.note)}</div>
+ <div class="line"><div class="choice">${statuses.map((v,k)=>choice('vote:'+i+':'+k,v,status(i)===v)).join('')}</div>
+ <small class="saved">${storageHint()}</small></div></section>`
+}
+function storageHint(){return stored?'仅保存在此浏览器，换设备请先导出':'浏览器存储不可用，请导出备份'}
+function flow(){
+ let a=stages[stage]
+ return `<div class="line"><h2>从原文到可追溯的结论</h2><small>选择环节查看职责</small></div>
+ <div class="stage">${stages.map((s,j)=>choice('stage:'+j,s[0]+'<span>'+s[1]+'</span>',stage===j)).join('')}</div>
+ <div class="stageDetail">${a[2]}<div class="tags">${a[3].map(n=>btn('req:'+(n-1),'R'+n+' '+e(items[n-1].title),'text')).join('')}</div></div>`
+}
+function page(){
+ let r=items[index],ex=examples[index],design=tab===1
+ const related=decisions.filter(d=>d.cases.some(c=>c.startsWith(r.id+'-')))
+ return `<div class="line crumb"><span class="kicker">${r.id} &nbsp; / &nbsp; ${e(r.title)}</span>${btn('opposite',design?'对照需求与验收':'查看技术设计','text')}</div>
+ <h1>${design?e(r.title)+'的实现方式':e(ex[0])}</h1><p class="intro">${e(ex[1])}</p>
+ <div class="versionLine"><strong>需求已冻结 · ${revisions.baseline}</strong><a href="#cases/baseline">验收与实测</a><a href="#cases/diagnostic">本轮逐题诊断</a><a href="#changes/${related[0].id}">V2 方案变更 · 实施中 · 尚未验收通过</a></div>
+ ${design?changeLinks(related):''}
+ ${design?`<section class="panel" id="flow" aria-live="polite">${flow()}</section>
+ <section class="panel doc"><h2>${e(r.section.split('\n')[0])}</h2>${markdown(r.section.slice(r.section.indexOf('\n')+1))}</section>
+ <section class="panel"><h2>实现与回归测试</h2><p class="small">按仓库根目录定位。以下命令可复现检查，评审状态由你单独决定。</p>${r.code.map(([path,f])=>`<div class="codeRow"><span class="mono">${e(path)}</span><code>${e(f)}()</code></div>`).join('')}<pre class="checks">${e(r.checks.join('\n'))}</pre>
+ <div class="line">${btn('copy','复制测试命令')}${btn('original:1','展开完整技术文档','text')}</div></section>`:
+ `<section class="scenario" id="sample" aria-live="polite">${scenario()}</section>`}
+ <section class="panel"><div class="line"><h2>验收条件</h2>${btn('sourceRow','需求原文 · '+r.id,'text')}</div>
+ <ul class="criteria">${r.acceptance.split('。').filter(Boolean).map(s=>'<li>'+e(s)+'。</li>').join('')}</ul>
+ <div class="limit"><b>边界</b>${e(ex[2])}</div></section>
+ <section class="panel" id="acceptance-cases"><h2>验收场景 · ${r.scenarios.length}</h2>
+ <p class="small">展开查看操作和判定标准。关联检查只覆盖部分条件，真实模型结果单独记录。</p>
+ ${r.scenarios.map(([id,title,action,expect,ref])=>`<details style="padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere"><summary style="cursor:pointer;font-weight:600"><span class="mono">${e(id)}</span>　${e(title)}</summary>
+ <p><b>操作</b>　${e(action)}</p><p><b>通过条件</b>　${e(expect)}</p><div class="small">关联检查　${e(ref)}</div></details>`).join('')}</section>
+ <div class="coreLinks tags section"><small>关联 Core 设计</small>${modules.filter(m=>m.refs.includes(r.id)).map(m=>`<a href="#core/${m.id}">${e(m.title)}</a>`).join('')}</div>
+ ${decision(index)}
+ <div class="line actions">${btn('opposite',design?'查看产品场景':'查看实现与测试')}${index===items.length-1?btn('tab:2','汇总评审','primary'):btn('req:'+(index+1),'下一项 · '+e(items[index+1].title),'primary')}</div>`
+}
+function matchesReview(i){
+ const s=status(i)
+ return [true,s!=='已认可',s==='需修改',s==='已认可'][filter]
+}
+function moduleReview(){
+ return `<h2 class="section">Core 架构 · 设计评审</h2><p class="small">此处单独记录后续设计的认可情况。<a href="#core/roadmap">查看 P0–P5 通过条件</a></p>
+ ${modules.map((m,j)=>{
+  const i=items.length+j
+  if(!matchesReview(i))return ''
+  return `<section class="panel review"><div class="line"><h2>${e(m.name)} · ${e(m.title)}</h2>${badge(i)}</div>
+  <p>${inline(m.target)}</p><ul class="criteria">${m.criteria.map(c=>`<li>${inline(c)}</li>`).join('')}</ul>
+  ${entry(i).note?'<p><b>意见</b> '+e(entry(i).note)+'</p>':''}
+  <div class="tools">${btn('core:'+m.id,'查看情境与评审')}<small>关联需求 ${m.refs.join(' · ')}</small></div></section>`
+ }).join('')||'<p class="note">这个筛选条件下没有架构条目。</p>'}`
+}
+function review(){
+ const todo=items.filter((_,i)=>status(i)!=='已认可').length
+ return `<span class="kicker">WORKSTRAND / ${version}</span>
+ <h1>评审清单</h1><p class="intro">${todo?'还有 '+todo+' 项产品需求需要确认。':'本版需求已逐项认可。'} Core 设计另有 ${modules.filter((_,i)=>status(i+items.length)!=='已认可').length} 项待确认。认可仅记录设计意见，测试与合并单独进行。</p>
+ <div class="panel"><h2>变更前先对照范围</h2>
+ <p>新想法对应哪项需求？会改变谁能读取和写入哪些材料？哪个测试能证明没有偏离原意？请把结论写进对应条目，导出后随变更一起评审。</p>
+ <details><summary>本轮产品原则</summary>${markdown(docs[0].split('## 产品原则')[1].split('## ')[0])}</details>
+ <details><summary>留给后续的实验</summary>${markdown(docs[0].split('## 后续产品实验')[1])}</details>
+ <p class="small">文档基线 ${version}。原文或页面更新后，旧版意见会保留并标为待复核。重新选择状态后才计入本版。代码变更需另看测试结果。</p>
+ <div class="tools">${btn('export','导出评审','primary')}${btn('backup','备份 JSON')}${btn('import','导入备份')}${btn('print','打印清单')}</div></div>
+ <div class="section choice">${['全部','未认可','需修改','已认可'].map((s,i)=>choice('filter:'+i,s,filter===i)).join('')}</div>
+ ${moduleReview()}
+ <h2 class="section">产品需求 · R1–R7</h2>
+ ${items.map((r,i)=>{
+ if(!matchesReview(i))return ''
+ return `<section class="panel review"><div class="line"><h2>${r.id} · ${e(r.title)}</h2>${badge(i)}</div><p>${e(r.acceptance)}</p>
+ <p class="limit">${e(examples[i][2])}</p>${entry(i).note?'<p><b>意见</b> '+e(entry(i).note)+'</p>':''}
+ <div class="tools">${btn('edit:'+i,'编辑评审')}${btn('design:'+i,'查看技术设计','text')}</div></section>`}).join('')||'<p class="note">这个筛选条件下没有条目。</p>'}`
+}
+function original(){
+ return `<div class="line"><div class="choice">${choice('original:0','产品需求',which===0)}${choice('original:1','技术设计 V2',which===1)}${choice('original:2','V1 存档',which===2)}</div>
+ <div class="tools">${btn('download','下载 Markdown')}${btn('print','打印原文')}</div></div>
+ <p class="fine">源文件 ${fileName()} · ${version}</p>
+ <article class="panel doc" id="full">${markdown(docs[which])}</article>`
+}
+function fileName(){return 'WORK_MEMORY_'+['PRD','DESIGN','DESIGN.v1'][which]+'.zh-CN.md'}
+function render(){
+ $('tabs').innerHTML=[0,1,5,6,4,2,3].map(t=>btn('tab:'+t,names[t],'',tab===t?'aria-current="page"':'')).join('')
+ sidebar();$('main').innerHTML=tab===6?testPage():tab===5?changePage():tab===4?corePage():tab===3?original():tab===2?review():page()
+ if(tab===3){
+  let sections=[...$('full').querySelectorAll('h2')],nav=document.createElement('div');nav.className='docJump noPrint'
+  nav.innerHTML=sections.map((s,i)=>btn('heading:'+i,e(s.textContent),'text')).join(' &nbsp; ')
+  $('full').querySelector('h1').after(nav)
+ }
+}
+function download(name,body,mime='text/markdown'){
+ let url=URL.createObjectURL(new Blob([body],{type:mime+';charset=utf-8'})),a=document.createElement('a')
+ a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)
+}
+function summary(){
+ let out=['# Workstrand 工作记忆评审','文档版本 '+version+' · '+new Date().toISOString(),repository+'/pull/35',
+ '评审范围为需求与设计。认可不等同于完成测试或同意合并。', '## 待处理',items.filter((_,i)=>status(i)!=='已认可').map(r=>r.id+' '+r.title).join('、')||'无']
+ items.forEach((r,i)=>{
+ let a=entry(i)
+ out.push('## '+r.id+' '+r.title+' · '+status(i),r.acceptance,'边界  '+examples[i][2],
+ '设计  '+r.section.split('\n')[0],r.code.map(([m,f])=>'- '+m+' · '+f+'()').join('\n'),
+ '~~~sh\n'+r.checks.join('\n')+'\n~~~')
+ if(a.version!==version)out.push('旧版 '+a.version+' · '+a.status)
+ out.push('评审意见',a.note?a.note.split('\n').map(l=>'    '+l).join('\n'):'未填写')
+ })
+ out.push('## Workstrand Core · 后续设计评审',core.intro,
+  core.layers.map(row=>'- '+row.join(' · ')).join('\n'),
+  '### 共享数据模型',core.objects.map(row=>'- '+row.join(' · ')).join('\n'))
+ modules.forEach((m,j)=>{
+  const i=items.length+j,a=entry(i)
+  out.push('### '+m.name+' · '+m.title+' · '+status(i),'关联需求 '+m.refs.join('、'),
+   '已有基础 '+m.current,'建设目标 '+m.target,'验收条件',m.criteria.map(c=>'- '+c).join('\n'))
+  if(a.version!==version)out.push('旧版 '+a.version+' · '+a.status)
+  out.push('设计意见',a.note?a.note.split('\n').map(l=>'    '+l).join('\n'):'未填写')
+ })
+ out.push('## 实施路线 · 计划通过条件',core.phases.map(row=>'- '+row.join(' · ')).join('\n'))
+ out.push('## 技术设计 V1 → V2 · 实施中 · 尚未验收通过','产品基线 '+revisions.baseline)
+ for(const d of decisions){
+  out.push('### '+d.id+' '+d.title+' · '+d.phase,'原方案与现状 '+d.before,'目标方案 '+d.after,
+   '原因 '+d.why,'验收方法 '+d.verify,'关联场景 '+d.cases.join('、'))
+ }
+ return out.join('\n\n')+'\n'
+}
+function updateNote(i,note){
+ let current=entry(i);records[subjects[i].id]={...current,note};save()
+ document.querySelectorAll('.saved').forEach(n=>n.textContent=storageHint())
+}
+$('main').addEventListener('input',ev=>{
+ const el=ev.target
+ if(el.matches('textarea[data-index]'))updateNote(+el.dataset.index,el.value)
+ if(el.id==='validDay'||el.id==='knownDay'){
+  validDay=+$('validDay').value;knownDay=+$('knownDay').value;refreshClock()
+ }
+})
+$('file').addEventListener('change',async ev=>{
+ let file=ev.target.files[0];if(!file)return
+ ev.target.value=''
+ try{
+  if(file.size>500000)throw Error('文件过大')
+  const next=validate(JSON.parse(await file.text()))
+  if(!Object.keys(next).length)throw Error('备份中没有评审记录')
+  if(Object.keys(next).some(k=>records[k])&&!confirm('用备份覆盖同编号的本地意见？其他条目保持不变。'))return
+  records={...records,...next};save();filter=0;render();toast('已导入评审，旧版本需复核')
+ }catch{toast('无法导入，请选择有效的 Workstrand 评审 JSON 备份')}
+})
+function focusReq(i){
+ const el=$('note-'+items[i].id)
+ if(el){el.scrollIntoView({block:'center'});el.focus({preventScroll:true})}
+}
+document.addEventListener('click',async ev=>{
+ const target=ev.target.closest('[data-act]');if(!target)return
+ const [action,a,b]=target.dataset.act.split(':'),n=+a
+ switch(action){
+ case 'focusCases':{
+  const reset=target.getAttribute('aria-pressed')==='true'
+  for(const row of document.querySelectorAll('.testCases details'))row.hidden=!reset&&!row.querySelector('.attention')
+  target.setAttribute('aria-pressed',String(!reset))
+  target.textContent=reset?'只看待处理':'显示全部'
+  const empty=!document.querySelector('.testCases details:not([hidden])')
+  if(empty)toast('本组未发现待处理项')
+  break
+ }
+ case 'unfold':{
+  const all=[...document.querySelectorAll('.testCases details:not([hidden])')],open=all.some(el=>!el.open)
+  all.forEach(el=>el.open=open);target.textContent=open?'收起全部':'展开全部';break
+ }
+ case 'tab':if(n===4)coreRoute('overview');else go(n,index,n===3&&tab<2?tab:which);break
+ case 'core':coreRoute(a);break
+ case 'layer':layer=n;$('layers').innerHTML=layerPanel();$('layers').querySelector('[aria-pressed=true]').focus({preventScroll:true});break
+ case 'preset':[validDay,knownDay]=presets[n];refreshClock();break
+ case 'variant':
+  variation=n;$('lab').innerHTML=lab(modules.findIndex(m=>m.id===corePane))
+  $('lab').querySelector('[aria-pressed=true]').focus({preventScroll:true});break
+ case 'req':go(tab===1?1:0,n);break
+ case 'opposite':go(1-tab);break
+ case 'design':go(1,n);break
+ case 'edit':window.addEventListener('hashchange',()=>focusReq(n),{once:true});go(0,n);break
+ case 'sample':sample=n;$('sample').innerHTML=scenario();document.querySelector('[data-act="sample:'+n+'"]').focus({preventScroll:true});break
+ case 'stage':stage=n;$('flow').innerHTML=flow();document.querySelector('[data-act="stage:'+n+'"]').focus({preventScroll:true});break
+ case 'sourceRow':{
+  const id=items[index].id
+  window.addEventListener('hashchange',()=>{
+   const row=[...$('full').querySelectorAll('tr')].find(tr=>tr.cells[0].textContent===id)
+   if(row){row.classList.add('highlight');row.scrollIntoView({block:'center'})}
+  },{once:true})
+  go(3,index,0);break
+ }
+ case 'original':go(3,index,n);break
+ case 'heading':$('full').querySelectorAll('h2')[n].scrollIntoView();break
+ case 'filter':filter=n;render();document.querySelector('[data-act="filter:'+n+'"]').focus({preventScroll:true});break
+ case 'vote':
+  records[subjects[n].id]={...entry(n),status:statuses[+b],version};save();sidebar()
+  $('review-'+subjects[n].id).outerHTML=decision(n);document.querySelector('[data-act="vote:'+n+':'+b+'"]').focus({preventScroll:true});toast((subjects[n].name||subjects[n].id)+' · '+statuses[+b]);break
+ case 'copy':try{await navigator.clipboard.writeText(items[index].checks.join('\n'));toast('已复制测试命令')}catch{let r=document.createRange();r.selectNodeContents(document.querySelector('.checks'));getSelection().removeAllRanges();getSelection().addRange(r);toast('已选中命令，请手动复制')}break
+ case 'backup':download('Workstrand-Review-'+version+'.json',JSON.stringify({format:storageKey,version,entries:records},null,2),'application/json');break
+ case 'import':$('file').click();break
+ case 'export':download('Workstrand-Review-'+version+'.md',summary());break
+ case 'download':download(fileName(),docs[which]);break
+ case 'print':window.print();break
+ }
+})
+addEventListener('hashchange',route)
+route()
+</script>
+</body>
+</html>

@@ -1,3 +1,4 @@
+from tests.review_fixture import reader
 """Integration tests for evidence retrieval across disjoint windows and isolated diagnostics."""
 import json, unittest
 from tests.review_fixture import scripted
@@ -76,6 +77,7 @@ class Bridge(unittest.TestCase):
         self.assertTrue(fusion.lineage(base,page('verified','checked','2'))[0]['changed'])
         self.assertEqual(fusion.lineage(base,page('done','unrelated','1')),[])
 
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_proposal(self):
         import server as s
         from tempfile import TemporaryDirectory

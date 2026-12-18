@@ -2,7 +2,7 @@
 import sys
 from backend import memory_engine as mem
 from backend import intelligence as intel
-from backend import task_judgment, entry
+from backend import task_judgment, entry, work_memory, facts, tools
 SELF=sys.modules[__name__]
 from datetime import date
 import hashlib
@@ -14,7 +14,6 @@ import sqlite3
 import subprocess
 import threading
 WIKI=threading.Event()
-import urllib.request
 import webbrowser
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -90,7 +89,7 @@ def state(c):
         statuses.append(status)
     backend={'sag-fast':'SAG 快速','sag-text':'SAG 文本','sag-deep':'SAG 深度'}.get(MODE,'本地文本')
     return dict(rows=rows if rev else None,rev=rev,auto=AUTO,plus=opt('SERVER')=='fastapi',autoWiki=intel.enabled(SELF,'AUTO_WIKI'),
-                semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime=opt('AGENT_RUNTIME','basic'),
+                semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime='hermes',
                 modelReady=bool(opt('MODEL_URL') and opt('MODEL_NAME')),backend=backend,mode=MODE,
                 draftMemory=intel.enabled(SELF,'DRAFT_MEMORY'), suggestDraft=intel.enabled(SELF,'DRAFT_SUGGEST'), agentRole=opt('AGENT_ROLE','research'),
                 agentUse=intel.enabled(SELF,'AGENT_USE_MODEL'), pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
@@ -128,9 +127,12 @@ def update(d,retry=False):
         if retry:
             c.execute("UPDATE notes SET status='pending' WHERE status='failed'")
         else:
+            now = mem.now()
             previous = {x['id']: x for x in prev['rows'] or []}
             for row in d['rows']:
-                validate_days(row, previous.get(row['id']))
+                original = previous.get(row['id'])
+                validate_days(row, original)
+                facts.preserve(row, original, now)
             if prev['rows'] is not None:
                 c.execute('INSERT INTO backups VALUES (?,?)',(prev['rev'],dump(prev['rows'])))
                 c.execute('DELETE FROM backups WHERE rev<=?',(prev['rev']-10,))
@@ -152,24 +154,17 @@ def update(d,retry=False):
             c.execute('UPDATE app SET rev=rev+1')
         result=state(c)
         if not retry:
-            mem.changes(c,prev['rows'] or [],result['rows'] or [])
+            mem.changes(c,prev['rows'] or [],result['rows'] or [],ts=now)
         intel.queue(SELF,c,result['rows'] or [],retry)
     WIKI.set()
     SIGNAL.set()
     return result
 
 def chat(instruction,text):
-    with entry.LOCK:
-        url,name,key=opt('MODEL_URL'),opt('MODEL_NAME'),opt('MODEL_KEY')
-    if not url or not name:
-        raise ValueError()
-    headers={'Content-Type':'application/json'}
-    payload=dict(model=name,messages=[dict(role='system',content=instruction),dict(role='user',content=text)])
-    req=urllib.request.Request(url,dump(payload).encode(),headers)
-    if key:
-        req.add_unredirected_header('Authorization','Bearer '+key)
-    with urllib.request.urlopen(req,timeout=90) as res:
-        return json.load(res)['choices'][0]['message']['content']
+    """Hermes with no tools for isolated extraction and independent review."""
+    from backend import runtime_agent
+    return runtime_agent.run_hermes(SELF,instruction,text,[],None)
+
 
 def synthesis(d):
     return intel.synthesize(SELF,d)
@@ -243,10 +238,14 @@ def worker(stop=None):
                 result,status=None,'failed'
             with db() as c:
                 # A manual action or a project edit during inference invalidates the context.
-                c.execute("""UPDATE notes SET ai=?,status=? WHERE id=? AND digest=? AND status='pending'
+                changed=c.execute("""UPDATE notes SET ai=?,status=? WHERE id=? AND digest=? AND status='pending'
                           AND (SELECT rev FROM app WHERE id=1)=?""",(result,status,key,h,snapshot['rev']))
+                if changed.rowcount and status=='ok' and intel.enabled(SELF,'AUTO_WIKI'):
+                    intel.queue(SELF,c,state(c)['rows'] or [])
+            if changed.rowcount and status=='ok':
+                WIKI.set()
 
-def sag(q):
+def sag(q, *, content=False):
     exe=shutil.which('sag') or shutil.which('sag.exe')
     if not exe:
         raise FileNotFoundError()
@@ -261,11 +260,13 @@ def sag(q):
         args+=['-F','-i','-c']
     elif MODE=='sag-fast':
         args+=['--fast']
+    if content and '-c' not in args:
+        args+=['-c']
     args+=['-m','5','--',q,str(ROOT)]
     r=subprocess.run(args,capture_output=True,encoding='utf8',errors='replace',timeout=75,cwd=ROOT)
     if r.returncode not in (0,1) or (r.returncode==1 and r.stderr and r.stderr.strip()):
         raise RuntimeError()
-    return r.stdout[:12000] or '未找到匹配结果'
+    return r.stdout[:12000] or ('' if content else '未找到匹配结果')
 
 def respond(d):
     q=d['q'].strip()[:1500]
@@ -293,6 +294,12 @@ def dispatch(path,d):
         return entry.suggest(SELF,d)
     if path in ('/save','/retry'):
         return update(d,path=='/retry')
+    if path=='/facts':
+        if isinstance(d,dict) and d.get('suggest') is True:
+            return facts.suggest(SELF,d)
+        return facts.apply(SELF,d)
+    if path=='/core':
+        return tools.dispatch(SELF,d)
     if path=='/ontology':
         import workstrand
         return workstrand.dispatch(SELF,d)
@@ -313,8 +320,13 @@ def dispatch(path,d):
     if path=='/project-links':
         return intel.link_suggestions(SELF,d)
     if path=='/agent':
+        work_memory.validate_request(d, require_rev=opt('SERVER')=='fastapi')
         return intel.agent(SELF,d)
     if path=='/journal':
+        if d.get('view') == 'timeline':
+            return work_memory.timeline_view(SELF,{k:v for k,v in d.items() if k!='view'})
+        if d.get('view') == 'projects':
+            return work_memory.historical_projects(SELF,d)
         with db() as c:
             return mem.snapshot(c,d.get('until'))
     if path=='/edition-review':

@@ -1,6 +1,5 @@
 """Run one isolated runtime at a time. No access to Workstrand's database."""
-import os, sys, json, threading, subprocess, tempfile, asyncio
-from pathlib import Path
+import os, sys, json, threading, tempfile
 from http.server import HTTPServer,BaseHTTPRequestHandler
 from backend import intelligence as intel
 from backend.memory_engine import wire
@@ -8,6 +7,7 @@ from backend.memory_engine import wire
 schema=dict(name='look_up',description='Search notes',parameters=dict(type='object',properties=dict(query=dict(type='string')),required=['query']))
 record=dict(id='n1',title='FAQ',body='先验证常见问题页')
 calls=[]
+extra_reads=False
 class Model(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_POST(self):
@@ -16,11 +16,20 @@ class Model(BaseHTTPRequestHandler):
         calls.append(req)
         first=len(calls)==1
         msg=dict(role='assistant',content=None)
-        if first:
+        if intel.REVIEW in req['messages'][0].get('content',''):
+            assert not req.get('tools')
+            msg.update(content=wire(dict(verdicts=[dict(index=0,verdict='supported')])))
+        elif first:
             msg.update(tool_calls=[dict(index=0,id='call_123',type='function',function=dict(name='look_up',arguments=wire(dict(query=query))))])
+        elif extra_reads and len(calls)==2:
+            # A tool provider can emit a batch that straddles the read limit.
+            msg.update(tool_calls=[dict(index=i,id='call_follow_'+str(i),type='function',
+                                        function=dict(name=name,arguments=wire(args)))
+                                  for i,(name,args) in enumerate([('entity_resolve',dict(query=query)),
+                                                                 ('open_record',dict(id='n2'))])])
         else:
             msg.update(content=wire(dict(items=[dict(text='试点',refs=[dict(id='n1',quote=quote)])])))
-        finish='tool_calls' if first else 'stop'
+        finish='tool_calls' if 'tool_calls' in msg else 'stop'
         def chunk(**kw):
             return wire(dict(id='chatcmpl-test',model='test',created=123,object='chat.completion.chunk' if req.get('stream') else 'chat.completion',choices=[dict(index=0,**kw)]))
         if req.get('stream'):
@@ -36,20 +45,7 @@ class Model(BaseHTTPRequestHandler):
 def look_up(query:str)->str:
     """Search notes."""
     return wire([record] if query=='FAQ' else [])
-def open_record(note_id:str)->str:
-    """Not available in fixture."""
-    return '[]'
-def decisions()->str:
-    """Not available in fixture."""
-    return '[]'
 def run():
-    if runtime=='pi':
-        payload=wire(dict(record=record,baseUrl=url,schema=schema,question=question))
-        return subprocess.check_output(['node',str(Path(__file__).with_name('bench_pi.mjs'))],input=payload.encode(),timeout=30).decode()
-    if runtime=='maf':
-        class Fixture:
-            def opt(self,k):return dict(MODEL_NAME='test',MODEL_URL=url+'/chat/completions',MODEL_KEY='fixture')[k]
-        return asyncio.run(intel.framework(Fixture(),'Answer with cited JSON only.',question,look_up,open_record,decisions))
     from run_agent import AIAgent
     agent=AIAgent(base_url=url,api_key='fixture',model='test',provider='custom',api_mode='chat_completions',
                   enabled_toolsets=['wsfixture'],skip_memory=True,skip_context_files=True,quiet_mode=True,
@@ -58,7 +54,7 @@ def run():
 
 if __name__=='__main__':
     runtime=sys.argv[1]
-    assert runtime in ('hermes','pi','maf')
+    assert runtime=='hermes'
     with tempfile.TemporaryDirectory() as tmp,HTTPServer(('127.0.0.1',0),Model) as server:
         url='http://127.0.0.1:%d/v1'%server.server_port
         threading.Thread(target=server.serve_forever,daemon=True).start()

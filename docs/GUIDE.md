@@ -4,7 +4,7 @@
 
 ## AI & Agent settings
 
-Start the local service. Open **AI & Agent settings** in the sidebar or Agent view. Enter the approved Chat Completions URL, model ID and optional key. Choose a runtime, default role and whether to use the model by default for questions. Changes apply immediately. Preferences persist in config.json. Keys entered here last only until the server stops. Environment overrides take priority. For endpoints locked by startup credentials or background processing, change the startup configuration and restart.
+Start the local service. Open **AI & Agent settings** in the sidebar or Agent view. Enter the approved Chat Completions URL, model ID and optional key. Choose a default role and whether to use the model by default for questions. Changes apply immediately. Preferences persist in config.json. Keys entered here last only until the server stops. Environment overrides take priority. For endpoints locked by startup credentials or background processing, change the startup configuration and restart.
 
 Click **AI suggestions** or enable suggestions after typing pauses. The local server sends the draft (up to 14,000 characters), the project list (up to 300 names) and the current selection. Browser-only and public demos stay offline.
 
@@ -53,7 +53,7 @@ For the Python edition, use the steps below. For the portable build, use [Model.
 Use an approved OpenAI Chat Completions compatible service.
 
 1. Stop any running instance. Run `settings.bat --en` from the extracted folder. The graphical launcher requires Tk.
-2. Enter the full endpoint (usually ending in `/v1/chat/completions`), model ID and optional key. Select `sqlite` search and the `basic` runtime. Leave automatic extraction and automatic Wiki drafts off for the first test.
+2. Enter the full endpoint (usually ending in `/v1/chat/completions`), model ID and optional key. Select `sqlite` search and set HERMES_PYTHON to the interpreter of a separate Python 3.12 environment with hermes-agent==0.19.0. Leave automatic extraction and automatic Wiki drafts off for the first test.
 3. Select **Test model**, then **Save and start**. Try **Week → AI report** with fictional entries and verify the quotes against their sources.
 
 The launcher passes the key to the current process only. If required, enter it again at the next launch. [Configuration without Tk](#run)
@@ -109,7 +109,7 @@ Use Decisions for review, replacement, evidence snapshots, replay and trash. Bro
 
 For Windows x64 install CPython 3.12 with Tk. Place the separate offline wheels directory beside start-plus.bat. Run start-plus.bat to install with the included hash lock. Fresh macOS or Linux setups can create .venv-plus with Python 3.12, install requirements-plus.txt and use sh start-plus.sh with a local config.json. Back up the entire data folder with the old service stopped before migration.
 
-Plus uses FastAPI, Microsoft Agent Framework and a read-only tool set. The Agent tab provides seven modes. When model use is enabled, your question, up to four previous questions in scope and retrieved excerpts go to your configured service. Only use approved internal endpoints. Optional semantic search uses EMBED_URL and EMBED_NAME, with EMBED_KEY from the environment. It sends uncached text excerpts and the query. SAG searches a separate indexed directory only when explicitly selected. A project, date range or list of note IDs disables SAG for that request. The optional mcp_server.py provides two read-only stdio tools to a trusted host.
+Plus uses FastAPI, Hermes Agent (optional external Python) and a read-only tool set. The Agent tab provides seven modes. When model use is enabled, your question, up to four previous questions in scope and retrieved excerpts go to your configured service. Only use approved internal endpoints. Optional semantic search uses EMBED_URL and EMBED_NAME, with EMBED_KEY from the environment. It sends uncached text excerpts and the query. SAG searches a separate indexed directory only when explicitly selected. Project, date, history or note filters disable SAG. An additional one-question opt-in shares the first 1,500 characters of the SAG result with the configured model, including any file names. Without it, results are displayed separately. Open **Time travel** to combine the record cutoff day with the local time at which information had to be known. Historical questions omit prior turns, current AI editions and embeddings. Hermes can request up to two reads of scoped records, tasks or Wiki sources before answering. The optional mcp_server.py provides scoped stdio tools to a trusted host.
 
 AUTO_WIKI processes existing project logs as well as future updates and caches matching batches. AUTO_DIGEST in Plus processes the last seven days of logs across projects at startup and 09:00 local time. Both default off. Automatic drafts never overwrite user documents. Check every interpretation. Plus keeps 14 daily database backups. Live data, history, indexes and automatic backups remain unencrypted, including retained deleted content. Password-protected exports include live records only. The full workspace must fit the 32 MiB request limit. See CONTRIBUTING.md for test and build commands.
 

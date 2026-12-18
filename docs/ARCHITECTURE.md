@@ -1,5 +1,11 @@
 # Workstrand · 架构与数据模型
 
+## 后续架构方向
+
+采用 **Hermes Agent + 标准化工具 + 确定性数据核心**。Hermes 负责选择工具，Workstrand 负责范围、原始证据、版本和写入。浏览器、本机 CLI 与 MCP 的目标是共享工具契约。详见[工作记忆技术设计](WORK_MEMORY_DESIGN.zh-CN.md)开头的迁移顺序与验收场景。
+
+Hermes Agent 是唯一模型运行时。标准工具受同一项目、时间与版本快照约束。
+
 ## V16 只读工作本体
 
 [工作本体数据契约](../ontology.schema.json) 对当前项目按生效日期生成只读视图。原有 workstrand/1 导出继续可用。界面、Python 和 MCP 的影响分析共享 [workstrand.py](../workstrand.py)，使用[同一套证据和边界](versions/V16.md#semantics)。
@@ -71,6 +77,41 @@ Both structured paths use [the same checks](../backend/entry.py). Up to 12 segme
 
 Each accepted item retains literal fields and facts. The optional `event` object stores type, stage, evidence span, field spans with suggested values and fact spans in order. All offsets are half-open UTF-16 intervals relative to that item's `raw` string, including leading whitespace. Repeated quotes need a one-based occurrence. [Saving](../src/bridge.js) preserves the evidence and drops stale event metadata after text or field edits. [Validation](../src/ontology.js) checks that the saved spans reproduce the quotes. Exact matches cannot establish whether the stage or interpretation is correct. See [evaluation and replay](EVALUATION.md#compare-journal-extractors).
 
+## 声明级验证
+
+Workstrand 借鉴 [Proof-Carrying Claims](https://arxiv.org/abs/2612.18116) 的受限声明结构和确定性渲染方法。[验证器](../backend/claims.py)只对下表四种关系给出核验标记。模型提出结构与引用，不能为结构化声明填写结论、项目、期限或核验标记。
+
+| 操作 | 证据与约束 |
+| --- | --- |
+| `work` | 逐字引用 `workStates` 中的完整事项。核对事项标识、状态、日期，从记录取回状态更新来源与有效期限。签收、验收通过和验收退回各自独立。 |
+| `closed` | 引文必须在完成列表中，且没有另行记录的事项状态。仅陈述记录中已有完成标记。 |
+| `decision` | `decisionStates` 的对应原句必须标为人工确认。已撤回、失效或缺少支撑记录的决定无法通过。 |
+| `before` | 两条不同记录属于同一项目，各引用一整行，第一条记录的日期必须更早。只比较记录日期，不推断事件发生时间或因果。 |
+
+同一条记录在输入批次内必须唯一，引文在标题与正文内也必须唯一。引用的原文、项目、日期和位置可供复核。事项状态仅对所选范围内的投影成立。例如仅查询截至周三的日志，会排除周四的验收记录。任何提取错误、错误录入或范围选择错误仍可能影响结论。快照摘要用于检测变化，不提供签名认证。
+
+对于选定项目的单句交付，系统要求事件证据的原文位置和句意一致。无附加事项且证据覆盖整句时，明确的等待可以纠正误标的承诺，明确的退回可以纠正普通记录。不会由此推断验收通过。若已保存的分类漏掉同一主体、同一交付物的后续明确状态变化，系统暂停核验旧状态，直到有新的有效事件。仅当模型引用完整标题或正文、引文唯一且去掉句末标点后精确命中事项键时，才允许规范化引文。
+
+## Claim verification
+
+A saved v3 delivery can enter the same scoped replay as historical work. Python and JavaScript check the raw segment, its UTF-16 evidence span and an independent reading of the complete sentence under the shared grammar. Only an explicit request or promise with a named party and object starts tracking. A later date can revise a unique open promise. Receipt must precede acceptance or return. A return allows another receipt. Project, party (including explicit aliases) and object must match. Conflicting or ambiguous transitions stay unapplied.
+
+The replay uses literal wording, never a model-normalized field. Unsupported wording can leave the projection incomplete. The preview lets users skip the delivery event. Corrections and edited source text suppress stale associations. Scoped replay recomputes status before proof verification, so changing a receipt's project can invalidate a later acceptance.
+
+Before saving, a complete single-sentence quote without additional facts can correct a promise label to a request or a generic record to an explicit return. Neither correction can grant acceptance. A later explicit but unrecognized transition for the same party and object withholds proof of a superseded status. A full, unique title or body citation may retain sentence punctuation if removing it yields the exact work key. A partial quote or invented punctuation fails verification.
+
+For Agent answers and summaries, [intelligence.py](../backend/intelligence.py) accepts a restricted item inside the usual `items` array.
+
+```json
+{"frame":{"op":"work","state":"received"},"refs":[{"id":"a","quote":"Deliver the checklist"}]}
+```
+
+The trusted input is the scoped projection exposed to the generator. The [renderer](../backend/claims.py) checks the exact grammar, resolves unambiguous citations, validates the requested relation and fills all factual slots from records. A `work` frame binds to a projected work ID and its status. The other operations take no state argument. They report a completion mark (`closed`), a confirmed decision (`decision`) or strictly ordered record dates in one project (`before`). The latter needs two references in chronological order. Unsupported frames are omitted without a prose fallback.
+
+Proofs carry the frame, record identity, half-open UTF-16 offsets relative to the cited title or body, and a SHA-256 digest of the projected input row. The renderer uses Chinese or English. It makes no model call. Cached claims are reconstructed and compared before reuse. Current AI editions and reports are checked again on read. Historical pages lose their current badge. Grouping cannot merge a checked frame with generated prose.
+
+Free-form items retain the separate model review. They never receive the deterministic badge. Journal highlights establish literal alignment only. A copied Wiki document is ordinary editable text. This adaptation of [Proof-Carrying Claims](https://arxiv.org/abs/2612.18116) does not verify the real-world accuracy of the records, completeness of retrieval or the correctness of the underlying event projection.
+
 ## 数据契约
 
 应用数据以记录为单位保存。核心对象和关系由工作记录派生，导出的版本标识为 workstrand/1。src/workspace.js 的 graph 函数输出 objects 和 relations 两个数组。
@@ -113,7 +154,7 @@ Each accepted item retains literal fields and facts. The optional `event` object
 
 ## 组件选择和扩展条件
 
-基础版保留标准库。增强版使用 FastAPI、Pydantic、Microsoft Agent Framework、APScheduler。日志和编辑器使用 React 与 TypeScript，与原生 JavaScript 工作区共享数据。前端预构建包随源码分发。
+基础版保留标准库。增强版使用 FastAPI、Pydantic、Hermes Agent (optional external Python)、APScheduler。日志和编辑器使用 React 与 TypeScript，与原生 JavaScript 工作区共享数据。前端预构建包随源码分发。
 
 本版适用于文字日志。每次提交仍携带整个工作区，单次请求小于 32 MiB，备份最多保留十个工作区快照，浏览器配额通常更小。应先用代表性数据测量保存和搜索延迟。数据增长后优先改成按记录提交、增量索引和分页查询，再评估 SQLite FTS5 和中文分词。引入多人同步前必须设计身份验证、隔离、加密和冲突处理。MCP 写入、任意 YAML 本体、自动身份合并均尚未实现。
 
@@ -130,5 +171,5 @@ src/ontology.js contains extraction, graph export and a deterministic index over
 - backend/memory_engine.py maintains a source journal, independent of automatic extraction, plus disposable FTS5 and vector indexes. A journal digest covers the previous digest, UTC timestamp, record ID and source snapshot. Deleted rows use a tombstone. Integrity is local and unauthenticated.
 - backend/intelligence.py groups notes, validates exact quotes, hashes batches and rejects stale project updates. Jobs are persisted in SQLite. The manual synthesis and background jobs share the projection and validation functions. Current decision state depends on the source version and linked evidence snapshots.
 - backend/enhanced.py is an optional localhost ASGI transport. server.py retains the portable transport and dispatches both through the same methods. backend/probe.py uses only synthetic data. mcp_server.py offers opt-in stdio access.
-- The seven roles use shared read-only search, lookup and decision tools. The framework can make multiple tool calls, with a fallback to Chat Completions. Structured outputs are checked against scoped excerpts. The model never calls save or review endpoints.
+- The seven roles use shared read-only search, lookup and decision tools. Hermes can make up to two read calls. If the model is unavailable, Workstrand displays local source excerpts only. Structured outputs are checked against scoped excerpts. The model never calls save or review endpoints.
 - src/ui.tsx renders the Agent, Decisions and Overview views. src/bridge.js mediates access to the original renderer, editor and storage paths. Bundled React notices are in THIRD_PARTY.txt.

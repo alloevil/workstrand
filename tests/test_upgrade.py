@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler,HTTPServer
 import server as s
+from tests.review_fixture import reader
 from backend import intelligence as intel
 from backend import memory_engine as mem
 
@@ -40,6 +41,7 @@ class TestUpgrade(unittest.TestCase):
         with s.db() as db:
             self.assertEqual(s.state(db)['rev'],3)
 
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_support_and_reports(self):
         from datetime import date
         self.settings.update(AUTO_DIGEST=True,MODEL_NAME='test',MODEL_URL='mock')
@@ -102,10 +104,15 @@ class TestUpgrade(unittest.TestCase):
             snap=mem.snapshot(c,t)
             self.assertTrue(snap['ok'])
             self.assertEqual(snap['rows'][0]['title'],'文章内容评审')
-            self.assertEqual(snap['trash'][0]['note']['title'],'变更')
+            self.assertEqual(snap['trash'],[])
+            self.assertEqual(mem.snapshot(c)['trash'][0]['note']['title'],'变更')
             c.execute("UPDATE journal SET hash='broken' WHERE seq=2")
             self.assertFalse(mem.snapshot(c)['ok'])
     def test_revocation(self):
+        from tests.review_fixture import reader
+        worker=patch('backend.runtime_agent.run_hermes',reader)
+        worker.start()
+        self.addCleanup(worker.stop)
         x=entry(1,decisions=[dict(version=1,state='withdrawn',quote='决定先试常见问题页')])
         s.update(dict(rows=[x,entry(2,demo=True)],rev=0))
         self.settings.update(MODEL_URL='mock',MODEL_NAME='test')
@@ -162,7 +169,8 @@ class TestUpgrade(unittest.TestCase):
         s.update(dict(rows=[row], rev=0))
         self.settings.update(MODEL_URL='mock', MODEL_NAME='test')
         answer = mem.wire(dict(items=[dict(text='评审',refs=[dict(id='n1',quote='评审')])]))
-        with patch.object(s, 'chat', side_effect=[answer, TimeoutError()]) as chat:
+        from tests.review_fixture import reader
+        with patch('backend.runtime_agent.run_hermes',reader),patch.object(s, 'chat', side_effect=[answer, TimeoutError()]) as chat:
             result = intel.agent(s,dict(q='文章', project='FAQ', use=True))
             self.assertEqual(result['items'], [])
             self.assertEqual(chat.call_count, 2)
@@ -170,6 +178,7 @@ class TestUpgrade(unittest.TestCase):
                 self.assertNotIn(text, request.args[1])
             self.assertNotIn(text, mem.wire(result))
 
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_fusion(self):
         rows=[mem.record(entry(i)) for i in range(41)]
         def response(instruction,payload):
@@ -191,6 +200,7 @@ class TestUpgrade(unittest.TestCase):
             self.settings.update(SEMANTIC_FUSION=False)
             self.assertEqual(len(intel.summarize(s,rows,'knowledge','FAQ','zh',True)['items']),4)
             self.assertEqual(chat.call_count,5)
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_failed_reconciliation(self):
         from backend.fusion import reconcile
         records=[mem.record(entry(i)) for i in range(3)]
@@ -293,6 +303,7 @@ class TestUpgrade(unittest.TestCase):
             self.assertFalse(out['change'] or out['same'] or out['clash'])
         with patch.object(s,'chat',return_value='invalid'):
             self.assertFalse(s.dispatch('/calibrate',{})['available'])
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_review_inheritance(self):
         self.settings.update(AUTO_WIKI=True,MODEL_NAME='test',MODEL_URL='mock')
         rows=[entry(i) for i in range(41)]
@@ -331,6 +342,7 @@ class TestUpgrade(unittest.TestCase):
         self.assertFalse(refresh(4)['reviews'])
 
 
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_edition_review(self):
         self.settings.update(AUTO_WIKI=True,MODEL_NAME='test',MODEL_URL='mock')
         rows=[entry(i) for i in range(41)]
@@ -376,18 +388,24 @@ class TestUpgrade(unittest.TestCase):
                    version=1,reason='清单',at='2026-12-12T10:00:00.000Z')
         row=dict(base,identityLog=[event])
         undo=dict(event,batch='c',undo='a',reason='有同名人员')
-        s.update(dict(rows=[base],rev=0))
-        before=mem.now()
-        s.update(dict(rows=[row],rev=1))
-        after=mem.now()
-        s.update(dict(rows=[dict(base,identityLog=[event,undo])],rev=2))
+        # The cutoff is inclusive. Separate transactions can share a clock tick
+        # on Windows, so give each revision its own deterministic knowledge time.
+        before='2026-12-12T10:00:00.000000+00:00'
+        after='2026-12-12T10:00:01.000000+00:00'
+        with patch.object(mem,'now',return_value=before) as clock:
+            s.update(dict(rows=[base],rev=0))
+            clock.return_value=after
+            s.update(dict(rows=[row],rev=1))
+            clock.return_value='2026-12-12T10:00:02.000000+00:00'
+            s.update(dict(rows=[dict(base,identityLog=[event,undo])],rev=2))
+            current=s.dispatch('/journal',{})
         self.assertNotIn('identityLog',s.dispatch('/journal',dict(until=before))['rows'][0])
         self.assertEqual(s.dispatch('/journal',dict(until=after))['rows'][0]['identityLog'],[event])
-        now=s.dispatch('/journal',{})
-        self.assertTrue(now['ok'])
-        self.assertEqual(now['rows'][0]['identityLog'],[event,undo])
-        self.assertNotIn('identityLog',mem.record(now['rows'][0]))
+        self.assertTrue(current['ok'])
+        self.assertEqual(current['rows'][0]['identityLog'],[event,undo])
+        self.assertNotIn('identityLog',mem.record(current['rows'][0]))
 
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_identity_and_quantity_guards(self):
         from backend import fusion
         event=dict(batch='b1',person='person-A',project='FAQ',total=1,label='编辑乙（内容组）',name='编辑乙',
@@ -417,6 +435,7 @@ class TestUpgrade(unittest.TestCase):
             claims=[dict(text=v,refs=[dict(id='n1',quote='试点')]) for v in (a,b)]
             self.assertTrue(fusion.blocked([0,1],claims,source))
 
+    @patch('backend.runtime_agent.run_hermes', reader)
     def test_large(self):
         self.settings.update(AUTO_WIKI=True,MODEL_NAME='test',MODEL_URL='mock')
         rows=[entry(i) for i in range(126)]
@@ -494,6 +513,25 @@ class TestUpgrade(unittest.TestCase):
             self.assertEqual([x['id'] for x in r['records']],['n1'])
             self.assertIn('RRF',r['steps'][0]['tool'])
         self.assertEqual(len(intel.agent(s,dict(q='文章'))['records']),1)
+    def check_work_memory_transport(self, client):
+        # Send the same fields as the React workbench, including inactive options.
+        self.settings.update(SERVER='fastapi')
+        query = dict(q='文章', role='research', project=None, start='', end='', rev=1,
+                     lang='zh', use=False, semantic=False, sag=False, sagContext=False,
+                     validOn='', knownAt='', previous=[])
+        with patch.object(s, 'MODE', 'sag-fast'), patch.object(s, 'sag') as external:
+            at = client.post('/journal', json={}).json()['first']
+            for fields in ({}, dict(validOn='2026-12-03', knownAt=at, ids=['n1'], sag=True, sagContext=True),
+                           dict(ids=[], sag=True), dict(validOn='2026-12-02')):
+                request = dict(query, **fields)
+                response = client.post('/agent', json=request)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), s.dispatch('/agent', request))
+            external.assert_not_called()
+            for invalid in (dict(ids=None), dict(sagContext='true'), dict(unknown=True), dict(rev=None)):
+                self.assertEqual(client.post('/agent', json=dict(query, **invalid)).status_code, 400)
+        self.settings.pop('SERVER')
+
     @unittest.skipUnless(os.getenv('TEST_PLUS'),'optional dependencies')
     def test_plus(self):
         from fastapi.testclient import TestClient
@@ -518,35 +556,7 @@ class TestUpgrade(unittest.TestCase):
             self.assertEqual(c.post('/agent',json={}).status_code,403)
             c.headers['Origin']='http://'+s.HOST
             self.assertEqual(c.post('/agent',json={'q':'文章','rev':1}).json()['records'][0]['id'],'n1')
+            self.check_work_memory_transport(c)
             self.assertEqual(c.post('/save',json={'rows':[],'rev':0}).status_code,409)
-        calls=[]
-        class Model(BaseHTTPRequestHandler):
-            def log_message(self,*args):
-                pass
-            def do_POST(self):
-                assert self.path=='/v1/chat/completions'
-                req=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                calls.append(req)
-                if len(calls)==1:
-                    msg=dict(role='assistant',content=None,tool_calls=[dict(type='function',id='call_1',function=dict(name='look_up',arguments='{"query":"FAQ"}'))])
-                elif len(calls)==3:
-                    msg=dict(role='assistant',content=supported(req['messages'][-1]['content']))
-                else:
-                    msg=dict(role='assistant',content=mem.wire(dict(items=[dict(text='有评审',refs=[dict(id='n1',quote='评审')])])))
-                body=mem.wire(dict(id='chatcmpl-test',model='test',created=123,object='chat.completion',choices=[dict(index=0,finish_reason='tool_calls' if len(calls)==1 else 'stop',message=msg)])).encode()
-                self.send_response(200)
-                self.send_header('Content-Type','application/json')
-                self.send_header('Content-Length',str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-        with HTTPServer(('127.0.0.1',0),Model) as endpoint:
-            threading.Thread(target=endpoint.serve_forever,daemon=True).start()
-            self.settings.update(AGENT_RUNTIME='microsoft',MODEL_URL='http://127.0.0.1:%d/v1/chat/completions'%endpoint.server_port,MODEL_NAME='test')
-            result=intel.agent(s,dict(q='文章',use=True))
-            endpoint.shutdown()
-        self.assertEqual(result['runtime'],'Microsoft Agent Framework',str(result))
-        self.assertEqual(len(calls),3)
-        self.assertTrue(any(m['role']=='tool' for m in calls[-2]['messages']))
-        self.assertEqual(result['items'][0]['text'],'有评审')
 if __name__=='__main__':
     unittest.main()

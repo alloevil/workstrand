@@ -100,8 +100,21 @@ function Past({w}:DialogProps){
  {error||(!notes.length?t('当时没有该专题的存档。','No topic snapshot on this date.'):notes.map(x=><div className="audit" key={x.id}><small>{x.day} · v{1+(x.versions?.length||0)}</small><p>{x.title}<br/>{x.body}</p>
  {w.get(x.id)&&<button className="link" onClick={()=>w.inspect(x.id)}>{t('打开当前原文','Current source')}</button>}</div>))}</>
 }
+export function ClaimStatus({claim,t,historical}:{claim:any,t:(zh:string,en:string)=>string,historical?:boolean}){
+ if(historical)return <small className="receiptLabel pending">{t('历史快照 · 请重新核对','Historical snapshot · recheck')}</small>
+ if(!claim.proof)return <small className="receiptLabel pending">{t('模型解读 · 待核对','Interpretation · check meaning')}</small>
+ const proof=claim.proof
+ const labels:Record<string,string[]>={decision:['人工确认','User confirmation'],work:['事项状态','Work status'],closed:['完成标记','Completion mark'],before:['日期先后','Date order']}
+ const [zh,en]=labels[proof.frame.op]
+ return <details className="claimStatus">
+  <summary className="receiptLabel confirmed">{t('已按记录核验','Checked against records')} · {t(zh,en)}</summary>
+  {proof.sources.map((s:any)=><small key={s.id}>{s.project} · {s.day} · #{s.id} · {s.field==='title'?t('标题','Title'):t('正文','Body')} [{s.span.join(', ')}) · {s.digest.slice(0,12)}</small>)}
+  <p>{t('仅核对本次范围内的记录。原文是否真实仍需自行判断。','Checked within this selection. Source accuracy requires separate review.')}</p>
+ </details>
+}
+
 function Claims({w,page}:{w:any,page:any}){
- return <>{w.fusionLine(page.fusion)}{page.items.map((o:any,j:number)=><div key={j} className="audit aiText"><b>{w.claimLine(o)}</b>{o.refs.map((r:any,i:number)=><p key={i}>“{r.quote}” {w.get(r.id)?<button className="link" onClick={()=>w.inspect(r.id)}>{w.get(r.id).day} · {w.t('查看原文','Source')}</button>:'#'+r.id}</p>)}</div>)}</>
+ return <>{w.fusionLine(page.fusion)}{page.items.map((o:any,j:number)=><div key={j} className="audit aiText"><ClaimStatus claim={o} t={w.t} historical={page.current===false}/><b>{w.claimLine(o)}</b>{o.refs.map((r:any,i:number)=><p key={i}>“{r.quote}” {w.get(r.id)?<button className="link" onClick={()=>w.inspect(r.id)}>{w.get(r.id).day} · {w.t('查看原文','Source')}</button>:'#'+r.id}</p>)}</div>)}</>
 }
 function Synthesis({w}:DialogProps){
  const t=w.t,[page,set]=React.useState<any>(),[msg,tell]=React.useState(''),[busy,wait]=React.useState(false)

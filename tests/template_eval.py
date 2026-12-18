@@ -2,7 +2,6 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
 from threading import Lock
 from datetime import datetime, timezone
 import hashlib
@@ -13,7 +12,7 @@ from types import SimpleNamespace
 
 from backend import entry, task_judgment
 from tests import journal_eval as journal
-from tests.evaluate import Remote
+from tests.evaluate import Remote, benchmark_attempt
 from tests.journal_rubric import canonical
 from tests.template_cases import cases
 
@@ -58,7 +57,7 @@ def predict(case, chat):
     data = dict(draft=case.draft, projects=projects, selected=case.project)
     row = dict(case=case.key, draft=case.draft, attempts=attempts)
     try:
-        result = entry.classify(model, data, entry.recall(history(case), case.draft, projects, case.project))
+        result = benchmark_attempt(model, data, entry.recall(history(case), case.draft, projects, case.project))
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         return dict(row, error=journal.error_kind(exc), verdict='error')
     items = result['items']
@@ -148,35 +147,32 @@ def run(folder, remote, full=False, repeat=1, workers=1):
                     model=remote.options['MODEL_NAME'], budget=remote.budget)
     (folder/'settings.json').write_text(json.dumps(manifest, indent=2), encoding='utf8')
     reports, rows = [], []
-    context = remote.session() if isinstance(remote, Remote) else nullcontext(remote)
-    with context as send:
-        def bounded(instruction, payload):
-            nonlocal remaining
-            draft = json.loads(payload)['draft']
-            with lock:
-                if draft in seen:
-                    if remaining <= 0:
-                        raise ValueError('Format retry limit reached')
-                    remaining -= 1
-                if draft in journal.DRAFTS.values() and draft not in seen:
-                    print(f'Original draft {len(seen)+1}/{len(journal.DRAFTS)}', flush=True)
-                seen.add(draft)
-            return send(instruction, payload)
-
-        for n in range(1,repeat+1):
-            seen = set()
-            print(f'Round {n}/{repeat} - original 12', flush=True)
-            with (folder/f'journal-{n}.jsonl').open('x', encoding='utf8') as trace:
-                reports.append(journal.evaluate(bounded, trace=trace))
-            with (folder/f'templates-{n}.jsonl').open('x', encoding='utf8') as trace:
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    tasks = [pool.submit(predict, case, bounded) for case in selected.values()]
-                    for task in as_completed(tasks):
-                        row = dict(task.result(), round=n)
-                        trace.write(json.dumps(row, ensure_ascii=False)+'\n')
-                        trace.flush()
-                        rows.append(row)
-                        print(f"Round {n}/{repeat} - {row['case']} - {remote.calls}/{remote.budget} requests",flush=True)
+    def bounded(instruction, payload):
+        nonlocal remaining
+        draft = json.loads(payload)['draft']
+        with lock:
+            if draft in seen:
+                if remaining <= 0:
+                    raise ValueError('Format retry limit reached')
+                remaining -= 1
+            if draft in journal.DRAFTS.values() and draft not in seen:
+                print(f'Original draft {len(seen)+1}/{len(journal.DRAFTS)}', flush=True)
+            seen.add(draft)
+        return remote(instruction, payload)
+    for n in range(1,repeat+1):
+        seen = set()
+        print(f'Round {n}/{repeat} - original 12', flush=True)
+        with (folder/f'journal-{n}.jsonl').open('x', encoding='utf8') as trace:
+            reports.append(journal.evaluate(bounded, trace=trace))
+        with (folder/f'templates-{n}.jsonl').open('x', encoding='utf8') as trace:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                tasks = [pool.submit(predict, case, bounded) for case in selected.values()]
+                for task in as_completed(tasks):
+                    row = dict(task.result(), round=n)
+                    trace.write(json.dumps(row, ensure_ascii=False)+'\n')
+                    trace.flush()
+                    rows.append(row)
+                    print(f"Round {n}/{repeat} - {row['case']} - {remote.calls}/{remote.budget} requests",flush=True)
     result = dict(manifest, calls=remote.calls, journal=reports, templates=summarize(rows,selected,repeat))
     (folder/'review.json').write_text(json.dumps(review_sheet(rows), ensure_ascii=False, indent=2), encoding='utf8')
     (folder/'report.json').write_text(json.dumps(result,indent=2),encoding='utf8')

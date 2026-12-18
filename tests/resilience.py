@@ -67,7 +67,9 @@ def verify(root):
             value=call('/'+path,payload)
             if path in ('agent','ontology'):
                 assert 'Other-private-synthetic' not in json.dumps(value)
-        for path in 'synthesis deep-fusion wiki-revision project-links edition-review suggest'.split():
+        data=call('/core',dict(tool='memory.search',args=dict(query='报告'),scope=dict(project='QA')))
+        assert 'Other-private-synthetic' not in json.dumps(data)
+        for path in 'facts synthesis deep-fusion wiki-revision project-links edition-review suggest'.split():
             call('/'+path,{},400)
         assert call('/state')['rows']==rows
         names=mapping(read('docs/COVERAGE.md'))

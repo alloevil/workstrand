@@ -92,12 +92,15 @@ class GroundedJournal(unittest.TestCase):
         s=model(wire([item],'light'))
         s.opt=lambda key,default:default
         data=dict(version=3,draft=raw,projects=[],selected='')
-        result=entry.suggest(s,data)
-        self.assertEqual(result['items'][0]['event']['type'],'meeting')
-        self.assertEqual(s.chat.call_count,1)
-        s.chat.side_effect=['{}',json.dumps(wire([item],'light'))]
-        entry.suggest(s,data)
-        self.assertEqual(s.chat.call_count,3)
+        from tests.review_fixture import reader
+        with patch('backend.runtime_agent.run_hermes',reader):
+            result=entry.suggest(s,data)
+            self.assertEqual(result['items'][0]['event']['type'],'meeting')
+            self.assertEqual(s.chat.call_count,1)
+            s.chat.side_effect=['{}',json.dumps(wire([item],'light'))]
+            with self.assertRaises(ValueError):
+                entry.suggest(s,data)
+            self.assertEqual(s.chat.call_count,2)
 
     def test_history(self):
         row=dict(p='Bay',title='Review',body='',day='2026-03-01',

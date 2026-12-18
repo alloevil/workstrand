@@ -1,5 +1,7 @@
 import {Impact} from './Impact'
+import {CoreFacts} from './CoreFacts'
 import {Owl,Deep} from './Advanced'
+import {ClaimStatus} from './Dialogs'
 export {dialog} from './Dialogs'
 import {Shell,Home,History,Report} from './Journal'
 import {flushSync} from 'react-dom'
@@ -18,7 +20,7 @@ type Review={version:number,state:string,quote:string,at:string,reason:string,op
 type Note={id:string,day:string,time:string,title:string,p:string,body:string,wiki?:boolean,decisions?:Review[],replaces?:{id:string,quote:string},parent?:string,versions?:Note[]}
 type Fact={k:string,v:string,done?:boolean}
 type Claim={conflict?:number,variants?:Claim[],text:string,refs:{id:string,quote:string}[]}
-type Result={sagText?:string,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
+type Result={historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
 type Person={name:string,key:string,label:string,person:string,stale:boolean}
 type Host={rows:Note[],word:(zh:string,en:string)=>string,extract:(x:Note)=>{originals:string[],identities:Person[],items:Fact[],people:string[],organizations:string[]},decisionStatus:(x:Note,q:string)=>string,decisionLabel:(v:string)=>string,thread:Result[],[key:string]:any}
 const dateOf=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
@@ -40,15 +42,15 @@ function workspace(w:Host){
  const name=(p:string)=>p||t('未分类','Unassigned')
  const pick=(p:string)=>logs.filter(x=>p==='*'||x.p===p)
  const asFacts=(a:Note[])=>a.flatMap(x=>w.extract(x).items.map((o,n)=>({x,o,n,state:w.decisionStatus(x,o.v)})))
- function Project({p,set}:{p:string,set:(x:string)=>void}){
-  return <select aria-label={t('项目范围','Scope')} value={p} onChange={e=>set(e.target.value)}><option value="*">{t('全部项目','All projects')}</option>{projects.map(x=><option key={x} value={x}>{name(x)}</option>)}</select>
+ function Project({p,set,options=projects}:{p:string,set:(x:string)=>void,options?:string[]}){
+  return <select aria-label={t('项目范围','Scope')} value={p} onChange={e=>set(e.target.value)}><option value="*">{t('全部项目','All projects')}</option>{p!=='*'&&!options.includes(p)&&<option value={p} disabled>{t('此范围无该项目','Project outside scope')}</option>}{options.map(x=><option key={x} value={x}>{name(x)}</option>)}</select>
  }
  function Blank(){
   return <div className="starter"><h3>{t('从第一条记录开始','Start your journal')}</h3><p>{t('写下项目进展，或先用示例了解决策与来源。','Log progress or explore the demo workspace.')}</p><button className="primary" onClick={w.quickNote}>{t('写记录','New entry')}</button> <button onClick={w.switchWorkspace}>{t('体验示例','Try demo')}</button></div>
  }
- function Evidence({items,sources}:{items:Claim[],sources?:Record<string,{day:string,title:string,version:number}>}){
-  return <>{items.map((a,i)=><div key={i} className="audit proof"><strong>{a.conflict&&<span className="receiptLabel pending">{t('疑似冲突','Possible conflict')} #{a.conflict}</span>} {a.text}</strong>
-   {a.variants&&<details><summary>{t('同义候选 · 查看原结论','Possible equivalents · review claims')} ({a.variants.length})</summary>{a.variants.map((v,n)=><p key={n}>{v.text} · {v.refs.map(r=>'#'+r.id).join(' ')}</p>)}</details>}{a.refs.map((r,j)=><button className="cite" disabled={!byId.has(r.id)} key={j} onClick={()=>w.source(r.id)}><small>{sources?.[r.id]?sources[r.id].day+' · '+sources[r.id].title+' · v'+sources[r.id].version+' · #'+r.id:byId.get(r.id)?.day||'#'+r.id} {byId.has(r.id)?'↗':''}</small>“{r.quote}”</button>)}</div>)}</>
+ function Evidence({items,sources,historical,snapshot}:{snapshot?:boolean,items:Claim[],historical?:boolean,sources?:Record<string,{day:string,title:string,version:number}>}){
+  return <>{items.map((a,i)=><div key={i} className="audit proof"><ClaimStatus claim={a} t={t} historical={historical}/><strong>{a.conflict&&<span className="receiptLabel pending">{t('疑似冲突','Possible conflict')} #{a.conflict}</span>} {a.text}</strong>
+   {a.variants&&<details><summary>{t('同义候选 · 查看原结论','Possible equivalents · review claims')} ({a.variants.length})</summary>{a.variants.map((v,n)=><p key={n}>{v.text} · {v.refs.map(r=>'#'+r.id).join(' ')}</p>)}</details>}{a.refs.map((r,j)=><button className="cite" disabled={snapshot||!byId.has(r.id)} key={j} onClick={()=>w.source(r.id)}><small>{snapshot?'#'+r.id:sources?.[r.id]?sources[r.id].day+' · '+sources[r.id].title+' · v'+sources[r.id].version+' · #'+r.id:byId.get(r.id)?.day||'#'+r.id} {!snapshot&&byId.has(r.id)?'↗':''}</small>“{r.quote}”</button>)}</div>)}</>
  }
  function Header({title,hint,children}:{title:string,hint:string,children?:React.ReactNode}){
   return <div className="deskHead"><div className="grow"><h1>{title}</h1><div className="sub">{hint}</div></div>{children}</div>
@@ -273,15 +275,19 @@ function workspace(w:Host){
   const [p,select]=useState(initial),[day,choose]=useState<string>(w.practice?'2026-12-13':w.today),[until,cut]=useState('')
   const [baseline,compare]=useState(w.practice?'2026-12-07':'')
   const [snapshot,set]=useState<any>(null),[busy,wait]=useState(false),[error,fail]=useState(false)
+  const pending=useRef(0)
   const load=async()=>{
+   const id=++pending.current
    set(null);fail(false);wait(true)
    try{
-    const snap=until?await w.snapshot(new Date(until+':59.999').toISOString()):w.here?await w.call('journal',{}):{rows}
+    const knownAt=until?new Date(until+':59.999').toISOString():''
+    const snap=w.here?await w.call('journal',{view:'timeline',rev:w.rev,project:p==='*'?undefined:p,validOn:day,baseline,knownAt}):knownAt?await w.snapshot(knownAt):{rows}
+    if(id!==pending.current)return
     if(snap.ok===false)throw Error()
     set({...snap,before:snap.first&&until&&new Date(until+':59.999')<new Date(snap.first)})
-   }catch{fail(true)}finally{wait(false)}
+   }catch{if(id===pending.current)fail(true)}finally{if(id===pending.current)wait(false)}
   }
-  useEffect(()=>{load()},[])
+  useEffect(()=>{if(day)load();return ()=>{pending.current++}},[day,p,baseline,until,w.rev])
   const result=snapshot&&/^\d{4}-\d\d-\d\d$/.test(day)&&!snapshot.before?temporal.query(snapshot.rows.filter((x:any)=>w.practice||!x.demo),day,p,w.resolvePerson):null
   const previous=baseline&&result&&/^\d{4}-\d\d-\d\d$/.test(baseline)?temporal.query(snapshot.rows.filter((x:any)=>w.practice||!x.demo),baseline,p,w.resolvePerson):null
   const diff=previous&&result&&!previous.limited&&!result.limited?changes(previous,result):null
@@ -292,10 +298,11 @@ function workspace(w:Host){
    <div className="bar"><label>{t('对比基准日（可选）','Compare from (optional)')}<input type="date" value={baseline} onChange={e=>compare(e.target.value)}/></label><label>{t('事实生效日','Valid on')}<input type="date" value={day} onChange={e=>choose(e.target.value)}/></label>
    <label>{t('按何时掌握的信息看（留空为现在）','Known by (blank for now)')}<input type="datetime-local" disabled={busy} value={until} onChange={e=>{cut(e.target.value);set(null)}}/></label>
    <button className="primary" disabled={busy||!day} onClick={load}>{busy?t('读取中…','Loading…'):t('查询','Query')}</button></div>
-   <div className="bar"><select aria-label={t('项目','Project')} value={p} onChange={e=>select(e.target.value)}><option value="*">{t('全部项目','All projects')}</option>{[...new Set<string>([p,...projects,...(snapshot?.rows||[]).map((x:Note)=>x.p)])].filter(x=>x&&x!=='*').map(x=><option key={x}>{x}</option>)}</select></div>
+   <div className="bar"><select aria-label={t('项目','Project')} value={p} onChange={e=>select(e.target.value)}><option value="*">{t('全部项目','All projects')}</option>{[...new Set<string>([p,...(w.here?(snapshot?.projects||[]):projects),...(snapshot?.rows||[]).map((x:Note)=>x.p)])].filter(x=>x&&x!=='*').map(x=><option key={x}>{x}</option>)}</select></div>
    {!w.here&&<p className="sub">{t('浏览器历史按现存版本估算。本地服务会校验变更链。','Browser history is approximate. The local app verifies its journal.')}</p>}
    {error&&<p role="alert">{t('回放失败或变更链不一致，已停止推理。','Replay or integrity check failed. Inference stopped.')}</p>}
    {snapshot?.before&&<p>{t('此时尚无可回放的快照。','No snapshot at this time.')}</p>}</div>
+   {w.here&&day&&<CoreFacts w={w} project={p} list={snapshot?.facts||[]} previous={snapshot?.previous} error={error} knownAt={until} t={t}/>}
    {result&&<Owl key={JSON.stringify([p,day,until])} w={w} result={result} p={p} day={day} known={until}/>}
    {diff&&<div className="card"><h2>{t('两日变化','Changes')} · {baseline} → {day}</h2>
     <p className="sub">{t('按同一知悉时间比较两个日期的有效陈述和推断。消失的结论也可能是因冲突而暂停。','Both dates use the same knowledge snapshot. Conflicts can suspend prior conclusions.')}</p>
@@ -417,8 +424,8 @@ function workspace(w:Host){
    <p>#{prev.id} · {prev.items[r.before].text}</p><p>#{item.id} · {item.items[r.after].text}</p></div>)}
    {editionLines(item).filter((a:Claim)=>!editionLines(prev).some((b:Claim)=>b.text===a.text)).map((a:Claim,n:number)=><p key={n}>＋ {a.text}</p>)}
    {editionLines(prev).filter((a:Claim)=>!editionLines(item).some((b:Claim)=>b.text===a.text)).map((a:Claim,n:number)=><p key={n}>− {a.text}</p>)}</details>}
-  <p className="sub">{w.fusionLine(item.fusion)}</p>{item.items.map((a:Claim,j:number)=>a.variants&&!a.conflict?<GroupReview key={item.id+'-'+j} item={item} a={a} slot={j} p={p} update={set}/>:<Evidence key={j} items={[a]} sources={item.sources}/>)}
-  <button className="line" onClick={()=>w.draft(name(p)+' · #'+item.id,editionLines(item).map((a:Claim)=>w.claimLine(a)+'\n'+a.refs.map(r=>'#'+r.id+' '+r.quote).join('\n')).join('\n\n'),p)}>{t('另存为手写 Wiki','Copy to a Wiki document')}</button></>}</div>
+  <p className="sub">{w.fusionLine(item.fusion)}</p>{item.items.map((a:Claim,j:number)=>a.variants&&!a.conflict?<GroupReview key={item.id+'-'+j} item={item} a={a} slot={j} p={p} update={set}/>:<Evidence key={j} items={[a]} sources={item.sources} historical={!item.current}/>)}
+  <button className="line" onClick={()=>w.draft(name(p)+' · #'+item.id,editionLines(item).map((a:Claim)=>w.claimLine(a)+'\n'+a.refs.map(r=>'#'+r.id+' '+r.quote).join('\n')).join('\n\n'),p,editionLines(item).flatMap((a:Claim)=>a.refs))}>{t('另存为手写 Wiki','Copy to a Wiki document')}</button></>}</div>
  }
  function Network({notes,p}:{notes:Note[],p:string}){
   const [focus,choose]=useState('')
@@ -489,12 +496,29 @@ function workspace(w:Host){
   }
   const [p,setP]=useState(w.args.project??'*'),[start,from]=useState(w.args.start||''),[end,to]=useState(w.args.end||'')
   const [role,select]=useState<string>(w.args.role||w.config.agentRole||'research'),[q,type]=useState(w.args.q||''),[use,ai]=useState(!!(w.args.use??w.config.agentUse)&&w.model),[semantic,embed]=useState(false)
-  const [sag,setSag]=useState(false)
-  const restricted=p!=='*'||!!start||!!end
-  useEffect(()=>{if(restricted)setSag(false)},[restricted])
+  const [sag,setSag]=useState(false),[share,allow]=useState(false)
+  const [validOn,valid]=useState(''),[known,asOf]=useState('')
+  const past=!!validOn||!!known
+  const [catalog,replaceCatalog]=useState<{key:string,projects:string[]}>()
+  const range=JSON.stringify([validOn,known,start,end,w.rev])
+  useEffect(()=>{
+   if(!past||!w.here)return
+   let cancelled=false
+   async function loadProjects(){
+    try{
+     const result=await w.call('journal',{view:'projects',validOn,knownAt:known?new Date(known).toISOString():'',start,end,rev:w.rev})
+     if(!cancelled)replaceCatalog({key:range,projects:result.projects||[]})
+    }catch{if(!cancelled)replaceCatalog({key:range,projects:[]})}
+   }
+   const timer=setTimeout(loadProjects,150)
+   return ()=>{cancelled=true;clearTimeout(timer)}
+  },[range,past])
+  const choices=past?(catalog?.key===range?catalog.projects:[]):projects
+  const restricted=p!=='*'||!!start||!!end||past
+  useEffect(()=>{if(restricted)setSag(false);if(!use||!sag||restricted)allow(false)},[restricted,use,sag])
   const [sample,check]=useState('')
   const [thread,change]=useState<Result[]>(w.thread),[busy,wait]=useState(false),[error,fail]=useState(''),[probe,showProbe]=useState('')
-  const scope=JSON.stringify([p,start,end]),alive=useRef(true)
+  const scope=JSON.stringify(past?[p,start,end,validOn,known]:[p,start,end]),alive=useRef(true)
   const update=(turns:Result[])=>{change(turns);w.rememberThread(turns)}
   async function ask(){
    const text=q.trim()||roles[role][1]
@@ -504,7 +528,8 @@ function workspace(w:Host){
    try{
     let result:any
     if(w.here){
-     result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:w.language.output('answer'),use,semantic,sag:sag&&!restricted,previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
+     result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:w.language.output('answer'),use,semantic:semantic&&!past,sag:sag&&!restricted,
+       sagContext:!restricted&&share&&use&&sag,validOn,knownAt:known?new Date(known).toISOString():'',previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
     }else{
      const candidates=rows.filter(x=>(p==='*'||x.p===p)&&(!start||x.day>=start)&&(!end||x.day<=end))
      const matches=candidates.map(x=>{
@@ -519,33 +544,48 @@ function workspace(w:Host){
      update([...thread,{...result,q:text,scope,role}].slice(-20));type('')
     }
    }catch{fail(t('请求失败，检查本地服务或刷新后重试。','Check the local service or refresh and retry.'))}
-   finally{wait(false)}
+   finally{wait(false);allow(false)}
   }
   useEffect(()=>{alive.current=true;if(w.args.send)ask();return ()=>{alive.current=false}},[])
   return <><Header title={t('Agent 助手','Agent')} hint={t('限定查询范围，逐项检查引用。助手只能读取，不会替你确认决策。','Choose a scope and verify quotes. Read-only tools cannot approve decisions.')}><button className="line" disabled={!thread.length||busy} onClick={()=>update([])}>{t('清空对话','Clear session')}</button></Header>
   <div className="deskCols"><div>
   <div className="card workQuery"><div className="bar">{Object.entries(roles).map(([k,[title]])=><button key={k} className={k===role?'active':''} onClick={()=>select(k)}>{title}</button>)}</div>
   <textarea id="q" rows={3} placeholder={roles[role][1]} value={q} maxLength={1600} onChange={e=>type(e.target.value)} onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'&&!e.shiftKey){e.preventDefault();ask()}}}/>
-  <div className="bar"><Project p={p} set={setP}/><input aria-label={t('起始日','Start')} type="date" value={start} onChange={e=>from(e.target.value)}/>–<input aria-label={t('结束日','End')} type="date" value={end} onChange={e=>to(e.target.value)}/></div>
+  <div className="bar"><Project p={p} set={setP} options={choices}/><input aria-label={t('起始日','Start')} type="date" value={start} onChange={e=>from(e.target.value)}/>–<input aria-label={t('结束日','End')} type="date" value={end} onChange={e=>to(e.target.value)}/></div>
+  {w.here&&<details className="audit"><summary>{t('历史回看','Time travel')}{past?' · '+[validOn,known.replace('T',' ')].filter(Boolean).join(' / '):''}</summary>
+   <div className="bar"><label>{t('记录截至','Records through')} <input type="date" value={validOn} onChange={e=>valid(e.target.value)}/></label>
+    <label>{t('当时已知','Known at')} <input type="datetime-local" step="1" value={known} onChange={e=>asOf(e.target.value)}/></label>
+    {past&&<button className="link" onClick={()=>{if(!projects.includes(p))setP('*');valid('');asOf('')}}>{t('回到现在','Back to present')}</button>}</div>
+   <small>{t('按日志日筛选。已知时间用本机时区，留空可包含后来补录的内容。回看仅使用已保存的原文及操作。','Use the log date and local clock. Leave Known at blank to include later corrections. Snapshots use saved records and actions.')}</small></details>}
   <div className="bar"><div className="grow">
    {w.model?<label><input type="checkbox" checked={use} onChange={e=>ai(e.target.checked)}/> {t('使用内网模型','Use configured model')}</label>:<small>{t('仅检索 · 模型需在本地版配置','Search only · configure a model locally')}</small>}
    {w.config.mode?.startsWith('sag-')&&<label><input type="checkbox" disabled={restricted} checked={sag&&!restricted} onChange={e=>setSag(e.target.checked)}/> SAG</label>}
-   {w.config.semantic&&<label><input type="checkbox" checked={semantic} onChange={e=>embed(e.target.checked)}/> {t('向量检索','Embeddings')}</label>}</div>
+   {w.config.semantic&&!past&&<label><input type="checkbox" checked={semantic} onChange={e=>embed(e.target.checked)}/> {t('向量检索','Embeddings')}</label>}</div>
   <button className="primary" onClick={ask} disabled={busy}>{busy?t('检索中…','Working…'):use?t('开始分析','Analyze'):t('检索原文','Search')} ↑</button></div>
-  {use&&<p className="sub">{t('将发送问题、同范围最近四次提问和匹配记录片段。仅对检索样本分析，完整周期报告请用工作台。','Sends your question, last four same-scope questions and matched snippets. Use the work log for full period reports.')}</p>}
+  {use&&!past&&<p className="sub">{t('将发送问题、同范围最近四次提问和匹配记录片段。仅对检索样本分析，完整周期报告请用工作台。','Sends your question, last four same-scope questions and matched snippets. Use the work log for full period reports.')}</p>}
+  {use&&past&&<p className="sub">{t('仅发送问题及历史范围内的片段。','Sends the question and historical excerpts only.')}</p>}
   {restricted&&w.config.mode?.startsWith('sag-')&&<p className="sub">{t('已限定项目或日期，独立 SAG 目录检索已禁用。','SAG is unavailable with a project or date filter.')}</p>}
-  {sag&&!restricted&&<p className="sub">{t('仅将本次问题交给独立 SAG 目录检索，结果单列。','Search the separate SAG index with this question. Results appear separately.')}</p>}
-  {semantic&&<p className="sub">{t('将向配置的向量服务发送问题及范围内未缓存的记录片段。','Sends your query and uncached excerpts in scope to the embedding service.')}</p>}
+  {sag&&!restricted&&<div className="sub">{use?<label><input type="checkbox" checked={share} onChange={e=>allow(e.target.checked)}/> {t('仅本次允许模型读取 SAG 结果的前 1500 个字符','Share the first 1,500 characters of SAG results with the model once')}</label>:t('SAG 结果单列。','SAG results appear separately.')}</div>}
+  {semantic&&!past&&<p className="sub">{t('将向配置的向量服务发送问题及范围内未缓存的记录片段。','Sends your query and uncached excerpts in scope to the embedding service.')}</p>}
   {error&&<p role="alert">{error}</p>}</div>
   <div aria-live="polite">{thread.filter(r=>r.scope===scope).reverse().map((r,j)=><div key={thread.length-j} className="card"><small>{roles[r.role][0]} · {r.runtime}</small><h2>{r.q}</h2>
   <div className="bar">{r.steps.map((s,i)=><span className="origin" key={i}>{i+1} · {s.tool} · {s.count}</span>)}</div>
-  {r.fallback&&<p>{t('部分能力不可用，已回退。','A fallback was used.')}</p>}
+  {r.fallback&&<p>{t('Hermes 未完成回答。仅展示本地检索到的原文。','Hermes could not complete the answer. Showing local sources only.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}
-  {!!r.items.length&&<><p className="origin model">{t('AI 草稿 · 引文命中，结论待核对','AI draft · quotes matched, verify conclusions')}</p><Evidence items={r.items}/><button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0])}>{t('另存为 Wiki','Save to Wiki')}</button></>}
+  {!!r.items.length&&<><Evidence items={r.items} historical={r.historical} snapshot={r.historical}/>{!r.historical&&<button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0],r.items.flatMap(i=>i.refs))}>{t('另存为 Wiki','Save to Wiki')}</button>}</>}
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}
-  <details open={!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
-  {r.records.map(x=><button key={x.id} className="cite" onClick={()=>w.source(x.id)}><small>{x.day} · {name(x.p)}</small>{x.title} {x.body.slice(0,150)}</button>)}</details></div>)}</div></div>
-  <div className="deskRail"><div className="card mutedPaper"><h2>{t('当前运行方式','Runtime')}</h2>{(w.here||w.publicDemo||w.standalone)&&<button className="link" onClick={w.settings}>{t('AI 与 Agent 设置','AI & Agent settings')}</button>}<p>{w.here?({microsoft:'Microsoft Agent Framework',pi:'Pi Agent Core',hermes:'Hermes Agent'} as Record<string,string>)[w.config.runtime]||t('本地服务','Local server'):t('浏览器 · 无模型','Browser · no model')}</p><small>{t('会话仅本页保留，保存记录后清空。','Session lasts until reload or saving a record.')}</small>
+  <details open={r.historical||!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
+  {r.records.map(x=>{
+    if(!r.historical&&x.id!=='external:sag')return <button key={x.id} className="cite" onClick={()=>w.source(x.id)}><small>{x.day} · {name(x.p)}</small>{x.title} {x.body.slice(0,150)}</button>
+    const full=r.historical&&r.snapshotText?.[x.id]
+    return <div key={x.id} className="cite" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>
+     <small>{x.day} · #{x.id} · {x.p}</small><p>{x.title}</p><p>{x.body}</p>
+     {full&&<details><summary>{t('展开当时原文','Read full historical source')}</summary>
+      <small>{t('上方为检索片段，展开仅供本机查看。','The excerpt is shown above. The full text stays on this device.')}</small>
+      <p>{full.title}</p><p>{full.body}</p></details>}
+    </div>
+  })}</details></div>)}</div></div>
+  <div className="deskRail"><div className="card mutedPaper"><h2>{t('当前运行方式','Runtime')}</h2>{(w.here||w.publicDemo||w.standalone)&&<button className="link" onClick={w.settings}>{t('AI 与 Agent 设置','AI & Agent settings')}</button>}<p>{w.here?({hermes:'Hermes Agent'} as Record<string,string>)[w.config.runtime]||t('本地服务','Local server'):t('浏览器 · 无模型','Browser · no model')}</p><small>{t('会话仅本页保留，保存记录后清空。','Session lasts until reload or saving a record.')}</small>
   {w.model&&<><button className="line" onClick={async()=>{showProbe('…');try{const r=await w.call('probe',{});showProbe('JSON '+(r.json?'✓':'×')+' · Tools '+(r.tools?'✓':'×'))}catch{showProbe(t('测试失败','Test failed'))}}}>{t('测试模型能力（仅样例）','Probe with sample data')}</button><p>{probe}</p>
   <button className="line" disabled={sample==='…'} onClick={async()=>{
    check('…')

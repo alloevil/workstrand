@@ -129,7 +129,12 @@ function capture(x){
   }
   // Background extraction must not resurrect facts removed in the saved preview.
   if(!x.organised)for(const [q,k] of model)put(q,k,'model')
-  for(const f of x.organised?.facts||[])put(f.quote,f.kind,'model')
+  const delivery=engine.deliveryEvent(x)
+  for(const f of x.organised?.facts||[])if(!delivery||f.kind!=='todo')put(f.quote,f.kind,'model')
+  if(delivery){
+   if(engine.flow(delivery))put(delivery,'todo','model')
+   else updates.push({v:delivery,update:engine.parse(delivery),delivery:true})
+  }
   for(const raw of t.split(/\r?\n/)){
    const q=raw.trim(),k=captureKind(captureLabels,q)
    if(k&&q.split(/[:：]/).slice(1).join('').trim())put(q,k,'user')
@@ -203,7 +208,7 @@ function capture(x){
  people=identities.map(a=>a.label)
  const suggestion=engine.proposal(x,x.knowledge?.candidate,dueDate)
  const candidate=suggestion&&!items.some(o=>suggestion.quote.includes(o.v)&&o.origin!=='user')?suggestion:undefined
- const visible=x.demo||x.taskMode==='legacy'?updates:updates.filter(u=>['conditional','unverified','resolved','supplied','missing'].includes(u.update.type))
+ const visible=x.demo||x.taskMode==='legacy'?updates:updates.filter(u=>u.delivery||['conditional','unverified','resolved','supplied','missing'].includes(u.update.type))
  let info={candidate,people,identities,originals,organizations,items,parts,updates:visible,summary:ai?.summary||x.title}
  cache.set(x,info);return info
 }

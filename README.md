@@ -69,6 +69,14 @@ The React editor preserves your text. Local rules recognize explicit markers suc
 
 The default service needs only the Python standard library. You can [switch to Google LangExtract or the original classifier](docs/ARCHITECTURE.md#journal-extraction) and [compare all three on the same fictional drafts](docs/EVALUATION.md#compare-journal-extractors).
 
+## Which claims have been checked?
+
+In Agent answers, summaries and AI editions, **Checked against records** means Workstrand built a statement from structured records within the selected scope. The model can cite an item and propose a status. The local verifier rejects a claim of acceptance when the item was only received. Expand a checked statement to see its record, source position and snapshot fingerprint.
+
+With a project selected, a supported delivery suggestion can start a tracking item or update an earlier one. For example, save “Kelm promised to send the packing list by Friday.” and “We received the packing list from Kelm.” The item stays pending acceptance until an explicit acceptance arrives. Use **Skip event tracking** in the draft preview to keep the template without linking the event.
+
+Free-form conclusions remain marked for review. A matching quote in a draft only establishes where the words came from. [Claim verification and limits](docs/ARCHITECTURE.md#claim-verification) · [Offline checks](docs/EVALUATION.md#record-bound-claims)
+
 ## Where your notes live
 
 The preview uses browser storage. Clearing it can erase entries. The personal server listens on loopback and stores notes in `data/desk.sqlite3`. **The two workspaces do not sync.** To migrate, choose **Data → Back up JSON** in the original workspace. Back up the destination before restoring, because restore replaces its data.
@@ -82,6 +90,16 @@ In the browser, **Data** shows the approximate size of saved entries and trash. 
 Keep the database, snapshots and ordinary JSON backups private. They are unencrypted. [Optional AI features](docs/GUIDE.md#optional-integrations) send selected content to your configured endpoint. Automatic extraction and Wiki drafts are off by default.
 
 Generated summaries, agent answers and Wiki proposals with valid citations undergo a separate model review before display. This can add a request per nonempty batch. Review can still miss errors. Check the cited sources before acting. See [Evaluation](docs/EVALUATION.md) for the offline tests, 90-day history replay and optional synthetic API benchmarks.
+
+## Work memory
+
+**Model setup.** Workstrand uses Hermes Agent for all model tasks. Local search and editing work without a model. Install `hermes-agent==0.19.0` in a dedicated Python 3.12 environment and point `HERMES_PYTHON` to its interpreter. Configure a trusted Chat Completions endpoint with tool calling. If Hermes cannot answer, the journal stays available for local search. The portable package does not include Hermes.
+
+On the local server, draft suggestions can use a bounded follow-up search when history is enabled. In Hermes Agent, use **Time travel** to separate a record's day from what the journal contained at an earlier instant. The Agent can look up scoped originals, tasks and Wiki sources before it answers. External SAG results stay separate unless you explicitly share the excerpt for one question.
+
+[Interactive review (中文)](docs/Workstrand-Review.html) · [Core development guide (中文)](docs/CORE_IMPLEMENTATION.zh-CN.md) · [Product requirements (中文)](docs/WORK_MEMORY_PRD.zh-CN.md) · [Technical design (中文)](docs/WORK_MEMORY_DESIGN.zh-CN.md)
+
+Open `docs/Workstrand-Review.html` in a browser after extraction, or download the HTML from GitHub first. Review notes stay in this browser. Export JSON to move them between devices.
 
 ## Explore further
 
