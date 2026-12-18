@@ -44,6 +44,98 @@ class QualifiedAlias(TestCase):
         self.assertEqual(record['ranks'], {'aliasLead': rank})
         self.assertEqual(record['aliasBasis'], basis)
 
+    def test_protected_translations_do_not_consume_the_qualified_limit(self):
+        keys = ['z' + str(i) for i in range(7)]
+        basis = self.prepare(*(row(k, 'QX9 校准。初检。') for k in keys))
+        with server.db() as db:
+            fts = mem.has_fts(db)
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            for indexed in ({False, True} if fts and not bounds else {False}):
+                for count in (5, 6, 7):
+                    reader = self.reader(ids=['def', 'hit', *keys[:count]], **bounds)
+                    s = reader.session
+                    with patch.object(mem, 'has_fts', return_value=indexed):
+                        prior = s.lookup('初检', limit=8)
+                    self.assertEqual(len(prior), count)
+                    for limit in (1, 6, 8):
+                        with self.subTest(bounds=bounds, indexed=indexed, count=count, limit=limit):
+                            hits, methods = s.search('QX9 calibration', False, limit)
+                            self.assertEqual(methods, [work_memory.QUALIFIED])
+                            self.assertEqual([r['id'] for r in hits], ['hit'])
+                            self.check_lead(hits[0], basis)
+                    with self.subTest(bounds=bounds, indexed=indexed, count=count):
+                        packet = reader.respond('look_up', dict(query='QX9 calibration'))
+                        self.assertEqual([r['id'] for r in packet['records']], ['hit'])
+                        self.assertEqual(s.audit[-1]['sources'], ['hit'])
+                        self.assertNotIn('contextRecords', packet)
+                        self.assertTrue(all(s.used[r['id']] == r for r in prior))
+
+    def test_qualified_filter_preserves_other_channels_and_repeated_weak_hits(self):
+        self.save([row('def', '雾松仪简称 QX9。'), row('direct', 'QX9 calibration。初检。'),
+                   row('z', 'QX9 校准。初检。'), row('y', 'QX9 校准。'), row('x', '雾松仪校准。'),
+                   row('w', 'QX9 校准。初检。'), row('v', 'QX9 校准。')])
+        basis = self.register()
+        query = 'QX9 calibration'
+        for bounds in ({}, dict(knownAt=stamp(8))):
+            s = self.reader(**bounds).session
+            s.lookup('初检')
+            expected = [('direct', {'lexical': 1}), ('y', {'glossary': 1}),
+                        ('x', {'aliasLead': 1}), ('v', {'glossary': 2})]
+            for limit in (1, 3, 6, 8):
+                with self.subTest(bounds=bounds, limit=limit):
+                    hits = s.lookup(query, limit=limit)
+                    self.assertEqual([(r['id'], r['ranks']) for r in hits], expected[:limit])
+                    if len(hits) >= 3:
+                        self.check_lead(hits[2], basis)
+            with patch.dict(self.config, LOCAL_TERMS=False):
+                self.assertEqual([r['id'] for r in s.lookup(query)], ['direct'])
+
+    def test_all_qualified_translations_filtered_still_suppresses_fallback(self):
+        self.prepare(row('z', 'QX9 校准。初检。'))
+        reader = self.reader(ids=['def', 'z', 'parent'])
+        s = reader.session
+        prior, = s.lookup('初检')
+        query = 'QX9 calibration'
+        self.assertEqual(s.search(query, False, 6), ([], [work_memory.QUALIFIED]))
+        packet = reader.respond('look_up', dict(query=query))
+        self.assertEqual(packet['records'], [])
+        self.assertNotIn('contextRecords', packet)
+        s.seed(query, 'decision', False)
+        self.assertEqual(s.used, {'z': prior})
+        self.assertEqual([step['tool'] for step in s.steps[1:]], [work_memory.QUALIFIED] * 2)
+
+    def test_qualified_capacity_obeys_project_and_snapshot(self):
+        self.save([row('def', '雾松仪简称 QX9。'), row('a', '雾松仪校准。'), row('z', 'QX9 校准。初检。'),
+                   row('other', '云岭仪简称 QX9。', '海桥'), row('b', '云岭仪校准。', '海桥')])
+        self.clock.return_value = stamp(9)
+        a = self.register(valid_from='2026-04-09')
+        b = self.register('other', '云岭仪', project='海桥', valid_from='2026-04-09')
+        for bounds, key, basis in [({}, 'a', a), (dict(project=None), 'b', b),
+                                   (dict(project=None, ids=['z', 'def', 'a']), 'a', a)]:
+            s = self.reader(validOn='2026-04-09', knownAt=stamp(9), **bounds).session
+            s.lookup('初检')
+            hits = s.lookup('QX9 calibration', limit=1)
+            self.assertEqual([r['id'] for r in hits], [key])
+            self.check_lead(hits[0], basis)
+        for valid, known in [(8, 9), (9, 8)]:
+            s = self.reader(None, validOn=stamp(valid)[:10], knownAt=stamp(known)).session
+            s.lookup('初检')
+            self.assertFalse({'a', 'b'} & {r['id'] for r in s.lookup('QX9 calibration')})
+
+    def test_qualified_pending_batch_cannot_displace_a_new_lexical_hit(self):
+        basis = self.prepare(row('z', 'QX9 校准。初检。'), row('y', 'QX9 校准。'))
+        s = self.reader().session
+        query = 'QX9 calibration'
+        pending, methods = s.search(query, False, 2)
+        self.assertEqual([r['id'] for r in pending], ['z', 'y'])
+        prior, = s.lookup('初检')
+        kept, = s.offer(pending, methods[0])
+        self.assertEqual((kept['id'], kept['ranks']), ('y', {'glossary': 1}))
+        self.assertEqual(s.used['z'], prior)
+        fresh = s.lookup(query, limit=2)
+        self.assertEqual([r['id'] for r in fresh], ['y', 'hit'])
+        self.check_lead(fresh[1], basis)
+
     def test_complete_query_and_original_evidence(self):
         basis = self.prepare(row('title', '校准', title='雾松仪'), row('split', '雾松仪。校准。'),
                              row('wiki', '雾松仪校准。', wiki=True),

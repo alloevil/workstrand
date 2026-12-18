@@ -487,7 +487,18 @@ class EvidenceSession:
                 if not self.scope.historical:
                     with self.server.db() as c:
                         mem.check_revision(self.server, c, self.rev)
-                return qualified[:limit], [QUALIFIED]
+                # Protected translations cannot consume slots ahead of usable leads.
+                protected = self._protected_ids()
+                kept = []
+                position = 0
+                for hit in qualified:
+                    if set(hit['ranks']) == {'glossary'}:
+                        if hit['id'] in protected:
+                            continue
+                        position += 1
+                        hit = dict(hit, ranks={'glossary': position})
+                    kept.append(hit)
+                return kept[:limit], [QUALIFIED]
         ranks = {}
         if self.scope.historical:
             rows, methods = rank(self.visible.values(), query, limit), ['Journal snapshot']
