@@ -388,17 +388,22 @@ class TestUpgrade(unittest.TestCase):
                    version=1,reason='清单',at='2026-12-12T10:00:00.000Z')
         row=dict(base,identityLog=[event])
         undo=dict(event,batch='c',undo='a',reason='有同名人员')
-        s.update(dict(rows=[base],rev=0))
-        before=mem.now()
-        s.update(dict(rows=[row],rev=1))
-        after=mem.now()
-        s.update(dict(rows=[dict(base,identityLog=[event,undo])],rev=2))
+        # The cutoff is inclusive. Separate transactions can share a clock tick
+        # on Windows, so give each revision its own deterministic knowledge time.
+        before='2026-12-12T10:00:00.000000+00:00'
+        after='2026-12-12T10:00:01.000000+00:00'
+        with patch.object(mem,'now',return_value=before) as clock:
+            s.update(dict(rows=[base],rev=0))
+            clock.return_value=after
+            s.update(dict(rows=[row],rev=1))
+            clock.return_value='2026-12-12T10:00:02.000000+00:00'
+            s.update(dict(rows=[dict(base,identityLog=[event,undo])],rev=2))
+            current=s.dispatch('/journal',{})
         self.assertNotIn('identityLog',s.dispatch('/journal',dict(until=before))['rows'][0])
         self.assertEqual(s.dispatch('/journal',dict(until=after))['rows'][0]['identityLog'],[event])
-        now=s.dispatch('/journal',{})
-        self.assertTrue(now['ok'])
-        self.assertEqual(now['rows'][0]['identityLog'],[event,undo])
-        self.assertNotIn('identityLog',mem.record(now['rows'][0]))
+        self.assertTrue(current['ok'])
+        self.assertEqual(current['rows'][0]['identityLog'],[event,undo])
+        self.assertNotIn('identityLog',mem.record(current['rows'][0]))
 
     @patch('backend.runtime_agent.run_hermes', reader)
     def test_identity_and_quantity_guards(self):
