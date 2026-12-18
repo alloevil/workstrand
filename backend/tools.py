@@ -180,10 +180,14 @@ class Reader:
             result = packet(name, value, self.remaining)
             if name=='look_up' and any('related' in r.get('ranks',{}) for r in result['records']):
                 result['caution']='Related leads are background only. Do not infer the requested event.'
-            if any('glossary' in r.get('ranks',{}) for r in result['records']):
-                result['caution']=('Glossary leads are for navigation only. Quote the complete original body '
+            if any(wm.navigation_only(r) for r in result['records']):
+                result['caution']=('Glossary and alias leads are for navigation only. The alias basis is not a citation. '
+                                   'Quote the complete original body '
                                    '(title if empty) verbatim as both text and evidence. Never infer an outcome.')
-            extras = self._context(name)
+            # Do not undo a qualified lookup, even an empty one, by attaching
+            # the surrounding project. Later independent tool calls keep their scope.
+            qualified = name=='look_up' and self.session.steps[-1]['tool']==wm.QUALIFIED
+            extras = [] if qualified else self._context(name)
             if extras:
                 result['contextRecords'] = extras
             if name == 'evidence_verify' and not value['verified']:

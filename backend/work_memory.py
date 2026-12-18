@@ -5,7 +5,7 @@ import json
 import threading
 from typing import FrozenSet, Optional
 
-from . import memory_engine as mem, facts, lexicon, terminology
+from . import alias_search, memory_engine as mem, facts, lexicon, terminology
 from .task_judgment import response
 
 
@@ -215,8 +215,12 @@ class Scope:
     def validate(self,rows,when=None):
         # Authorize before following a prerequisite. Date projection stays after
         # source validation so a backfilled note keeps only its effective spans.
-        candidates=(r for r in rows if self.permitted(r))
-        return facts.validate_lineage(candidates,self.valid_on or when or date.today().isoformat())
+        candidates = [r for r in rows if self.permitted(r)]
+        cutoff = self.valid_on or when or date.today().isoformat()
+        # A decision reference requires the original record, not a backfilled
+        # fact excerpt. Check it only against the requested calendar window.
+        review_pool = {r['id']:r for r in candidates if self.include(r) and r['day'] <= cutoff}
+        return facts.validate_lineage(candidates, cutoff, review_pool=review_pool)
 
     def snapshot(self, s, rev=None, *, when=None, alerts=None):
         when = self.valid_on or when or facts.project_day(s.opt,self.project)
@@ -240,8 +244,11 @@ class Scope:
                 alerts.extend(facts.invalidations(filter(self.include,rows),when))
         selected = [x for x in rows if self.include(x)]
         if not self.valid_on:
-            today = when
-            selected = [facts.mask(x, facts.visible(x,today)) if x.get('factLog') else x for x in selected]
+            # Only an explicit as-of view can expose backfilled facts from
+            # a later journal entry. Do not use a future alias in live search.
+            selected = [facts.mask(x, [f for f in facts.visible(x,when)
+                                       if x['day'] <= when or f['predicate'] != 'alias'])
+                        if x.get('factLog') else x for x in selected]
         return head, selected
 
 
@@ -384,6 +391,13 @@ def alias_matches(rows, visible, query, when):
     return [r['id'] for r in sorted(hits,key=lambda x:(x['day'],x['id']),reverse=True)]
 
 
+QUALIFIED = 'Qualified project aliases'
+
+
+def navigation_only(row):
+    return bool({'aliasLead','glossary'}.intersection(row.get('ranks',{})))
+
+
 class EvidenceSession:
     """Request-local, read-only tools. Only exposed original excerpts can support claims."""
     def __init__(self, s, scope, rev):
@@ -400,6 +414,11 @@ class EvidenceSession:
                                            for d in r.get('decisions', [])])
                          if r['id'] in broken and r.get('replaces') else r for r in self.rows]
         self.allowed = mem.projected(self.rows, today=self.when)
+        # The final decision projection can still hide a span, for example
+        # when a replacement lost its predecessor in this scope.
+        self.rows = [dict(r, factLog=[f for f in r['factLog'] if any(
+            mem.visible_quote(self.allowed[r['id']][field], f['evidence']['quote'])
+            for field in ('title','body'))]) if r.get('factLog') else r for r in self.rows]
         self.used = {}
         self.steps = []
         self.audit = []
@@ -412,7 +431,10 @@ class EvidenceSession:
         # record stays authoritative for citation checks and canonical proof hashes.
         self.effective = {}
         when = self.when
+        self.aliases = []
         for fact in facts.timeline(self.readable, when):
+            if fact['predicate'] == 'alias':
+                self.aliases.append(fact)
             proof = fact['evidence']
             hint = {k:fact[k] for k in ('subject','predicate','object','valid_from','status')}
             self.effective.setdefault(proof['note'],[]).append(dict(hint,quote=proof['quote']))
@@ -445,6 +467,18 @@ class EvidenceSession:
         return result
 
     def search(self, query, semantic, limit):
+        when = self.when
+        # A qualified query needs the entire projected pool, before any top-k
+        # cutoff. A name-only hit must not re-enter via the graph or a parent.
+        local_terms = str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off')
+        if self.aliases:
+            pool = {k:v for k,v in self.visible.items() if not self.notes[k].get('wiki') and v['day'] <= when}
+            qualified = alias_search.qualified(self.aliases, pool, query, when, local_terms)
+            if qualified is not None:
+                if not self.scope.historical:
+                    with self.server.db() as c:
+                        mem.check_revision(self.server, c, self.rev)
+                return qualified[:limit], [QUALIFIED]
         ranks = {}
         if self.scope.historical:
             rows, methods = rank(self.visible.values(), query, limit), ['Journal snapshot']
@@ -454,10 +488,7 @@ class EvidenceSession:
             rows, methods = mem.search(self.server, query, self.readable, semantic, limit, ranks=ranks,
                                        revision=self.rev,scoped=self.scope.project is not None or
                                        self.scope.ids is not None or bool(self.scope.start or self.scope.end))
-        when = self.when
         linked = facts.related(self.readable, query, when)
-        # Match projected text only. Never consult current project glossaries on replay.
-        local_terms = str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off')
         if local_terms:
             channels,compound=terminology.candidates(query,self.visible)
             if compound:
@@ -544,10 +575,18 @@ class EvidenceSession:
                 previous = self.used.get(key)
                 # Keep the lead qualifier across a prior context read and later
                 # expansion, without replacing a longer excerpt with a short one.
-                if previous and 'glossary' in previous.get('ranks',{}):
-                    short.setdefault('ranks', previous['ranks'])
-                if previous and 'glossary' in short.get('ranks',{}):
-                    self.used[key] = dict(previous, ranks=short['ranks'])
+                if 'aliasBasis' in match:
+                    short['aliasBasis'] = match['aliasBasis']
+                if previous and navigation_only(previous) and 'ranks' not in short:
+                    short['ranks'] = previous['ranks']
+                    if 'aliasBasis' in previous:
+                        short['aliasBasis'] = previous['aliasBasis']
+                if previous and navigation_only(short):
+                    retained = dict(previous, ranks=short['ranks'])
+                    retained.pop('aliasBasis', None)
+                    if 'aliasBasis' in short:
+                        retained['aliasBasis'] = short['aliasBasis']
+                    self.used[key] = retained
                 # A later search for the same source must not erase an earlier open.
                 if previous is None or expanded:
                     self.used[key] = short
@@ -557,6 +596,9 @@ class EvidenceSession:
 
     def seed(self, query, role, semantic):
         rows, methods = self.search(query, semantic, 6)
+        if QUALIFIED in methods:
+            self.offer(rows, QUALIFIED)
+            return
         if not rows and (role != 'research' or self.scope.project is not None):
             rows = sorted(self.visible.values(), key=lambda x:x['day'], reverse=True)[:6]
             methods.append('recent')

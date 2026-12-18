@@ -28,6 +28,7 @@ files = [
     'backend/claims.py',
     'backend/work_memory.py',
     'backend/terminology.py',
+    'backend/alias_search.py',
     'backend/lexicon.py',
     'backend/work_terms.py',
     'backend/intelligence.py',

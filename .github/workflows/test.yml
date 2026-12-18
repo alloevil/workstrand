@@ -82,7 +82,7 @@ jobs:
           & '.\portable test\runtime\python.exe' -X utf8 -B '.\portable test\portable.py' --test
       - run: python -m tests.unit_gate tests.test_ontology
       - run: node --require ./tests/assert_gate.cjs tests/test_locale.js
-      - run: python -m tests.unit_gate tests.test_desk tests.test_core tests.test_refactor tests.test_v2 tests.test_v2_gaps tests.test_offline_retrieval tests.test_lexicon tests.test_draft_scope tests.test_evidence_controls tests.test_review_export tests.test_scope_controls tests.test_wiki_scope tests.test_diagnostics tests.test_semantic_quality tests.test_delivery tests.test_parallel_review tests.test_workweek tests.test_hermes_only
+      - run: python -m tests.unit_gate tests.test_desk tests.test_core tests.test_refactor tests.test_v2 tests.test_v2_gaps tests.test_offline_retrieval tests.test_lexicon tests.test_qualified_alias tests.test_draft_scope tests.test_evidence_controls tests.test_review_export tests.test_scope_controls tests.test_wiki_scope tests.test_diagnostics tests.test_semantic_quality tests.test_delivery tests.test_parallel_review tests.test_workweek tests.test_hermes_only
       - run: python -m tests.unit_gate tests.test_v14
       - run: python acceptance.py
       - run: node --require ./tests/assert_gate.cjs tests/test_graph.js
@@ -246,7 +246,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           mkdir -p dist/quality
-          python -m coverage run --data-file=dist/quality/.coverage --branch --source=. -m tests.unit_gate tests.test_integrity tests.test_capture tests.test_reliability tests.test_desk tests.test_core tests.test_refactor tests.test_v2 tests.test_v2_gaps tests.test_offline_retrieval tests.test_lexicon tests.test_draft_scope tests.test_evidence_controls tests.test_review_export tests.test_scope_controls tests.test_wiki_scope tests.test_diagnostics tests.test_semantic_quality tests.test_delivery tests.test_parallel_review tests.test_workweek tests.test_hermes_only tests.test_upgrade tests.test_ontology tests.test_v14
+          python -m coverage run --data-file=dist/quality/.coverage --branch --source=. -m tests.unit_gate tests.test_integrity tests.test_capture tests.test_reliability tests.test_desk tests.test_core tests.test_refactor tests.test_v2 tests.test_v2_gaps tests.test_offline_retrieval tests.test_lexicon tests.test_qualified_alias tests.test_draft_scope tests.test_evidence_controls tests.test_review_export tests.test_scope_controls tests.test_wiki_scope tests.test_diagnostics tests.test_semantic_quality tests.test_delivery tests.test_parallel_review tests.test_workweek tests.test_hermes_only tests.test_upgrade tests.test_ontology tests.test_v14
           python -m coverage json --data-file=dist/quality/.coverage -o dist/quality/python.json --include='server.py,backend/*,workstrand.py,*.py' --omit='node_modules/*,tests/*,scripts/*'
           python -m tests.diff_gate "$BASE_SHA"
       - uses: actions/upload-artifact@v4

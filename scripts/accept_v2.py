@@ -37,7 +37,7 @@ def preflight(python):
     def run(*args):
         subprocess.run(args,check=True,env=env)
     run(sys.executable,'-m','scripts.work_memory_docs')
-    run(sys.executable,'-m','tests.unit_gate','tests.test_v2_gaps','tests.test_offline_retrieval','tests.test_lexicon',
+    run(sys.executable,'-m','tests.unit_gate','tests.test_v2_gaps','tests.test_offline_retrieval','tests.test_lexicon','tests.test_qualified_alias',
         'tests.test_draft_scope','tests.test_evidence_controls','tests.test_review_export','tests.test_scope_controls','tests.test_wiki_scope',
         'tests.test_core','tests.test_v2',
         'tests.test_refactor','tests.test_delivery','tests.test_hermes_only','tests.test_semantic_quality',

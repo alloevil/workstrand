@@ -332,12 +332,12 @@ def adjudicate(s, result, records, rejections, scope, *, question=None):
         raise ReviewFormatError('Invalid review format') from error
     by_id = {r['id']:r for r in sources}
     # The citation syntax can be valid even if a claim reverses a denial.
-    # Glossary leads allow only a complete verbatim original, including qualifiers.
-    glossary = {r['id']: None if r.get('truncated') else (r['body'].strip() or r['title'].strip())
-                for r in records if 'glossary' in r.get('ranks',{})}
+    # Search leads allow only a complete verbatim original, including qualifiers.
+    leads = {r['id']: None if r.get('truncated') else (r['body'].strip() or r['title'].strip())
+             for r in records if work_memory.navigation_only(r)}
     for index,item in enumerate(items):
-        interpreted = any(ref['id'] in glossary and
-                          not (item['text'].strip() == ref['quote'].strip() == glossary[ref['id']])
+        interpreted = any(ref['id'] in leads and
+                          not (item['text'].strip() == ref['quote'].strip() == leads[ref['id']])
                           for ref in item['refs'])
         if decisions[index]=='supported' and (interpreted or unsupported_outcome(item,by_id) or changed_actor(item,by_id)):
             decisions[index]='insufficient'

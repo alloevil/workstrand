@@ -282,6 +282,17 @@ def embed(texts,opt,*,purpose='passage'):
         out.append([x/norm for x in values])
     return out
 
+def check_revision(s, c, revision):
+    if revision is not None:
+        if not c.in_transaction:
+            c.execute('BEGIN')
+        # Standalone index adapters expose state() without the desktop app table.
+        desktop=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app'").fetchone()
+        head=c.execute('SELECT rev FROM app WHERE id=1').fetchone()[0] if desktop else s.state(c)['rev']
+        if head!=revision:
+            raise ValueError('Stale index revision')
+
+
 def search(s,q,rows,semantic=False,limit=12,*,ranks=None,revision=None,scoped=False):
     terms=query_tokens(q)[:64]
     source={x['id']:x for x in rows if not x.get('demo')}
@@ -289,14 +300,7 @@ def search(s,q,rows,semantic=False,limit=12,*,ranks=None,revision=None,scoped=Fa
     ranked=[]
     method=[]
     with s.db() as c:
-        if revision is not None:
-            if not c.in_transaction:
-                c.execute('BEGIN')
-            # Standalone index adapters expose state() without the desktop app table.
-            desktop=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app'").fetchone()
-            head=c.execute('SELECT rev FROM app WHERE id=1').fetchone()[0] if desktop else s.state(c)['rev']
-            if head!=revision:
-                raise ValueError('Stale index revision')
+        check_revision(s, c, revision)
         # Raw FTS ranks can reveal even a masked secondary term in a mixed
         # query. Rank the projected text instead whenever a scope hides spans.
         masked=any('[excluded]' in row[k] for row in pool.values() for k in ('title','body'))
