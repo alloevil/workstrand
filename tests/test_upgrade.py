@@ -205,7 +205,7 @@ class TestUpgrade(unittest.TestCase):
         from backend.fusion import reconcile
         records=[mem.record(entry(i)) for i in range(3)]
         claims=[dict(text=str(i),refs=[dict(id=x['id'],quote='常见问题页')]) for i,x in enumerate(records)]
-        invalid=['not json',[],[0,3],[0,True],[0,0],[1,2]]
+        invalid=['not json',[],[0,3],[0,True],[0,0],[1,-1]]
         for ids in invalid:
             raw=ids if isinstance(ids,str) else mem.wire(dict(groups=[dict(kind='equivalent',ids=ids)]))
             with patch.object(s,'chat',return_value=raw):
@@ -254,7 +254,8 @@ class TestUpgrade(unittest.TestCase):
     def test_partitioned_fusion(self):
         from backend import fusion
         records=[mem.record(entry(i)) for i in range(162)]
-        items=[dict(text='baseline '+str(i),refs=[dict(id=r['id'],quote='常见问题页')]) for i,r in enumerate(records)]
+        # Slot numbers are transport metadata, not quantities in the asserted fact.
+        items=[dict(text='baseline '+chr(0x4e00+i),refs=[dict(id=r['id'],quote='常见问题页')]) for i,r in enumerate(records)]
         items[0]['text']='specialkeyword first'
         items[-1]['text']='specialkeyword last'
         origins=[{i//81} for i in range(162)]
@@ -314,7 +315,7 @@ class TestUpgrade(unittest.TestCase):
                 if isinstance(data,list):
                     return '{"groups":[{"kind":"equivalent","ids":[1,0]}]}'
                 row=data['records'][0]
-                return mem.wire(dict(items=[dict(text='组'+row['id'],refs=[dict(id=row['id'],quote='常见问题页')])]))
+                return mem.wire(dict(items=[dict(text='组内常见问题清单' if row['id']=='n0' else '组内常见问题列表',refs=[dict(id=row['id'],quote='常见问题页')])]))
             with patch.object(s,'chat',side_effect=scripted(answer)):
                 self.assertTrue(intel.wiki_once(s))
             return intel.editions(s,'FAQ')['pages'][0]
@@ -352,7 +353,7 @@ class TestUpgrade(unittest.TestCase):
             if isinstance(data,list):
                 return '{"groups":[{"kind":"equivalent","ids":[1,0]}]}'
             row=data['records'][0]
-            return mem.wire(dict(items=[dict(text='候选'+row['id'],refs=[dict(id=row['id'],quote='常见问题页')])]))
+            return mem.wire(dict(items=[dict(text='候选常见问题列表' if row['id']=='n0' else '候选常见问题清单',refs=[dict(id=row['id'],quote='常见问题页')])]))
         with patch.object(s,'chat',side_effect=scripted(answer)):
             self.assertTrue(intel.wiki_once(s))
         page=intel.editions(s,'FAQ')['pages'][0]

@@ -17,6 +17,9 @@ class HermesOnly(unittest.TestCase):
         self.addCleanup(stack.close)
         cfg = dict(AGENT_RUNTIME='basic', MODEL_NAME='fixture',
                    MODEL_URL='https://invalid.local/v1/chat/completions')
+        # Resolve the OS temp directory before masking environment variables.
+        # Otherwise Windows can cache the repository as the process temp root.
+        tempfile.gettempdir()
         stack.enter_context(patch.dict(os.environ, {}, clear=True))
         for name, value in [('cfg',cfg),('DATA',Path(stack.enter_context(tempfile.TemporaryDirectory()))),
                             ('AUTO',False),('MODE','sqlite')]:

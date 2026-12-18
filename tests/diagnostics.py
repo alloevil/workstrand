@@ -125,18 +125,7 @@ def run(root,label,tags,interpreter,broker):
            'facts.py','work_memory.py','memory_engine.py')]+[Path('tests/core_eval.py'),Path(__file__)]
     hashes={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     (folder/'versions.json').write_text(json.dumps(hashes,indent=2),encoding='utf8')
-    with ExitStack() as stack:
-        proxy=stack.enter_context(ev.ThreadingHTTPServer(('127.0.0.1',0),broker.handler()))
-        # A worker can time out before the provider finishes streaming.
-        # Keep the proxy alive until the final response/error is durably recorded.
-        proxy.daemon_threads=False
-        threading.Thread(target=proxy.serve_forever,daemon=True).start()
-        stack.callback(proxy.shutdown)
-        cfg=dict(DRAFT_MEMORY=True,HERMES_TIMEOUT_SECONDS=180,MODEL_NAME=ev.MODEL,MODEL_KEY=broker.token,
-                 MODEL_URL='http://127.0.0.1:%d/v1/chat/completions'%proxy.server_port,
-                 HERMES_PYTHON=str(interpreter))
-        for k,v in [('AUTO',False),('cfg',cfg),('opt',cfg.get),('MODE','sqlite')]:
-            stack.enter_context(patch.object(ev.s,k,v))
+    with environment(broker,interpreter):
         for tag in tags:
             if broker.blocked or broker.count>=broker.limit:
                 break
@@ -151,6 +140,23 @@ def run(root,label,tags,interpreter,broker):
                     score=ev.check_case(tag,day,known,q,'hermes',broker)
                 trace.add('score',score=score)
                 print(label,tag,score['verdict'],score['failureStage'],broker.count,flush=True)
+
+
+@contextmanager
+def environment(broker,interpreter):
+    with ExitStack() as stack:
+        proxy=stack.enter_context(ev.ThreadingHTTPServer(('127.0.0.1',0),broker.handler()))
+        # A worker can time out before the provider finishes streaming.
+        # Keep the proxy alive until the final response/error is durably recorded.
+        proxy.daemon_threads=False
+        threading.Thread(target=proxy.serve_forever,daemon=True).start()
+        stack.callback(proxy.shutdown)
+        cfg=dict(DRAFT_MEMORY=True,HERMES_TIMEOUT_SECONDS=180,MODEL_NAME=ev.MODEL,MODEL_KEY=broker.token,
+                 MODEL_URL='http://127.0.0.1:%d/v1/chat/completions'%proxy.server_port,
+                 HERMES_PYTHON=str(interpreter))
+        for k,v in [('AUTO',False),('cfg',cfg),('opt',cfg.get),('MODE','sqlite')]:
+            stack.enter_context(patch.object(ev.s,k,v))
+        yield
 
 
 @contextmanager

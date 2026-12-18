@@ -142,9 +142,29 @@ class Reader:
         self.session = session
         self.semantic = semantic
         self.remaining = wm.READ_LIMIT
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.context_sent = False
+
+    def _context(self, name):
+        """Bounded adjacent originals in an explicitly selected project, never a wider search."""
+        session = self.session
+        if (self.context_sent or not session.scope.project or name not in ('look_up','timeline_query','tasks')
+                or not 1 <= len(session.visible) <= 6):
+            return []
+        rows = [r for k,r in session.visible.items() if k not in session.used
+                and r.get('p') == session.scope.project and not session.notes[k].get('wiki')]
+        if not rows or len(mem.wire(rows)) > 6000:
+            return []
+        self.context_sent = True
+        extras = session.offer(rows, 'Project snapshot')
+        session.audit[-1]['contextSources'] = [r['id'] for r in extras]
+        return extras
 
     def respond(self, name, args):
+        with self.lock:
+            return self._respond(name,args)
+
+    def _respond(self, name, args):
         """Hermes wire response. Direct SDK callers keep exception semantics."""
         try:
             value = self.invoke(name, args)
@@ -157,6 +177,9 @@ class Reader:
             result = dict(status='unavailable',error='service_unavailable',records=[])
         else:
             result = packet(name, value, self.remaining)
+            extras = self._context(name)
+            if extras:
+                result['contextRecords'] = extras
             if name == 'evidence_verify' and not value['verified']:
                 result['status'] = 'blocked'
         scope = self.session.scope

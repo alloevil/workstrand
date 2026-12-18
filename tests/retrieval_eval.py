@@ -200,7 +200,7 @@ def repository(*, historical=False, encoder=None):
                             irrelevant=sorted(set(pred)-set(case['counter'])-set(case['gold'])),
                             method=session.steps[0]['tool'],score=metric(pred,case['gold']) if case['gold'] else None))
     metrics=[]
-    for split in ('dev','holdout','independent'):
+    for split in dict.fromkeys(r['split'] for r in result):
         sample=[r for r in result if r['split']==split]
         positive=[r['score'] for r in sample if r['score']]
         metrics.append(dict(split=split,mode='journal' if historical else 'repo',positive=len(positive),negative=len(sample)-len(positive),
