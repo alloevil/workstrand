@@ -250,6 +250,49 @@ class QualifiedAlias(TestCase):
         past = self.reader(validOn='2026-04-08').respond('timeline_query', {})
         self.assertEqual({r['predicate'] for r in past['items']}, {'alias', 'owner'})
 
+    def test_compare_does_not_expose_a_masked_replacement(self):
+        old, new = '旧温箱别名 A1', '恒温箱别名 A1'
+        day = '2026-04-01'
+        self.save([
+            row('p', old, day=day, decisions=[dict(quote=old, version=1, state='withdrawn', replacedBy='a')]),
+            row('a', new, day=day, replaces=dict(id='p', quote=old),
+                decisions=[dict(quote=new, version=1, state='confirmed')]),
+            row('r', '恒温箱校准未完成。', day=day)])
+        alias, = self.accept(dict(subject='恒温箱', predicate='alias', object='A1',
+                                  quote=new, valid_from=day), key='a')
+        for ids in (['a', 'r'], ['p', 'a', 'r']):
+            with self.subTest(ids=ids):
+                reader = self.reader(ids=ids, validOn='2026-04-05', knownAt=stamp(8))
+                visible = 'p' in ids
+                self.assertEqual(reader.session.visible['a']['body'], new if visible else '[excluded]')
+                timeline = reader.respond('timeline_query', {})
+                self.assertEqual([f['id'] for f in timeline['items']], [alias['id']] if visible else [])
+                delta = reader.respond('state_compare', dict(day='2026-04-03'))
+                self.assertEqual(delta['added'], [])
+                self.assertEqual(delta['removed'], [])
+                self.assertNotIn('A1', str(delta))
+
+    def test_compare_preserves_expiry_and_snapshot_bounds(self):
+        self.clock.return_value = stamp(9)
+        basis = self.prepare(valid_to='2026-04-09')
+        bounds = dict(start='2026-04-08', end='2026-04-09', validOn='2026-04-09', knownAt=stamp(9))
+        earlier = dict(day='2026-04-08')
+        reader = self.reader(**bounds)
+        delta = reader.run('state.compare', earlier)
+        self.assertEqual([f['id'] for f in delta['removed']], [basis['fact']])
+        self.assertFalse(delta['added'])
+        self.assertFalse(reader.session.sources)
+        for scope in (dict(knownAt=stamp(8)), dict(ids=['hit']), dict(project='海桥')):
+            with self.subTest(scope=scope):
+                restricted = self.reader(**dict(bounds, **scope))
+                self.assertEqual(restricted.run('state.compare', earlier), dict(added=[], removed=[]))
+        for day in ('2026-04-07', '2026-04-10'):
+            with self.subTest(day=day), self.assertRaisesRegex(ValueError, 'Outside effective time'):
+                reader.run('state.compare', dict(day=day))
+        self.save(self.state()['rows'] + [row('other', '新增记录')])
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            reader.run('state.compare', earlier)
+
     def test_alias_inside_decision_requires_visible_support(self):
         quote = '恒温箱别名 A1'
         support = row('support', '核对缩写文件。', day='2026-04-07')
