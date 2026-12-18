@@ -53,6 +53,11 @@ def draft_assistance(browser, app, collect):
             if len(requests)==1:
                 return route.fulfill(status=400)
             raw=requests[-1]['draft']
+            if raw == '环境拿到了，等远岚发清单，我明天测试。':
+                return route.fulfill(json=dict(steps=[dict(tool='search',count=1),dict(tool='search',count=2)],
+                    items=[dict(raw=raw, project='审图', new=False, template='进展', evidence='环境拿到了',
+                                fields=dict(activity='环境拿到了', waiting='等远岚发清单'),
+                                facts=[dict(kind='todo',quote='我明天测试')], sources=[])]))
             if raw in ('青屿承诺周五提供图纸','青屿承诺周五提供清单'):
                 return route.fulfill(json=dict(items=[dict(raw=raw,project='审图',new=False,
                     template='交付承诺',fields={},facts=[dict(kind='todo',quote=raw)],evidence=raw,sources=[],
@@ -90,7 +95,7 @@ def draft_assistance(browser, app, collect):
     note.fill('会议确定范围\n云雀确定范围')
     expect(p.locator('.entryAI section')).to_have_count(2)
     assert len(requests)==2 and requests[-1]['automatic'] and requests[-1]['memory']
-    assert requests[-1]['version']==3 and requests[-1]['rev']==1
+    assert requests[-1]['version']==3 and requests[-1]['agent'] and requests[-1]['rev']==1
     expect(note).to_have_value('会议确定范围\n云雀确定范围')
     expect(p.get_by_label('归入项目').first).to_have_value('审图')
     expect(p.get_by_label('归入项目').last).to_have_value('')
@@ -143,6 +148,18 @@ def draft_assistance(browser, app, collect):
     assert revised['facts']==a['facts'] and revised['fields']==a['fields']
     assert 'event' not in revised
     assert saved[-1][0]['versions'][-1]['organised']['raw']==a['raw']
+    note.fill('环境拿到了，等远岚发清单，我明天测试。')
+    p.locator('.entryAI button').first.click()
+    expect(p.locator('.entryAI')).to_contain_text('本次工作')
+    expect(p.locator('.entryAI')).to_contain_text('等待对方')
+    expect(p.locator('.entryAI select[aria-label="事项分类"]')).to_have_count(1)
+    p.locator('.draftLookups summary').click()
+    expect(p.locator('.draftLookups')).to_contain_text('补查 · 2')
+    note.press('Control+Enter')
+    expect(note).to_have_value('')
+    expect(p.locator('.entry').first).to_contain_text('等待对方')
+    expect(p.locator('.entry').first).to_contain_text('本次工作')
+    assert p.evaluate("capture(data[0]).items.map(f=>f.v)")==['我明天测试']
     note.fill('青屿承诺周五提供清单')
     p.locator('.entryAI button').first.click()
     p.get_by_label('事项分类').first.select_option('')
@@ -185,13 +202,13 @@ def draft_assistance(browser, app, collect):
     p.wait_for_function('!!window.finishDraft')
     note.press('Control+Enter')
     expect(note).to_have_value('稍后修改')
-    assert len(saved)==3
+    assert len(saved)==4
     note.fill('修改后的内容')
     p.evaluate("window.finishDraft({project:'错误',template:'retro',evidence:'稍后'})")
     expect(note).to_have_value('修改后的内容')
     expect(p.locator('.entryAI section')).to_have_count(0)
     p.evaluate("""()=>{
-      const refs=[{id:data[0].id,quote:'确定范围'}]
+      const refs=[{id:data.find(x=>x.p==='改正').id,quote:'确定范围'}]
       const proof={frame:{op:'decision'},sources:[{...refs[0],project:'改正',day:today,field:'title',span:[2,6],digest:'1234567890abcdef'}]}
       const items=[{text:'决策已人工确认',refs,proof},{text:'解读',refs}]
       activeThread=[{items,role:'research',scope:JSON.stringify(['*','','']),q:'核对决定',steps:[],records:[],runtime:'test'}]
@@ -203,6 +220,45 @@ def draft_assistance(browser, app, collect):
     p.get_by_text('另存为 Wiki',exact=True).click()
     expect(p.locator('#modal')).to_be_visible()
     p.keyboard.press('Escape')
+    p.evaluate("""()=>{
+      runtimeState.mode='sag-fast'
+      runtimeState.semantic=true
+      const send=call
+      window.memoryCalls=[]
+      call=(path,payload)=>{
+        if(path!=='agent')return send(path,payload)
+        memoryCalls.push(payload)
+        return Promise.resolve({...activeThread[0],historical:!!payload.validOn,
+          records:[{id:data.find(x=>x.p==='改正').id,day:'2025-04-06',title:'快照原文',body:'当时材料',p:'改正'}]})
+      }
+      goDesk(3,{use:true})
+    }""")
+    query=p.locator('.workQuery')
+    query.get_by_label('向量检索').check()
+    query.get_by_label('SAG',exact=True).check()
+    share=query.get_by_label('仅本次允许',exact=False)
+    share.check()
+    query.get_by_text('开始分析').click()
+    expect(share).not_to_be_checked()
+    assert p.evaluate('memoryCalls[0].sagContext && memoryCalls[0].semantic')
+    p.locator('.audit.proof button.cite').first.click()
+    expect(p.locator('#modal')).to_be_visible()
+    p.keyboard.press('Escape')
+    p.locator('details.audit').filter(has_text='快照原文').locator('summary').first.click()
+    p.locator('details.audit button.cite').filter(has_text='快照原文').first.click()
+    expect(p.locator('#modal')).to_be_visible()
+    p.keyboard.press('Escape')
+    query.locator('details summary').first.click()
+    query.get_by_label('记录截至').fill('2025-04-06')
+    query.get_by_label('当时已知').fill('2025-04-07T09:30')
+    expect(query.get_by_label('SAG',exact=True)).to_be_disabled()
+    query.get_by_text('开始分析').click()
+    expect(p.get_by_text('当时材料',exact=True)).to_be_visible()
+    sent=p.evaluate('memoryCalls[1]')
+    assert sent['validOn']=='2025-04-06' and sent['knownAt'].endswith('Z') and not sent['sagContext'] and not sent['semantic']
+    expect(p.locator('.audit.proof .cite').first).to_be_disabled()
+    query.get_by_text('回到现在').click()
+    expect(query.get_by_label('SAG',exact=True)).to_be_enabled()
     p.evaluate("""()=>{
       const send=call
       call=(path,payload)=>path==='editions'?Promise.resolve({status:'ready',pages:[{...activeThread[0],id:1,current:true,at:today}]}):send(path,payload)
@@ -382,6 +438,30 @@ def exercise(browser,app,collect):
     p.context.close()
 
 
+def review_docs(browser):
+    # Static review must also work when opened from an extracted offline package.
+    p = browser.new_page(viewport=dict(width=390, height=844))
+    errors = []
+    p.on('pageerror', lambda error: errors.append(str(error)))
+    p.goto(Path('docs/Workstrand-Review.html').resolve().as_uri()+'#product/R4')
+    p.locator('[data-act="sample:1"]').click()
+    expect(p.locator('#sample')).to_contain_text('已决定暂停')
+    p.locator('#note-R4').fill('核对补录时间')
+    p.locator('[data-act="vote:3:2"]').click()
+    p.reload()
+    expect(p.locator('#note-R4')).to_have_value('核对补录时间')
+    p.locator('[data-act="tab:1"]').click()
+    expect(p.locator('.checks')).to_contain_text('test_two_clocks')
+    assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    p.locator('[data-act="sourceRow"]').click()
+    expect(p.locator('tr.highlight')).to_contain_text('跨时间复盘')
+    p.locator('[data-act="tab:2"]').click()
+    p.locator('[data-act="filter:2"]').click()
+    expect(p.locator('.panel.review')).to_have_count(1)
+    assert not errors, errors
+    p.context.close()
+
+
 def js_coverage(changed):
     files=[name for name in changed if name.startswith('src/')]
     subprocess.run(['node','tests/instrument/build.cjs',json.dumps(files)],check=True)
@@ -397,6 +477,7 @@ def js_coverage(changed):
                     data[file]['b'][key][i]+=n
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        review_docs(b)
         exercise(b,OUT/'index.html',collect)
         b.close()
     (OUT/'javascript.json').write_text(json.dumps(data))

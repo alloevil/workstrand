@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Workstrand · 工作记忆设计评审</title>
+<style>
+:root{--bg:#f6f8fa;--ink:#142b35;--muted:#586c76;--line:#dce4e8;--brand:#006c60;--tint:#e3f5ef;--navy:#112f38;--amber:#9a4c10;--warm:#fff1dd;--mono:Consolas,monospace}
+*{box-sizing:border-box}html{scroll-padding:90px}body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.7 "Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}button,select,summary{cursor:pointer}button,select,.btn{border:1px solid var(--line);border-radius:9px;background:white;padding:8px 14px;font-size:14px;font-weight:600;line-height:1.55}button:hover,.btn:hover{border-color:var(--brand);color:var(--brand)}button:focus-visible,a:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d79126;outline-offset:3px}
+button[aria-pressed=true],.primary,.primary:hover{background:var(--brand);border-color:var(--brand);color:white}
+a{color:var(--brand);text-underline-offset:4px}p{margin:8px 0 12px}h1,h2,h3,h4{line-height:1.4;margin:0 0 12px}h1{font-size:clamp(24px,2.4vw,33px);letter-spacing:-.025em}h2{font-size:21px}h3{font-size:17px}small,.small{font-size:14px;color:var(--muted)}.mono,code,pre{font-family:var(--mono);font-size:14px;overflow-wrap:anywhere}pre{white-space:pre-wrap;padding:15px 17px;background:#f2f5f8;border-radius:8px;line-height:1.65}code{background:#edf4f4;padding:2px 4px;border-radius:3px}
+header{position:sticky;top:0;background:white;z-index:5;border-bottom:1px solid var(--line)}.wrap{max-width:1320px;margin:auto;padding:0 38px}.row,.brand,.tabs,.tools,.line,.choice,.tags{display:flex;align-items:center;gap:10px}.row,.line{justify-content:space-between}.line,.tools,.choice,.tags{flex-wrap:wrap}.row{min-height:74px;gap:20px}.brand{font-size:21px;font-weight:750;letter-spacing:-.7px;line-height:1.2}.brand span{font-size:14px;color:var(--muted);font-weight:500;letter-spacing:0;border-left:1px solid var(--line);margin-left:4px;padding-left:14px}.brand svg{width:32px;height:32px}.tabs{gap:24px;align-self:stretch}.tabs button{border:0;border-bottom:3px solid transparent;background:none;border-radius:0;color:var(--muted);font-weight:600;font-size:16px;padding:4px 2px 0;height:100%;white-space:nowrap}.tabs button[aria-current],.tabs button:hover{color:var(--brand);border-color:var(--brand)}
+.grid{display:grid;grid-template-columns:245px minmax(0,1fr);gap:40px;padding-top:32px;padding-bottom:80px}aside{position:sticky;top:104px;align-self:start;max-height:calc(100vh - 125px);overflow:auto}main{min-width:0}.kicker{font:600 13px/1.5 var(--mono);letter-spacing:.07em;color:var(--brand)}.sideTitle{display:flex;justify-content:space-between;color:var(--muted);font-size:14px;padding:0 9px;margin:0 0 12px}.progress{height:5px;border-radius:9px;background:#e0e7e9;margin:0 9px 20px;overflow:hidden}.progress div{background:#1c927e;height:100%}
+.sideItem{display:flex;align-items:center;text-align:left;width:100%;background:none;gap:11px;padding:12px 10px;border:0;border-radius:9px;margin:3px 0;color:#364f57;font-size:15px;font-weight:500}.sideItem:hover{background:#ebf1f3}.sideItem[aria-current]{background:#dcefe9;color:var(--brand);font-weight:700}.id{font:600 13px/1.3 var(--mono);padding:4px 6px;border:1px solid #d7e2e5;background:#fff;border-radius:6px;color:#526a73}.sideItem[aria-current] .id{background:var(--brand);color:white;border-color:var(--brand)}.mark{margin-left:auto;color:#85959d;font-size:15px}.ok{color:var(--brand)}.warn{color:var(--amber)}.fine{font-size:13px;color:var(--muted);line-height:1.65}.asideFoot{border-top:1px solid var(--line);padding:18px 10px;margin-top:20px}.asideFoot summary{font-weight:600;font-size:14px}.intro{margin:4px 0 23px;color:var(--muted);max-width:52em}.crumb{margin:0 0 12px;min-height:30px}.badge{display:inline-block;font-size:13px;font-weight:600;background:var(--tint);color:var(--brand);padding:4px 10px;border-radius:6px}.badge.pending{background:#e9eef2;color:#4a616b}.badge.warn{background:var(--warm);color:var(--amber)}.text{background:none;border:none;padding:4px 0;color:var(--brand);font-size:14px}.text:hover{text-decoration:underline;text-underline-offset:4px}
+.scenario{position:relative;isolation:isolate;overflow:hidden;background:var(--navy);border-radius:17px;padding:24px 28px;color:white}.scenario:after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle at 100% 0,#196052,transparent 55%),radial-gradient(#ffffff12 1px,transparent 1px) 0 0/17px 17px;mask-image:linear-gradient(90deg,transparent,#000)}
+.scenario .kicker{color:#b6e9d9}.scenario blockquote{margin:18px 0 22px;font-size:clamp(19px,1.8vw,25px);font-weight:550;line-height:1.6}.scenario button{background:transparent;color:#d2e6e7;border-color:#71969a;font-weight:500;padding:5px 12px}.scenario button[aria-pressed=true]{background:#d0f7e4;border-color:#d0f7e4;color:#123e38;font-weight:650}.results{display:grid;grid-template-columns:repeat(3,1fr);gap:0;padding-top:16px;border-top:1px solid #ffffff38}.fact{padding:0 18px;border-left:1px solid #ffffff30}.fact:first-child{padding-left:0;border:none}.fact:last-child{padding-right:0}.fact small{color:#a8d8d0;font-size:13px}.fact strong{display:block;margin-top:4px;font-size:16px;font-weight:550}.panel{padding:24px 27px;border-radius:14px;border:1px solid var(--line);background:white;min-width:0;margin-top:18px}.panel .line h2,.panel .line h3{margin:0}.criteria{padding:0;list-style:none;margin:14px 0 16px}.criteria li{padding:9px 0 9px 27px;position:relative;border-top:1px solid #edf1f3}.criteria li:before{content:"";width:8px;height:8px;position:absolute;top:19px;left:2px;border:2px solid #409785;border-radius:50%}.limit{background:#fff6e9;border-radius:9px;padding:13px 16px;color:#704321;font-size:15px}.limit b{color:#8e470c;margin-right:10px}.actions{margin-top:22px}
+.section{margin-top:27px}.note{padding:14px 17px;background:#e8f4f1;border-left:3px solid var(--brand);margin-top:15px;border-radius:0 8px 8px 0}.stage{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;position:relative;margin:18px 0 12px}.stage:before{content:"";position:absolute;background:#b7ccce;left:5%;right:5%;height:2px;top:50%}.stage button{z-index:1;position:relative;padding:12px 5px;white-space:normal}.stage span{display:block;font-size:13px;font-weight:400}.stageDetail{padding:14px 18px;border-radius:10px;background:#f0f6f6;min-height:84px}.doc>h2{margin-top:30px;border-top:1px solid var(--line);padding-top:22px}.doc>h2:first-child{margin-top:0;padding-top:0;border:0}.doc tr:target,.doc tr.highlight{background:var(--tint)}.doc h3{margin-top:20px}.doc li{margin-bottom:6px}.doc ul,.doc ol{padding-left:1.4em}.doc p,.doc li{line-height:1.85}.tableBox{overflow:auto;margin:1em 0}table{width:100%;border-collapse:collapse;font-size:15px}th,td{border:1px solid var(--line);padding:12px 14px;text-align:left;vertical-align:top}th{background:#f3f7f8}td:first-child{min-width:70px}td:nth-child(2){min-width:110px}.textfile{overflow-wrap:anywhere}.codeRow{display:flex;gap:12px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid #edf1f3}.checks{background:var(--navy);color:#d6f7ec}.review label{display:block;font-weight:600;margin:12px 0 7px}textarea,input[type=search]{width:100%;padding:12px 14px;font-size:16px;border:1px solid #bbcbd0;background:white;border-radius:9px;resize:vertical}textarea{min-height:94px}.review{scroll-margin-top:8px}.review textarea{display:block;margin-bottom:12px}.review small{font-weight:400}.review p{white-space:pre-wrap;overflow-wrap:anywhere}#flash{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);padding:10px 22px;background:var(--navy);color:white;border-radius:12px;max-width:90%;z-index:9}#flash:empty{display:none}.docJump{font-weight:600;color:var(--brand)}.docJump a{margin-right:16px}.print{display:none}
+@media(max-width:1050px){.wrap{padding-left:24px;padding-right:24px}.grid{grid-template-columns:217px minmax(0,1fr);gap:24px}.brand span{display:none}.tabs{gap:18px}.stage{grid-template-columns:repeat(2,1fr)}.stage:before{display:none}.fact{padding:0 10px}}
+@media(max-width:800px){.wrap{padding-left:18px;padding-right:18px}.row{min-height:auto;flex-wrap:wrap;padding-top:13px;gap:9px}.brand span{display:inline}.tabs{order:3;flex:1 0 100%;justify-content:space-between;gap:8px;height:48px}.tabs button{font-size:15px}.grid{display:block;padding-top:18px}aside{position:static;max-height:none;overflow:visible}.sideTitle{margin-bottom:6px;padding:0}.progress{margin:0 0 10px}.asideFoot{display:none}.navList{margin:0 -18px 18px;display:flex;overflow:auto;padding:0 18px 6px;gap:8px}.sideItem{white-space:nowrap;flex:0 0 auto;width:auto;font-size:14px;padding:7px 10px;border:1px solid var(--line);margin:0;gap:6px}.id{font-size:12px}.mark{font-size:13px}.scenario,.panel{padding:19px}.fact{padding:0 11px}.fact strong{font-size:15px}.crumb{margin-bottom:8px}html{scroll-padding-top:135px}}
+@media(max-width:520px){.brand{font-size:18px}.brand span{display:none}.brand svg{width:28px;height:28px}.tabs button{font-size:14px}.scenario,.panel{padding:17px 16px}.scenario .choice{gap:6px}.scenario blockquote{margin:14px 0}.scenario button{font-size:13px;padding:5px 9px}.results{grid-template-columns:1fr;gap:9px;padding-top:12px}.fact,.fact:first-child,.fact:last-child{padding:0;border:0;display:grid;grid-template-columns:78px 1fr;align-items:baseline}.fact strong{margin:0}.panel h2,h2{font-size:19px}.sideItem{font-size:14px}.choice{gap:6px}button,.btn{padding:8px 10px}.doc{overflow-wrap:anywhere}.kicker{letter-spacing:0}}
+@media print{header,aside,button,.tools,#flash,select,input,textarea,.noPrint{display:none!important}.wrap,.grid,.panel{padding:0;display:block;border:0;margin:0}.print{display:block;white-space:pre-wrap}body{background:white;color:#111}.scenario,.results,.scenario *{color:#111!important;background:white}h1,h2,h3{break-after:avoid}tr,li,pre{break-inside:avoid}.tableBox{overflow:visible}a{color:inherit}}
+</style>
+</head>
+<body>
+<header><div class="wrap row">
+<div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#006c60"/><path d="M6 10l7 16L20 10M17 10l7 16 6-16" fill="none" stroke="#baffdf" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 10l7 16L20 10" fill="none" stroke="white" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Workstrand<span>设计评审</span></div>
+<nav class="tabs" aria-label="文档切换" id="tabs"></nav><button data-act="export" class="primary">导出评审</button>
+</div></header>
+<div class="wrap grid"><aside id="side" aria-label="需求目录"></aside><main id="main" tabindex="-1"></main></div>
+<div id="flash" role="status"></div><input id="file" type="file" accept=".json" hidden>
+<noscript>请开启 JavaScript 使用交互评审，或直接读取同目录下的两份 Markdown 文档。</noscript>
+<script type="application/json" id="source">
+{
+  "docs": [
+    "# Workstrand 个人工作记忆 · 产品需求\n\n适用于本地 Python 版。关联 [技术设计](WORK_MEMORY_DESIGN.zh-CN.md) 与 [操作指南](GUIDE.zh-CN.md)。本文将本轮验收范围和后续实验分开。所有示例均为虚构。\n\n## 用户要完成什么\n\n用户只写一次自然语言日志。工作台应能整理今天做过的事、自己的下一步、他人的承诺和相关项目。几周后用户仍能沿着原文理解一项决定如何变化。记录优先，任何智能服务失败都不影响手工保存。\n\n### 一次贯穿记录、检索和回顾的使用过程\n\n| 时间 | 记录或操作 | 预期结果 |\n| --- | --- | --- |\n| 4 月 1 日 | 星桥项目已确定试用远岚，等他们给环境 | 保存选择和外部等待事项，不创建“我提供环境”的待办 |\n| 4 月 3 日 | 环境拿到了，我明天跑装配体测试 | 查前文，建议归入星桥。展示收件和个人测试待办，验收仍未确定 |\n| 4 月 8 日 | 补录一条日期为 4 月 5 日的决定，暂停远岚试点 | 当前项目页保留两次决定及各自出处，前一条仍能回看 |\n| 之后 | 回看 4 月 6 日 | 允许选择“当时已录入的材料”或“含后续补录的材料”，两次回答应展示不同的证据范围 |\n\n同名项目、晚到记录和不明确的代词会使推断出错。预览应让用户改项目、删待办、放弃识别或保留原文。不能从“准备再看看”推导出正式采购决定。\n\n## 产品原则\n\n1. 模型判断业务语义。项目、行动和事实由模型提出，原文、权限、引用、版本及写入事务由程序保护。\n2. 重要结论可以回到原始记录。模型解读、人工确认与程序核验的状态分别展示。检索命中不代表已经证实。\n3. 用户修改优先。保留原文和旧版本，历史回顾仅供阅读。外部索引、参考历史、自动提取与 Wiki 草稿允许单独关闭。\n4. 以内网 Windows、Python、SQLite 和兼容 Chat Completions 的接口为基线。浏览器单文件版继续支持离线手写和本地检索。基础功能不依赖向量库、JEV 或独立图数据库。\n\n## 本轮用户故事及验收\n\n| 编号 | 场景 | 可观察的验收条件 |\n| --- | --- | --- |\n| R1 | 智能记录 | 轻量引擎允许直接返回工作摘录、项目、事项和依据，无需先猜固定事件标签。多段拼回原文完全一致。用户手选项目优先，隐含归属需要同项目历史引用。无依据时留空 |\n| R2 | 参考个人历史 | 开启历史参考后模型可主动换词再检索，参考纠正过的记录。历史关闭、限定项目、草稿过期和演示数据均有隔离。预览不写数据库 |\n| R3 | 追问与查证 | 基础 Agent 能搜索、打开范围内原文、查工作事项或沿项目 Wiki 找来源。显示执行步骤，引用必须来自实际提供的材料。模型连续调用有上限，失败返回可读来源 |\n| R4 | 跨时间复盘 | 分开选择记录有效日和系统知悉时间，限定项目后仍有效。补录、更正、删除、手工勾选不能从未来泄露到旧视图。历史证据直接呈现当时文本 |\n| R5 | Living Wiki | 已开启自动整理时，按受影响的项目生成可对比、有出处的版本。Agent 可通过当前专题定位原文。旧版、外部摘要和 AI 生成的段落不能冒充原始证据。手写页不被后台覆盖 |\n| R6 | 外部知识 | 用户可沿用单独显示 SAG 结果的方式，或逐次明确允许将外部摘录加入模型上下文。限定项目、日期、记录集合或历史回看时，独立索引保持禁用。失败时本地记录仍可用 |\n| R7 | 可恢复与可部署 | 无模型可保存、检索和回看。兼容旧草稿、已有日志和历史版本。离线测试覆盖模型错误、注入式工具请求、引用错误、范围越界、重启读取与可交付包 |\n\n## 如何知道改动有效\n\n用同一批未参与提示词调试的匿名或合成场景，对比单次模型、SQLite 检索加 Agent、可选 SAG 增强。记录项目准确率、个人待办精确率和召回率、误关闭数、错误引用数、正确回答数、拒答数、用户纠正次数、模型调用数与 P95 延迟。按项目和时间切分样本，单列冷启动、同名对象、否定、突然改期、补录和撤回。\n\n发布前必须通过确定性隔离与可恢复性测试。实测时只要出现越界、凭空引用或静默覆盖手写内容就暂停推广。对比质量和成本后才决定是否默认打开额外检索。脚本回复和历史回放只验证机制，不作为真实模型的准确率。\n\n## 后续产品实验\n\n- 经用户确认的事实级起止时间、撤销和替代链，支持日期不同于日志日的多个独立事实。\n- 保留跨项目的人物指代纠正，提供可查看、删除的个人偏好。避免把一次选择变成永久规则。\n- 基于证据的每日主动建议、跨项目机会发现、可审阅的 Markdown 增量发布。先验证效益，再决定是否引入图数据库或 SAG Deep。\n\n本轮不自动向他人发送信息、不在后台下载模型、不默认同步工作目录，也不改写用户现有数据的业务含义。\n",
+    "# Workstrand 工作记忆技术设计\n\n对应 [产品需求 R1–R7](WORK_MEMORY_PRD.zh-CN.md)。基于本地 Python 服务、React 工作台和 SQLite 变更日志。兼容现有桌面包，复用增量摘要、证据检查和任务变更复核。\n\n## 设计选择\n\n| 关注点 | 本轮决定 | 理由 |\n| --- | --- | --- |\n| 理解日志 | 模型直接给出可审阅的工作片段和事项，保留可选结构化事件 | 增加业务类别无需再加关键词分支 |\n| 工具调用 | 一个 Agent 在受控 JSON 协议内按需查找，最多两轮补查 | 兼容仅支持 Chat Completions 的服务，成本可观测 |\n| 持久数据 | SQLite 中的原始记录、变更序列、人工操作和 Wiki 版本 | 单机可部署，索引丢失可以重建 |\n| 时态复盘 | 先按系统知悉时间重放，再按日志有效日筛选并重建状态 | 同一日期可以从不同知悉视角审视 |\n| 外部资料 | 独立 SAG 目录默认仅展示，逐次允许后才交给模型 | 该目录与项目、日期及记录 ID 没有可靠的权限映射 |\n| 写入 | 草稿预览、用户保存、版本校验、后台派生分离 | 模型不能直接修改任务、确认决策或覆盖 Wiki |\n\n## 数据流与责任\n\n~~~mermaid\nflowchart TD\n  A[\"原文和用户选择\"] --> B[\"日志理解或问答\"]\n  B --> C{\"需要补充材料\"}\n  C -->|是| D[\"范围内搜索和原文工具\"]\n  D --> B\n  C -->|否| E[\"引文、版本与结构检查\"]\n  E --> F[\"只读回答\"]\n  E --> G[\"可编辑的保存预览\"]\n  G --> H[\"SQLite 记录与变更日志\"]\n  H --> I[\"按项目生成 Wiki 版本\"]\n  H --> J[\"重放历史状态\"]\n  I --> D\n  J --> D\n~~~\n\n- 工作记忆是本次允许使用的记录和工具结果。历史事件取自 journal，任务与决策来自原文及人工操作。专题知识通过 editions 和手写 Wiki 维护。用户纠正作为有出处的样例，暂不做模型训练。\n- 指令与记录分离。模型只返回候选事件、引文或只读工具请求。程序限制参数、过滤作用域、检查精确引文，禁止任意 SQL、文件路径、命令和写工具。模型判定仍可能出错，界面保留原文与人工更正入口。\n\n## 接口契约\n\n### 记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。\n\n### 问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。\n\n### 时态 R4\n\n`POST /agent` 新增两个可选参数。validOn 为 YYYY-MM-DD，表示截至哪一天的业务记录。knownAt 为带时区偏移的 ISO 时间戳，表示当时数据库已经收到的版本。日历输入按浏览器本地时间转换为 UTC。start、end 与有效日取交集，project 与 ids 继续收窄范围。\n\n例如 4 月 8 日补录 4 月 5 日的决定。validOn 取 4 月 6 日，knownAt 取 4 月 6 日晚时不可见，改为 4 月 9 日晚后可见。重放前校验日志摘要链及现表，完整性失败则拒绝回看。升级前未入日志的旧版本无法凭空恢复。时间戳只代表本机入库顺序，摘要链不能提供防篡改认证。\n\n业务时间采用日志日及已保存的手工操作日期。变更历史排除异步 knowledge 缓存。这里提供记录粒度的双时间查询，未实现任意实体关系的有效区间推理。\n\n### 项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再核对项目和逐字引文，取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。\n\n## 验收与回退 R7\n\n在仓库根目录运行以下离线命令，测试只使用虚构记录。\n\n~~~sh\npython -m unittest tests.test_desk.WorkMemory\npython -m tests.unit_gate tests.test_desk tests.test_capture tests.test_upgrade\npython -m tests.pcc_eval\nnpm run check\nnpm run build\npython -m scripts.package_app\npython -m scripts.release_check dist/Workstrand.zip\npython -m tests.test_service dist/Workstrand.zip\n~~~\n\n需要本地模型时在设置中指定获准的接口。未提供模型配置仍返回本机来源。参考历史、自动提取、自动 Wiki、SAG 与向量检索各自单独控制。回退时可关闭智能入口或使用上版服务和匹配的前端。新设计复用原表及可选字段，不迁移原始日志。不要回滚用户数据库来回退代码。\n\n## 参考\n\n- [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) 的持续维护与原始材料分离。\n- [Utopia](https://github.com/deeplethe/utopia) 和 [Graphiti](https://github.com/getzep/graphiti) 的时态与来源设计。\n- [SAG-Wiki CLI](https://sag-wiki.zleap.com/zh/docs/cli) 的索引、匹配与目录约束。\n"
+  ],
+  "items": [
+    {
+      "id": "R1",
+      "title": "智能记录",
+      "acceptance": "轻量引擎允许直接返回工作摘录、项目、事项和依据，无需先猜固定事件标签。多段拼回原文完全一致。用户手选项目优先，隐含归属需要同项目历史引用。无依据时留空",
+      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。",
+      "code": [
+        [
+          "backend/entry.py",
+          "suggest"
+        ],
+        [
+          "backend/work_memory.py",
+          "propose"
+        ],
+        [
+          "backend/entry.py",
+          "validate"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_work_preview",
+        "python -m unittest tests.test_desk.WorkMemory.test_daily_roles_survive_save_and_review"
+      ]
+    },
+    {
+      "id": "R2",
+      "title": "参考个人历史",
+      "acceptance": "开启历史参考后模型可主动换词再检索，参考纠正过的记录。历史关闭、限定项目、草稿过期和演示数据均有隔离。预览不写数据库",
+      "section": "记录识别 R1、R2\n\n`POST /suggest` 使用 `version=3`、`agent=true` 和轻量引擎。输入保留 draft、selected、projects、memory、rev。模型可返回如下结果。\n\n~~~json\n{\"items\":[{\"text\":\"环境拿到了，等远岚发清单，我明天复测。\",\"project\":\"星桥\",\"refs\":[1],\"evidence\":\"环境拿到了\",\"fields\":[{\"name\":\"activity\",\"quote\":\"环境拿到了\"},{\"name\":\"waiting\",\"quote\":\"等远岚发清单\"}],\"facts\":[{\"kind\":\"todo\",\"quote\":\"我明天复测\"}]}]}\n~~~\n\n模型用可选字段 `activity` 标识本次工作，`waiting` 标识外部等待。`todo` 只记录个人待办。缺少相应证据就省略字段。同一段原文不能既被标成已做或外部等待，又被用来创建个人待办。冲突时保留草稿，允许重试或手工保存。历史补查会在预览里显示每次新增的片段数。\n\n事件标签为可选信息。标签缺省时用普通工作记录承载证据。逐段验证正文连续性、事实引文、UTF-16 范围和项目来源。旧协议与 LangExtract 使用原兼容路径。只有开启历史参考且客户端请求时才可在作用域内补查。初始样例和补查合计最多 10 条，每项目至多 3 条，每条正文最多 240 字。模型借助编号引用样例，不能替用户选择新项目。保存沿用事务版本检查。",
+      "code": [
+        [
+          "backend/entry.py",
+          "draft_history"
+        ],
+        [
+          "backend/entry.py",
+          "recall"
+        ],
+        [
+          "backend/work_memory.py",
+          "propose"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_work_preview",
+        "python -m unittest tests.test_desk.WorkMemory.test_journal_to_answer"
+      ]
+    },
+    {
+      "id": "R3",
+      "title": "追问与查证",
+      "acceptance": "基础 Agent 能搜索、打开范围内原文、查工作事项或沿项目 Wiki 找来源。显示执行步骤，引用必须来自实际提供的材料。模型连续调用有上限，失败返回可读来源",
+      "section": "问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
+      "code": [
+        [
+          "backend/intelligence.py",
+          "agent"
+        ],
+        [
+          "backend/work_memory.py",
+          "answer"
+        ],
+        [
+          "backend/work_memory.py",
+          "run"
+        ],
+        [
+          "backend/work_memory.py",
+          "excerpt"
+        ],
+        [
+          "backend/claims.py",
+          "render"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_read_only_tools",
+        "python -m unittest tests.test_desk.WorkMemory.test_journal_to_answer",
+        "python -m unittest tests.test_desk.WorkMemory.test_open_expands_without_promoting_unseen_text",
+        "python -m unittest tests.test_desk.WorkMemory.test_reader_adapters_share_evidence_and_fallback",
+        "python -m unittest tests.test_desk.WorkMemory.test_delivery_hint_preserves_proof"
+      ]
+    },
+    {
+      "id": "R4",
+      "title": "跨时间复盘",
+      "acceptance": "分开选择记录有效日和系统知悉时间，限定项目后仍有效。补录、更正、删除、手工勾选不能从未来泄露到旧视图。历史证据直接呈现当时文本",
+      "section": "时态 R4\n\n`POST /agent` 新增两个可选参数。validOn 为 YYYY-MM-DD，表示截至哪一天的业务记录。knownAt 为带时区偏移的 ISO 时间戳，表示当时数据库已经收到的版本。日历输入按浏览器本地时间转换为 UTC。start、end 与有效日取交集，project 与 ids 继续收窄范围。\n\n例如 4 月 8 日补录 4 月 5 日的决定。validOn 取 4 月 6 日，knownAt 取 4 月 6 日晚时不可见，改为 4 月 9 日晚后可见。重放前校验日志摘要链及现表，完整性失败则拒绝回看。升级前未入日志的旧版本无法凭空恢复。时间戳只代表本机入库顺序，摘要链不能提供防篡改认证。\n\n业务时间采用日志日及已保存的手工操作日期。变更历史排除异步 knowledge 缓存。这里提供记录粒度的双时间查询，未实现任意实体关系的有效区间推理。",
+      "code": [
+        [
+          "backend/work_memory.py",
+          "dated_rows"
+        ],
+        [
+          "backend/memory_engine.py",
+          "snapshot"
+        ],
+        [
+          "backend/memory_engine.py",
+          "projected"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_two_clocks",
+        "python -m unittest tests.test_desk.WorkMemory.test_scope_intersection_and_fail_closed_inputs"
+      ]
+    },
+    {
+      "id": "R5",
+      "title": "Living Wiki",
+      "acceptance": "已开启自动整理时，按受影响的项目生成可对比、有出处的版本。Agent 可通过当前专题定位原文。旧版、外部摘要和 AI 生成的段落不能冒充原始证据。手写页不被后台覆盖",
+      "section": "项目知识 R5\n\n按项目汇总非演示、非 Wiki 日志，保留每个版本的来源摘要、引文和人工复核。记录改变时触发项目队列，生成时复用未变片段，签名过期的结果不得写入当前版本。工具可以在当前 AI 专题中找到相关结论，再核对项目和逐字引文，取回范围内的原始记录。由生成物定位原文，可减少模型反复引用自己。时间回看与受限查询不得借助范围之外的专题。手写 Wiki 与 AI 版本分开维护。",
+      "code": [
+        [
+          "backend/intelligence.py",
+          "queue"
+        ],
+        [
+          "backend/intelligence.py",
+          "wiki_once"
+        ],
+        [
+          "backend/work_memory.py",
+          "wiki_sources"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_wiki_resolves_to_originals",
+        "python -m unittest tests.test_desk.WorkMemory.test_worker_refreshes_wiki_after_extraction"
+      ]
+    },
+    {
+      "id": "R6",
+      "title": "外部知识",
+      "acceptance": "用户可沿用单独显示 SAG 结果的方式，或逐次明确允许将外部摘录加入模型上下文。限定项目、日期、记录集合或历史回看时，独立索引保持禁用。失败时本地记录仍可用",
+      "section": "问答 R3、R6\n\n基础 Chat Completions 路径接受 `{\"tool\":\"search\",\"query\":\"装配体\"}`、`{\"tool\":\"open\",\"id\":\"a1\"}`、`{\"tool\":\"tasks\"}`、`{\"tool\":\"wiki\",\"query\":\"远岚\"}` 或终态 items。仅允许一个操作，工具返回限定长度的材料。前两轮允许补查，第三轮必须回答。自由文本另做一次独立复核，结构化状态仍由本地检查。其他运行时保留原入口。\n\n单次请求只解析一次范围。`Scope` 汇总项目、日期、ID 集合及回看时点，空 ID 集合不返回任何日志。`EvidenceSession` 管理可见记录、已展示片段和工具轨迹。默认每条展示标题前 600 字和正文前 1,500 字。截断时标注 `truncated`，通过 `open` 可将同一条记录的标题与正文合计展开至 14,000 字。展开后再次检索不会缩短可引用的原文。引文核查只接受已展示的日志片段，复核仅发送被引用的记录。模型读取时附加的角色标签不计入原始证据摘要。旧版把对外交付记为任务的记录，经过交付事件校验后按外部等待提示，原有的签收与验收状态仍由事件回放计算。外部摘录保留独立来源标识，不能作为可核验的日志引文。\n\n默认按现有范围检索，SQLite FTS5 可用时优先，历史快照使用该快照自己的检索空间。外部资料仅在 sag 与 sagContext 同时启用且不受范围限制时参与问答。外部引文独立标识，不授予工作状态证明。仅选 sag 仍为独立展示。外部内容只读，不进入日志或自动 Wiki。历史视图禁止使用实时索引、Embedding、SAG 及实时专题。",
+      "code": [
+        [
+          "backend/intelligence.py",
+          "sag_allowed"
+        ],
+        [
+          "backend/intelligence.py",
+          "external_context"
+        ],
+        [
+          "server.py",
+          "sag"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_external_consent"
+      ]
+    },
+    {
+      "id": "R7",
+      "title": "可恢复与可部署",
+      "acceptance": "无模型可保存、检索和回看。兼容旧草稿、已有日志和历史版本。离线测试覆盖模型错误、注入式工具请求、引用错误、范围越界、重启读取与可交付包",
+      "section": "验收与回退 R7\n\n在仓库根目录运行以下离线命令，测试只使用虚构记录。\n\n~~~sh\npython -m unittest tests.test_desk.WorkMemory\npython -m tests.unit_gate tests.test_desk tests.test_capture tests.test_upgrade\npython -m tests.pcc_eval\nnpm run check\nnpm run build\npython -m scripts.package_app\npython -m scripts.release_check dist/Workstrand.zip\npython -m tests.test_service dist/Workstrand.zip\n~~~\n\n需要本地模型时在设置中指定获准的接口。未提供模型配置仍返回本机来源。参考历史、自动提取、自动 Wiki、SAG 与向量检索各自单独控制。回退时可关闭智能入口或使用上版服务和匹配的前端。新设计复用原表及可选字段，不迁移原始日志。不要回滚用户数据库来回退代码。",
+      "code": [
+        [
+          "backend/memory_engine.py",
+          "snapshot"
+        ],
+        [
+          "server.py",
+          "setup"
+        ]
+      ],
+      "checks": [
+        "python -m unittest tests.test_desk.WorkMemory.test_two_clocks",
+        "python -m scripts.package_app",
+        "python -m scripts.release_check dist/Workstrand.zip",
+        "python -m tests.test_service dist/Workstrand.zip"
+      ]
+    }
+  ],
+  "version": "9c063d75342b"
+}
+</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id), data=JSON.parse($('source').textContent), {items,docs,version}=data
+const names=['需求文档','技术设计','评审清单','完整原文'],views=['product','design','review','docs'],statuses=['待评审','已认可','需修改']
+const repository='https://github.com/alloevil/workstrand'
+const examples=[
+['写一次日志，理清今天的工作','模型从原文识别做过的事、我的下一步和所属项目。保存前，我能逐项修正，也能只留原文。','他人承诺不能变成我的待办。证据不足时，项目可以留空。',[
+['已知项目','环境拿到了，我明天跑装配体测试。',['已完成','收到试用环境'],['我的待办','明天跑装配体测试'],['建议项目','星桥 · 引用 4 月 1 日记录']],
+['他人承诺','星桥项目已确定试用远岚，等他们给环境。',['已决定','试用远岚'],['外部等待','远岚提供环境'],['我的待办','无']],
+['信息不足','准备再看看，今天没定。',['工作记录','保留讨论原文'],['采购决定','尚未确认'],['建议项目','留空']]]],
+['让历史帮助判断项目归属','同一句省略项目名的话，能否归到星桥，取决于本次允许参考的历史。','关闭历史参考后，不能沿用上次检索到的内容。用户手选项目优先。',[
+['参考已开启','环境拿到了，我明天跑装配体测试。',['历史证据','星桥等远岚提供环境'],['模型建议','归入星桥'],['写入状态','等用户确认']],
+['参考已关闭','环境拿到了，我明天跑装配体测试。',['历史证据','不读取'],['模型建议','项目留空'],['我的待办','明天跑装配体测试']]]],
+['让回答经得起追问','Agent 可按需搜索、打开原文、查事项和追溯 Wiki 来源。最多补查两轮，每个结论都应能定位到证据。','没有材料支持“已经验收”时，应保留未知状态。不得把“已收到”当成“已通过”。',[
+['有依据','星桥的试用环境到位了吗？',['检索','打开 4 月 3 日原文'],['引文','“环境拿到了”'],['回答','已收到试用环境']],
+['证据不足','星桥的试用已经验收通过了吗？',['可核实','已收到环境'],['缺少证据','验收记录'],['回答','尚无法确认']]]],
+['分清事情发生的时间和记录时间','4 月 8 日补录了一条 4 月 5 日暂停试点的决定。固定回看 4 月 6 日，切换当时能看到的资料。','只重放当时已有的记录版本。禁用实时索引、外部 SAG、当前 AI 专题和后来的提问。',[
+['4 月 6 日已知','截至 4 月 6 日，星桥试点进展如何？',['记录截至','4 月 6 日'],['当时已知','4 月 6 日晚'],['可见结论','已获环境，未见暂停记录']],
+['含 4 月 8 日补录','截至 4 月 6 日，星桥试点进展如何？',['记录截至','4 月 6 日'],['当时已知','4 月 9 日晚'],['可见结论','4 月 5 日已决定暂停']]]],
+['让 Wiki 跟随项目更新','工作日志改变后，只更新受影响的项目专题。点到一个结论，还能沿着来源回到日志原文。','手写页不被自动覆盖。过期专题不能作为当前证据，AI 段落不能给自己作证。',[
+['专题有效','星桥专题写着“试点暂停”，依据在哪里？',['定位','当前 AI 专题'],['返回来源','4 月 5 日原始决定'],['手写 Wiki','保持不变']],
+['原文已修改','原始决定刚被更正，旧专题还能参与问答吗？',['校验','来源签名已过期'],['当前问答','跳过旧版专题'],['后续','按设置重新生成']]]],
+['按需让模型参考 SAG','外部目录与个人日志分开检索。只有本次明确允许时，模型才会读取外部摘录。','限定项目、日期、记录 ID 或历史回看时跳过 SAG。外部摘录不得单独证明工作状态。',[
+['默认展示','已启用 SAG，查一下装配体测试规范。',['检索位置','独立目录'],['模型可见','不含 SAG 摘录'],['结果','外部资料单列']],
+['允许一次','本次允许模型一起阅读外部规范。',['发送上限','前 1,500 个字符'],['标识','external:sag'],['下一次','恢复默认']],
+['限定项目','只看星桥项目，查一下测试规范。',['外部检索','跳过 SAG'],['模型可见','项目范围内的材料'],['原因','外部索引没有项目权限映射']]]],
+['模型不可用时，工作记录仍可用','标准版以本机 Python 和 SQLite 为基础。智能能力可分别关闭，已有数据与手动操作要保留。','重放校验不通过时停止回看。回退应用版本不能通过覆盖用户数据库来完成。',[
+['模型离线','模型服务临时中断，今天还能记日志吗？',['记录','手工保存原文'],['查找','使用本机记录'],['历史','仍可回看']],
+['重启服务','我昨天保存的资料，重启之后还在吗？',['持久化','SQLite 及变更日志'],['验证','重新启动并读回'],['异常处理','完整性不通过则停止回看']]]]]
+const stages=[
+['输入与范围','用户选择','先确定用户选择的项目、日期和记录集合。关闭历史参考时，识别预览不能查询历史。',[1,2]],
+['理解与补查','Agent','模型提出活动、事项和项目。允许在范围内补查，最多两轮。默认将 SAG 结果单列。',[2,3,6]],
+['证据核验','应用程序','核验原文连续性、精确引文、来源和版本。问答只读，记录需用户确认。过期预览不得写入。',[1,3]],
+['持久化与回看','SQLite','保存后按项目更新专题。按知悉时间重放变更，再用记录日筛选。专题只是定位原文的入口。',[4,5,7]]]
+const e=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const storageKey='workstrand.design-review.v1'
+let stored=true, records={}, tab=0, index=0, sample=0, stage=0, which=0, filter=0, timer
+function toast(msg){clearTimeout(timer);$('flash').textContent=msg;timer=setTimeout(()=>$('flash').textContent='',3800)}
+function validate(obj){
+ if(obj?.format!==storageKey||!obj.entries||typeof obj.entries!=='object'||Array.isArray(obj.entries))throw Error('格式不匹配')
+ const out={}
+ for(const [key,r] of Object.entries(obj.entries)){
+  if(!items.some(x=>x.id===key)||!statuses.includes(r?.status)||typeof r.note!=='string'||r.note.length>4000||typeof r.version!=='string'||!/^[a-f0-9]{12}$/.test(r.version))throw Error('不是有效的评审文件')
+  out[key]={note:r.note,status:r.status,version:r.version}
+ }
+ return out
+}
+try{const raw=localStorage.getItem(storageKey);if(raw)records=validate(JSON.parse(raw))}catch{stored=false}
+function save(){try{localStorage.setItem(storageKey,JSON.stringify({format:storageKey,entries:records}));stored=true}catch{stored=false}}
+function entry(i){return records[items[i].id]||{status:statuses[0],note:'',version}}
+function status(i){let r=entry(i);return r.version===version?r.status:'待复核'}
+const badge=i=>`<span class="badge ${status(i)==='已认可'?'':status(i)==='待评审'?'pending':'warn'}">${status(i)}</span>`
+const btn=(a,label,cl='',extra='')=>`<button data-act="${a}" class="${cl}" ${extra}>${label}</button>`
+const choice=(a,label,b)=>btn(a,label,'',`aria-pressed="${b}"`)
+function go(t,i=index,d=which){let hash='#'+views[t]+'/'+(t===3?(d?'design':'prd'):items[i].id);if(location.hash===hash)route();else location.hash=hash}
+function route(){
+ let [p,r]=location.hash.slice(1).split('/')
+ tab=Math.max(0,views.indexOf(p));if(tab===3)which=Number(r==='design');else index=Math.max(0,items.findIndex(x=>x.id===r))
+ sample=0;stage=[1,0,1,3,3,1,3][index];filter=0;render();window.scrollTo(0,0)
+}
+function sidebar(){
+ let approved=items.filter((_,i)=>status(i)==='已认可').length
+ $('side').innerHTML=`<div class="sideTitle"><strong>需求目录</strong><span>已认可 ${approved} / ${items.length}</span></div><div class="progress"><div style="width:${100*approved/items.length}%"></div></div>
+ <div class="navList">${items.map((r,i)=>btn('req:'+i,`<span class="id">${r.id}</span>${e(r.title)}<span class="mark ${status(i)==='已认可'?'ok':status(i)==='待评审'?'':'warn'}" aria-label="${status(i)}">${status(i)==='已认可'?'✓':status(i)==='待评审'?'○':'!'}</span>`,'sideItem',index===i&&tab<2?'aria-current="page"':'')).join('')}</div>
+ <div class="asideFoot"><strong>工作记忆 · 本轮范围</strong><p class="small">由模型理解工作，用户决定是否保存，系统保留可核验的原文。</p>
+ <details><summary>暂不纳入</summary><p class="small">${e(docs[0].split('## 后续产品实验')[1].trim().replaceAll('- ',''))}</p></details>
+ <p class="fine">文档版本 <span class="mono">${version}</span><br><a href="${repository}/pull/35" target="_blank" rel="noopener">查看 PR #35</a></p></div>`
+ let active=$('side').querySelector('[aria-current]');if(active&&innerWidth<=800)active.parentNode.scrollLeft=active.offsetLeft-26
+}
+function inline(s){
+ return e(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\[([^\]]+)\]\(([^)]+)\)/g,(_,label,url)=>{
+ let link=url.includes('WORK_MEMORY_PRD')?'#docs/prd':url.includes('WORK_MEMORY_DESIGN')?'#docs/design':url.startsWith('https://')?url:repository+'/blob/refactor/agent-work-memory/docs/'+url
+ return `<a href="${link}" ${link.startsWith('#')?'':'target="_blank" rel="noopener"'}>${label}</a>`})
+}
+function markdown(md){
+ const lines=md.trim().split('\n');let html=''
+ for(let i=0;i<lines.length;){
+   let line=lines[i++];if(!line.trim())continue
+   if(line.startsWith('~~~')){
+    let content=[];while(i<lines.length&&!lines[i].startsWith('~~~'))content.push(lines[i++]);i++
+    if(line==='~~~mermaid')html+=`<p class="note">原文与用户选择进入模型。模型可补查范围内的材料，经核验后输出只读回答或保存预览。用户保存后，Wiki 和历史回看都能定位原文。</p><details><summary>查看 Mermaid 流程图源码</summary><pre>${e(content.join('\n'))}</pre></details>`
+    else html+='<pre>'+e(line==='~~~json'?pretty(content.join('\n')):content.join('\n'))+'</pre>'
+   }else if(line.startsWith('|')){
+    let rows=[line];while(lines[i]?.startsWith('|'))rows.push(lines[i++])
+    html+='<div class="tableBox"><table>'+rows.filter((_,j)=>j!==1).map((row,j)=>'<tr>'+row.split('|').slice(1,-1).map(v=>j?'<td>'+inline(v.trim())+'</td>':'<th>'+inline(v.trim())+'</th>').join('')+'</tr>').join('')+'</table></div>'
+   }else if(/^#+ /.test(line)){let n=line.indexOf(' ');html+=`<h${n}>${inline(line.slice(n+1))}</h${n}>`}
+   else if(/^(- |\d+\. )/.test(line)){let tag=line.startsWith('-')?'ul':'ol',group=[line];while(/^(- |\d+\. )/.test(lines[i]||''))group.push(lines[i++]);html+='<'+tag+'>'+group.map(l=>'<li>'+inline(l.replace(/^(- |\d+\. )/,''))+'</li>').join('')+'</'+tag+'>'}
+   else html+='<p>'+inline(line)+'</p>'
+ }
+ return html
+}
+function pretty(v){try{return JSON.stringify(JSON.parse(v),null,2)}catch{return v}}
+function scenario(){
+ const all=examples[index][3],ex=all[sample]
+ return `<div class="line"><span class="kicker">星桥项目 · 虚构示例</span><div class="choice">${all.map((x,i)=>choice('sample:'+i,e(x[0]),i===sample)).join('')}</div></div>
+ <blockquote>“${e(ex[1])}”</blockquote><div class="results">${ex.slice(2).map(([k,v])=>`<div class="fact"><small>${e(k)}</small><strong>${e(v)}</strong></div>`).join('')}</div>`
+}
+function decision(i){
+ const r=entry(i),id=items[i].id
+ return `<section id="review-${id}" class="panel review"><div class="line"><h3>${id} · 评审意见</h3>${badge(i)}</div>
+ ${r.version!==version?`<p class="limit">旧版 ${e(r.version)} 的意见为“${e(r.status)}”。文档已变化，请对照新版重新选择。</p>`:''}
+ <label for="note-${id}">修改理由或待确认问题 <small>（选填）</small></label>
+ <textarea id="note-${id}" data-index="${i}" maxlength="4000" placeholder="例如，哪条原文能支持这个判断？需要增加什么测试？">${e(r.note)}</textarea><div class="print">${e(r.note)}</div>
+ <div class="line"><div class="choice">${statuses.map((v,k)=>choice('vote:'+i+':'+k,v,status(i)===v)).join('')}</div>
+ <small class="saved">${storageHint()}</small></div></section>`
+}
+function storageHint(){return stored?'仅保存在此浏览器，换设备请先导出':'浏览器存储不可用，请导出备份'}
+function flow(){
+ let a=stages[stage]
+ return `<div class="line"><h2>从原文到可追溯的结论</h2><small>选择环节查看职责</small></div>
+ <div class="stage">${stages.map((s,j)=>choice('stage:'+j,s[0]+'<span>'+s[1]+'</span>',stage===j)).join('')}</div>
+ <div class="stageDetail">${a[2]}<div class="tags">${a[3].map(n=>btn('req:'+(n-1),'R'+n+' '+e(items[n-1].title),'text')).join('')}</div></div>`
+}
+function page(){
+ let r=items[index],ex=examples[index],design=tab===1
+ return `<div class="line crumb"><span class="kicker">${r.id} &nbsp; / &nbsp; ${e(r.title)}</span>${btn('opposite',design?'对照需求与验收':'查看技术设计','text')}</div>
+ <h1>${design?e(r.title)+'的实现方式':e(ex[0])}</h1><p class="intro">${e(ex[1])}</p>
+ ${design?`<section class="panel" id="flow" aria-live="polite">${flow()}</section>
+ <section class="panel doc"><h2>${e(r.section.split('\n')[0])}</h2>${markdown(r.section.slice(r.section.indexOf('\n')+1))}</section>
+ <section class="panel"><h2>实现与回归测试</h2><p class="small">按仓库根目录定位。以下命令可复现检查，评审状态由你单独决定。</p>${r.code.map(([path,f])=>`<div class="codeRow"><span class="mono">${e(path)}</span><code>${e(f)}()</code></div>`).join('')}<pre class="checks">${e(r.checks.join('\n'))}</pre>
+ <div class="line">${btn('copy','复制测试命令')}${btn('original:1','展开完整技术文档','text')}</div></section>`:
+ `<section class="scenario" id="sample" aria-live="polite">${scenario()}</section>`}
+ <section class="panel"><div class="line"><h2>验收条件</h2>${btn('sourceRow','需求原文 · '+r.id,'text')}</div>
+ <ul class="criteria">${r.acceptance.split('。').filter(Boolean).map(s=>'<li>'+e(s)+'。</li>').join('')}</ul>
+ <div class="limit"><b>边界</b>${e(ex[2])}</div></section>
+ ${decision(index)}
+ <div class="line actions">${btn('opposite',design?'查看产品场景':'查看实现与测试')}${index===items.length-1?btn('tab:2','汇总评审','primary'):btn('req:'+(index+1),'下一项 · '+e(items[index+1].title),'primary')}</div>`
+}
+function review(){
+ const todo=items.filter((_,i)=>status(i)!=='已认可').length
+ return `<span class="kicker">WORKSTRAND / ${version}</span>
+ <h1>评审清单</h1><p class="intro">${todo?'还有 '+todo+' 项需要确认。':'本版需求已逐项认可。'} 认可表示同意需求与技术边界，不代表测试已通过，也不会合并 PR。</p>
+ <div class="panel"><h2>变更前先对照范围</h2>
+ <p>新想法对应哪项需求？会改变谁能读取和写入哪些材料？哪个测试能证明没有偏离原意？请把结论写进对应条目，导出后随变更一起评审。</p>
+ <details><summary>本轮产品原则</summary>${markdown(docs[0].split('## 产品原则')[1].split('## ')[0])}</details>
+ <details><summary>留给后续的实验</summary>${markdown(docs[0].split('## 后续产品实验')[1])}</details>
+ <p class="small">文档基线 ${version}。原文或页面更新后，旧版意见会保留并标为待复核。重新选择状态后才计入本版。代码变更需另看测试结果。</p>
+ <div class="tools">${btn('export','导出评审','primary')}${btn('backup','备份 JSON')}${btn('import','导入备份')}${btn('print','打印清单')}</div></div>
+ <div class="section choice">${['全部','未认可','需修改','已认可'].map((s,i)=>choice('filter:'+i,s,filter===i)).join('')}</div>
+ ${items.map((r,i)=>{
+ let s=status(i);if(filter===1&&s==='已认可'||filter===2&&s!=='需修改'||filter===3&&s!=='已认可')return ''
+ return `<section class="panel review"><div class="line"><h2>${r.id} · ${e(r.title)}</h2>${badge(i)}</div><p>${e(r.acceptance)}</p>
+ <p class="limit">${e(examples[i][2])}</p>${entry(i).note?'<p><b>意见</b> '+e(entry(i).note)+'</p>':''}
+ <div class="tools">${btn('edit:'+i,'编辑评审')}${btn('design:'+i,'查看技术设计','text')}</div></section>`}).join('')||'<p class="note">这个筛选条件下没有条目。</p>'}`
+}
+function original(){
+ return `<div class="line"><div class="choice">${choice('original:0','产品需求',which===0)}${choice('original:1','技术设计',which===1)}</div>
+ <div class="tools">${btn('download','下载 Markdown')}${btn('print','打印原文')}</div></div>
+ <p class="fine">源文件 ${fileName()} · ${version}</p>
+ <article class="panel doc" id="full">${markdown(docs[which])}</article>`
+}
+function fileName(){return 'WORK_MEMORY_'+(which?'DESIGN':'PRD')+'.zh-CN.md'}
+function render(){
+ $('tabs').innerHTML=names.map((name,t)=>btn('tab:'+t,name,'',tab===t?'aria-current="page"':'')).join('')
+ sidebar();$('main').innerHTML=tab===3?original():tab===2?review():page()
+ if(tab===3){
+  let sections=[...$('full').querySelectorAll('h2')],nav=document.createElement('div');nav.className='docJump noPrint'
+  nav.innerHTML=sections.map((s,i)=>btn('heading:'+i,e(s.textContent),'text')).join(' &nbsp; ')
+  $('full').querySelector('h1').after(nav)
+ }
+}
+function download(name,body,mime='text/markdown'){
+ let url=URL.createObjectURL(new Blob([body],{type:mime+';charset=utf-8'})),a=document.createElement('a')
+ a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)
+}
+function summary(){
+ let out=['# Workstrand 工作记忆评审','文档版本 '+version+' · '+new Date().toISOString(),repository+'/pull/35',
+ '评审范围为需求与设计。认可不等同于完成测试或同意合并。', '## 待处理',items.filter((_,i)=>status(i)!=='已认可').map(r=>r.id+' '+r.title).join('、')||'无']
+ items.forEach((r,i)=>{
+ let a=entry(i)
+ out.push('## '+r.id+' '+r.title+' · '+status(i),r.acceptance,'边界  '+examples[i][2],
+ '设计  '+r.section.split('\n')[0],r.code.map(([m,f])=>'- '+m+' · '+f+'()').join('\n'),
+ '~~~sh\n'+r.checks.join('\n')+'\n~~~')
+ if(a.version!==version)out.push('旧版 '+a.version+' · '+a.status)
+ out.push('评审意见',a.note?a.note.split('\n').map(l=>'    '+l).join('\n'):'未填写')
+ })
+ return out.join('\n\n')+'\n'
+}
+function updateNote(i,note){
+ let current=entry(i);records[items[i].id]={...current,note};save()
+ document.querySelectorAll('.saved').forEach(n=>n.textContent=storageHint())
+}
+$('main').addEventListener('input',ev=>{if(ev.target.matches('textarea[data-index]'))updateNote(+ev.target.dataset.index,ev.target.value)})
+$('file').addEventListener('change',async ev=>{
+ let file=ev.target.files[0];if(!file)return
+ ev.target.value=''
+ try{
+  if(file.size>500000)throw Error('文件过大')
+  const next=validate(JSON.parse(await file.text()))
+  if(!Object.keys(next).length)throw Error('备份中没有评审记录')
+  if(Object.keys(next).some(k=>records[k])&&!confirm('用备份覆盖同编号的本地意见？其他条目保持不变。'))return
+  records={...records,...next};save();filter=0;render();toast('已导入评审，旧版本需复核')
+ }catch{toast('无法导入，请选择有效的 Workstrand 评审 JSON 备份')}
+})
+function focusReq(i){
+ const el=$('note-'+items[i].id)
+ if(el){el.scrollIntoView({block:'center'});el.focus({preventScroll:true})}
+}
+document.addEventListener('click',async ev=>{
+ const target=ev.target.closest('[data-act]');if(!target)return
+ const [action,a,b]=target.dataset.act.split(':'),n=+a
+ switch(action){
+ case 'tab':go(n,index,n===3&&tab<2?tab:which);break
+ case 'req':go(tab===1?1:0,n);break
+ case 'opposite':go(1-tab);break
+ case 'design':go(1,n);break
+ case 'edit':window.addEventListener('hashchange',()=>focusReq(n),{once:true});go(0,n);break
+ case 'sample':sample=n;$('sample').innerHTML=scenario();document.querySelector('[data-act="sample:'+n+'"]').focus({preventScroll:true});break
+ case 'stage':stage=n;$('flow').innerHTML=flow();document.querySelector('[data-act="stage:'+n+'"]').focus({preventScroll:true});break
+ case 'sourceRow':{
+  const id=items[index].id
+  window.addEventListener('hashchange',()=>{
+   const row=[...$('full').querySelectorAll('tr')].find(tr=>tr.cells[0].textContent===id)
+   if(row){row.classList.add('highlight');row.scrollIntoView({block:'center'})}
+  },{once:true})
+  go(3,index,0);break
+ }
+ case 'original':go(3,index,n);break
+ case 'heading':$('full').querySelectorAll('h2')[n].scrollIntoView();break
+ case 'filter':filter=n;render();document.querySelector('[data-act="filter:'+n+'"]').focus({preventScroll:true});break
+ case 'vote':
+  records[items[n].id]={...entry(n),status:statuses[+b],version};save();sidebar()
+  $('review-'+items[n].id).outerHTML=decision(n);document.querySelector('[data-act="vote:'+n+':'+b+'"]').focus({preventScroll:true});toast(items[n].id+' · '+statuses[+b]);break
+ case 'copy':try{await navigator.clipboard.writeText(items[index].checks.join('\n'));toast('已复制测试命令')}catch{let r=document.createRange();r.selectNodeContents(document.querySelector('.checks'));getSelection().removeAllRanges();getSelection().addRange(r);toast('已选中命令，请手动复制')}break
+ case 'backup':download('Workstrand-Review-'+version+'.json',JSON.stringify({format:storageKey,version,entries:records},null,2),'application/json');break
+ case 'import':$('file').click();break
+ case 'export':download('Workstrand-Review-'+version+'.md',summary());break
+ case 'download':download(fileName(),docs[which]);break
+ case 'print':window.print();break
+ }
+})
+addEventListener('hashchange',route)
+route()
+</script>
+</body>
+</html>

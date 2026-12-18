@@ -97,7 +97,7 @@ def locate(text, quote, occurrence=None):
     return [pos, pos+units(quote)]
 
 
-def prepare(item, text, raw, history, project):
+def prepare(item, text, raw, history, project, *, legacy_labels=True):
     kind, stage = item.get('event_type'), item.get('stage')
     if not isinstance(kind,str) or not isinstance(stage,str) or '.' in kind+stage:
         raise ValueError('Invalid event')
@@ -136,7 +136,7 @@ def prepare(item, text, raw, history, project):
         raise ValueError('Invalid reference')
     # A complete literal statement can narrow a generic label or remove an
     # unsupported commitment. Never infer acceptance from a different label.
-    if (project and not facts and evidence == raw.strip()
+    if (legacy_labels and project and not facts and evidence == raw.strip()
             and key in ('other.recorded', 'delivery.promised')):
         candidate = 'requested' if key=='delivery.promised' else 'rejected'
         proposed = dict(event, type='delivery', stage=candidate)

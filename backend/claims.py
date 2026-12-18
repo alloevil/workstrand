@@ -78,8 +78,10 @@ def render(item, records, lang):
         if src.find(quote, start+1) >= 0:
             return None
         start = units(src[:start])
+        # Per-request reading hints are not part of the original journal proof.
+        evidence = {k: v for k, v in row.items() if k != 'journalFields'}
         sources.append(dict(id=key, project=project, day=row['day'], field=field,
-                            span=[start,start+units(quote)], digest=digest(row)))
+                            span=[start,start+units(quote)], digest=digest(evidence)))
         labels.append(f"{wire(project)} · {row['day']} · #{wire(key)} · {wire(quote)}")
     label = labels[0]
     if op == 'before':

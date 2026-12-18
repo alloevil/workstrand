@@ -89,6 +89,14 @@ Agent 问答、汇总和 AI 专题版本逐条标出依据。「已按记录核�
 
 数据库、历史快照和普通 JSON 备份均为明文，请妥善保管。[可选的 AI 功能](GUIDE.zh-CN.md#开启内网模型)会向配置的接口发送相关内容。自动提取和自动 Wiki 默认关闭。
 
+## 工作记忆
+
+在本地服务中打开「AI 与 Agent 设置」，开启「参考历史记录和我的纠正」，即可在日志识别时按需补查历史。基础 Agent 可检索原文、待办和 Wiki 来源。打开「历史回看」可分别设置记录截至日与系统知悉时间。SAG 摘录仅在单次明确授权后加入问答上下文。
+
+[交互评审页](Workstrand-Review.html) · [产品需求](WORK_MEMORY_PRD.zh-CN.md) · [技术设计](WORK_MEMORY_DESIGN.zh-CN.md)
+
+解压后直接用浏览器打开 `docs/Workstrand-Review.html`。选择 R1–R7 对照场景、验收条件和技术设计。意见只保存在当前浏览器，跨设备请导出 JSON 备份。GitHub 只展示 HTML 源码，请先下载文件。
+
 ## 深入了解
 
 [Windows 模型配置](GUIDE.zh-CN.md#windows-模型配置) · [语言设置](GUIDE.zh-CN.md#语言和影响分析) · [系统架构](ARCHITECTURE.md) · [参与开发](CONTRIBUTING.md) · [反馈问题](https://github.com/alloevil/workstrand/issues)

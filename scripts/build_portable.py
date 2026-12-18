@@ -26,6 +26,7 @@ files = [
     'backend/deepfusion.py',
     'backend/fusion.py',
     'backend/claims.py',
+    'backend/work_memory.py',
     'backend/intelligence.py',
     'backend/memory_engine.py',
     'backend/owl_bridge.py',
@@ -37,6 +38,7 @@ files = [
     'dist/index.html',
     # docs
     'docs/PORTABLE.md',
+    'docs/Workstrand-Review.html',
     'docs/RELEASE.md',
     'docs/images/impact-zh.png',
     'docs/versions/V10.md',

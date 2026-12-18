@@ -15,6 +15,14 @@ Use synthetic data and no service credentials. Run commands from the repository 
 
 The public Python SDK remains in `workstrand.py`. Start the service with `python server.py`.
 
+## Review a work-memory change
+
+Use [the interactive review](Workstrand-Review.html) to identify the affected requirement IDs before changing behavior. Record the expected behavior, an example that must still be rejected, and the regression command in the PR. Treat review decisions and test results separately. Exported notes are private by default.
+
+1. Update [the product requirements](WORK_MEMORY_PRD.zh-CN.md) and [the design](WORK_MEMORY_DESIGN.zh-CN.md) when the contract changes. Keep IDs stable. Maintain the symbol and test list in `scripts/work_memory_docs.py` and the scenarios in `docs/Workstrand-Review.html`.
+2. Run `python -m scripts.work_memory_docs --write`, read the diff, then run `python -m scripts.work_memory_docs`. The JSON block is generated. Packaging checks that each mapped function and test still exists and that the HTML matches the sources.
+3. Open the HTML offline and run the tests for the affected requirements. A changed review version invalidates previous approvals in the local review. The check can catch a missing reference, but only behavioral tests and review can establish that the implementation still fits the requirement.
+
 ## Build and test
 
 After editing React components, run `npm ci`, `npm run check` and `npm run build`. Plain JavaScript changes only need the packaging step below to regenerate the workspace.
