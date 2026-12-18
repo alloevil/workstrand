@@ -5,6 +5,27 @@ from tests.coverage_map import has_assertion, validate_browser, entries, mapping
 
 
 class GuardChecks(unittest.TestCase):
+    def test_portable_runtime_imports_in_isolation(self):
+        """Catch missing runtime modules without fetching the Windows interpreter."""
+        import subprocess
+        import sys
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from scripts import build_portable as portable
+
+        with tempfile.TemporaryDirectory() as temp:
+            for name in portable.files:
+                if name.endswith(('.py','.json')):
+                    dst=Path(temp)/name
+                    dst.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copyfile(portable.BASE/name,dst)
+            # -I and -S prevent checkout files and installed extras masking missing modules.
+            result=subprocess.run([sys.executable,'-I','-S','-B','-c',
+                                   "import sys; sys.path.insert(0,'.'); import server, workstrand"],
+                                  cwd=temp,capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr.decode('utf-8','replace'))
+
     def test_core_review_contract(self):
         from scripts import work_memory_docs as review
         design = review.read('docs/WORK_MEMORY_DESIGN.zh-CN.md')
