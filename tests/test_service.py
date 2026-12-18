@@ -6,8 +6,13 @@ from urllib.error import HTTPError
 
 # Bind an ephemeral loopback port and suppress opening a browser in CI.
 bootstrap = """
-import http.server, runpy, webbrowser
+import http.server, runpy, socketserver, webbrowser
 class TestServer(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # This numeric loopback fixture needs no reverse DNS lookup.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def __init__(self, address, handler):
         super().__init__(('127.0.0.1',0), handler)
         handler.do_GET.__globals__['HOST']='127.0.0.1:'+str(self.server_port)
