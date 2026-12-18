@@ -158,7 +158,7 @@ class Reader:
             return []
         self.context_sent = True
         extras = session.offer(rows, 'Project snapshot')
-        session.audit[-1]['contextSources'] = [r['id'] for r in extras]
+        self._current_call['contextSources'] = [r['id'] for r in extras]
         return extras
 
     def respond(self, name, args):
@@ -184,10 +184,10 @@ class Reader:
                 result['caution']=('Glossary and alias leads are for navigation only. The alias basis is not a citation. '
                                    'Quote the complete original body '
                                    '(title if empty) verbatim as both text and evidence. Never infer an outcome.')
-            # Do not undo a qualified lookup, even an empty one, by attaching
-            # the surrounding project. Later independent tool calls keep their scope.
-            qualified = name=='look_up' and self.session.steps[-1]['tool']==wm.QUALIFIED
-            extras = [] if qualified else self._context(name)
+            # Adjacent records must not undo a qualified or filtered lookup.
+            restricted = name=='look_up' and any(marker in self._lookup_step
+                                                 for marker in (wm.QUALIFIED, wm.FILTERED_GLOSSARY))
+            extras = [] if restricted else self._context(name)
             if extras:
                 result['contextRecords'] = extras
             if name == 'evidence_verify' and not value['verified']:
@@ -201,13 +201,14 @@ class Reader:
 
     def invoke(self, name, args):
         with self.lock:
-            if not self.remaining:
-                self.session.audit.append(dict(tool=NAMES.get(name,'unknown'),valid=False,
-                                               sources=[],denied='read_limit'))
-                raise wm.ReadLimitError('Tool budget exhausted')
-            self.remaining -= 1
             call = dict(tool=NAMES.get(name,'unknown'),valid=False,sources=[])
             self.session.audit.append(call)
+            # Another reader can append to the same audit before this response is complete.
+            self._current_call = call
+            if not self.remaining:
+                call['denied'] = 'read_limit'
+                raise wm.ReadLimitError('Tool budget exhausted')
+            self.remaining -= 1
             result = self.run(NAMES.get(name), args)
             call['valid']=True
             if isinstance(result,list):
@@ -244,7 +245,8 @@ class Reader:
             s.steps.append(dict(tool=tool,count=int(result.get('verified',True))))
             return result
         if tool == 'memory.search':
-            return s.lookup(value, self.semantic, 6)
+            rows, self._lookup_step = s.lookup_with_step(value, self.semantic, 6)
+            return rows
         if tool == 'evidence.get':
             return s.open(value)
         if tool == 'task.list':

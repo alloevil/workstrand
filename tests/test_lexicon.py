@@ -200,6 +200,161 @@ class GlossarySearch(TestCase):
     def lookup(self, **bounds):
         return self.read('memory.search', dict(query=self.query), **bounds)
 
+    def test_filtered_glossary_preserves_sources_and_suppresses_context(self):
+        self.save([dict(note('z'), body='上传附件。'), dict(note('b'), body='上载附件。'),
+                   dict(note('a'), body='上载附件。'), dict(note('near'), body='旁边记录')])
+        with server.db() as db:
+            fts = mem.has_fts(db)
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            for keep in ([], ['b', 'a']):
+                for indexed in ({False, True} if fts and not bounds else {False}):
+                    with self.subTest(bounds=bounds, keep=keep, indexed=indexed):
+                        s = self.session(ids=['z', 'near', *keep], **bounds)
+                        with patch.object(mem, 'has_fts', return_value=indexed):
+                            hit, = s.lookup('上传')
+                            self.assertEqual(hit['ranks'], {'lexical': 1})
+                            reader = tools.Reader(s)
+                            packet = reader.respond('look_up', dict(query='upload attachment'))
+                        self.assertEqual([(r['id'], r['ranks']) for r in packet['records']],
+                                         [(key, {'glossary': i}) for i, key in enumerate(keep, 1)])
+                        self.assertEqual(s.used['z'], hit)
+                        self.assertNotIn('contextRecords', packet)
+                        self.assertEqual(s.audit[-1]['sources'], sorted(keep))
+                        self.assertNotIn('contextSources', s.audit[-1])
+                        self.assertNotIn('near', s.used)
+                        # A later unrelated lookup can still offer context.
+                        self.assertIn('contextRecords', reader.respond('look_up', dict(query='unrelated')))
+
+    def test_filtered_glossary_never_retries_supplements_or_seeds_other_records(self):
+        self.save([dict(note(), title='首条', body='校准变频器。'),
+                   dict(note('extra'), body='标定变频器。'), dict(note('near'), body='旁边记录'),
+                   dict(note('other'), body='校准变频器。')])
+        query = 'calibrate variable frequency drive'
+        for role in ('research', 'decision'):
+            for keep in ([], ['other']):
+                with self.subTest(role=role, keep=keep):
+                    s = self.session(ids=['n', 'extra', 'near', *keep])
+                    s.lookup('首条')
+                    with patch.object(lexicon._secondary, 'candidates', side_effect=AssertionError('retry')):
+                        s.seed(query, role, False)
+                    self.assertEqual(set(s.used), {'n', *keep})
+                    self.assertEqual(s.used['n']['ranks'], {'lexical': 1})
+                    self.assertEqual(len(s.steps), 2)
+                    self.assertIn(work_memory.FILTERED_GLOSSARY, s.steps[-1]['tool'])
+        for enabled, query in [(False, query), (True, 'unrelated')]:
+            self.config['LOCAL_TERMS'] = enabled
+            s = self.session()
+            s.lookup('首条')
+            s.seed(query, 'research', False)
+            self.assertIn('recent', s.steps[-1]['tool'])
+
+    def test_open_then_rank_and_delayed_glossary_cannot_erase_evidence(self):
+        quote = '附件简称 ATX。'
+        body = '上传附件。' + '记录' * 800
+        self.save([dict(note(), body=body), dict(note('def'), body=quote)])
+        self.accept(dict(subject='附件', predicate='alias', object='ATX', quote=quote,
+                         valid_from='2026-04-08'), key='def')
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            for query, channel in [('上传附件', 'lexical'), ('上传ATX', 'aliasLead')]:
+                with self.subTest(bounds=bounds, channel=channel):
+                    ids = ['n'] if channel == 'lexical' else ['n', 'def']
+                    s = self.session(ids=ids, **bounds)
+                    s.open('n')
+                    # A concurrent lookup finishes searching before the stronger result is offered.
+                    pending, methods = s.search('upload attachment', False, 6)
+                    self.assertEqual([r['ranks'] for r in pending], [{'glossary': 1}])
+                    hit, = s.lookup(query)
+                    self.assertTrue(hit['truncated'])
+                    self.assertEqual(s.used['n']['body'], body)
+                    self.assertEqual(s.used['n']['ranks'], {channel: 1})
+                    if channel == 'aliasLead':
+                        self.assertEqual(s.used['n']['aliasBasis'], hit['aliasBasis'])
+                    retained = dict(s.used['n'])
+                    self.assertFalse(s.offer(pending, ' + '.join(methods)))
+                    s.open('n')
+                    self.assertFalse(s.lookup('upload attachment'))
+                    self.assertEqual(s.used['n'], retained)
+
+    def test_delayed_glossary_filters_before_ranking_and_context(self):
+        decision = '决定周五开会。'
+        self.save([dict(note('z'), body='上传附件。'), dict(note('b'), body='上载附件。'),
+                   dict(note('near'), body=decision,
+                        decisions=[dict(quote=decision, version=1, state='confirmed')])])
+        query = 'upload attachment'
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            for keep in ([], ['b']):
+                for caller in ('decision', 'reader'):
+                    with self.subTest(bounds=bounds, keep=keep, caller=caller):
+                        s = self.session(ids=['z', 'near', *keep], **bounds)
+                        pending = s.search(query, False, 6)
+                        self.assertEqual([r['id'] for r in pending[0]], ['z', *keep])
+                        hit, = s.lookup('上传')
+                        # Resume the first search after a stronger result has been offered.
+                        with patch.object(s, 'search', return_value=pending):
+                            if caller == 'decision':
+                                s.seed(query, 'decision', False)
+                            else:
+                                packet = tools.Reader(s).respond('look_up', dict(query=query))
+                                self.assertNotIn('contextRecords', packet)
+                                self.assertEqual(s.audit[-1]['sources'], keep)
+                                self.assertEqual([r['ranks'] for r in packet['records']], [{'glossary': 1}] * len(keep))
+                        self.assertEqual(s.used['z'], hit)
+                        self.assertEqual(set(s.used), {'z', *keep})
+                        self.assertEqual(len(s.steps), 2)
+                        self.assertEqual(s.steps[-1], dict(tool=work_memory.FILTERED_GLOSSARY, count=len(keep)))
+                        if keep:
+                            self.assertEqual(s.used['b']['ranks'], {'glossary': 1})
+                            self.assertEqual(pending[0][1]['ranks'], {'glossary': 2})
+
+    def test_lookup_context_uses_its_own_step_across_readers(self):
+        quote = '附件简称 ATX。'
+        self.save([dict(note(), body='上传附件。'), dict(note('def'), body=quote),
+                   dict(note('open'), body='独立记录'), dict(note('near'), body='旁边记录')])
+        self.accept(dict(subject='附件', predicate='alias', object='ATX', quote=quote,
+                         valid_from='2026-04-08'), key='def')
+        for query, restricted in [('upload attachment', True), ('上传ATX', True), ('unrelated', False)]:
+            for direct in (True, False):
+                with self.subTest(query=query, direct=direct):
+                    s = self.session()
+                    first, second = tools.Reader(s), tools.Reader(s)
+                    if query == 'upload attachment':
+                        s.lookup('上传')
+                    packet = tools.packet
+                    def interleave(*args):
+                        if direct:
+                            s.open('open')
+                        else:
+                            second.invoke('open_record', dict(id='open'))
+                        return packet(*args)
+                    with patch.object(tools, 'packet', side_effect=interleave):
+                        value = first.respond('look_up', dict(query=query))
+                    self.assertEqual('contextRecords' in value, not restricted)
+                    self.assertEqual('near' in s.used, not restricted)
+                    self.assertEqual('contextSources' in s.audit[0], not restricted)
+                    if not direct:
+                        self.assertNotIn('contextSources', s.audit[1])
+
+    def test_adjacent_context_stays_with_the_call_that_requested_it(self):
+        self.save([dict(note(), body='整理会议纪要'), dict(note('hit'), body='附件'),
+                   dict(note('near'), body='旁边记录')])
+        self.accept(dict(self.phase, predicate='task', object='整理会议纪要', quote='整理会议纪要'))
+        for tool in ('tasks', 'timeline_query'):
+            with self.subTest(tool=tool):
+                s = self.session()
+                first, second = tools.Reader(s), tools.Reader(s)
+                packet = tools.packet
+                def interleave(*args):
+                    second.invoke('look_up', dict(query='附件'))
+                    return packet(*args)
+                with patch.object(tools, 'packet', side_effect=interleave):
+                    result = first.respond(tool, {})
+                self.assertEqual([r['id'] for r in result['contextRecords']], ['near'])
+                original, lookup = s.audit
+                self.assertEqual(original['sources'], ['n'])
+                self.assertEqual(original.get('contextSources'), ['near'])
+                self.assertEqual(lookup['sources'], ['hit'])
+                self.assertNotIn('contextSources', lookup)
+
     def test_one_complete_lead_only_after_partial_lexical_hits(self):
         self.save([dict(note('x'), body='attachment preview'),
                    dict(note('y'), body='upload log'),
