@@ -68,20 +68,49 @@ def _order(keys):
     return ()
 
 
+def _correct_doubling(literals, guesses):
+    """Correct a single action's guesses from its explicit -ing spellings."""
+    added = set()
+    for literal in literals:
+        base = literal[0]
+        if len(literal) != 1 or not re.fullmatch('[a-z]{2,}[b-df-hj-np-tv-z]', base):
+            continue
+        stem = base + base[-1]
+        if (stem+'ing',) not in literals or (base+'ing',) in literals:
+            continue
+        guesses.discard((base+'ing',))
+        guesses.discard((base+'ed',))
+        past = (stem+'ed',)
+        if base.endswith('set'):  # unchanged past, including compounds
+            guesses.discard(past)
+        elif past not in guesses and past not in literals:
+            guesses.add(past)
+            added.add(past)
+    return added
+
+
 class Lexicon:
     def __init__(self, concepts, *, extra=None):
         self.index = defaultdict(dict)
         self.explicit = set()
+        self.corrected = set()
         inferred = defaultdict(set)
         for role, groups in concepts.items():
             for number, group in enumerate(groups):
+                owner = (role, number)
+                literals, guesses = set(), set()
                 for term in group:
                     forms = _forms(_words(term), role)
                     literal = next(forms)
-                    self.explicit.add(((role, number), literal))
-                    self.index[literal[0]].setdefault(literal, set()).add((role, number))
-                    for form in forms:
-                        inferred[form].add((role, number))
+                    literals.add(literal)
+                    guesses.update(forms)
+                    self.explicit.add((owner, literal))
+                    self.index[literal[0]].setdefault(literal, set()).add(owner)
+                if role == 'action':
+                    for form in _correct_doubling(literals, guesses):
+                        self.corrected.add((owner, form))
+                for form in guesses:
+                    inferred[form].add(owner)
         # Explicit states (e.g. a past participle) outrank guessed verb forms.
         for form, senses in inferred.items():
             self.index[form[0]].setdefault(form, senses)
@@ -217,6 +246,10 @@ class Lexicon:
                         j = i + size
                         while j < len(parts) and parts[j][0] and parts[j][0][0] == 'attribute':
                             j += 1
+                        # A following action can head a noun phrase, e.g. "test report".
+                        if (window[-1] in self.corrected and j < len(parts)
+                                and parts[j][0] and parts[j][0][0] == 'action'):
+                            continue
                         if j < len(parts) and parts[j][0] and parts[j][0][0] in ('object','literal'):
                             continue
                     if window == parsed:
