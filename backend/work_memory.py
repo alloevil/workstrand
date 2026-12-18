@@ -528,17 +528,31 @@ class EvidenceSession:
             for i,k in enumerate(dict.fromkeys(keys),1):
                 if k in self.visible:
                     ranks.setdefault(k,{})[channel]=i
-        # Weak glossary leads may fill an empty search only. They cannot seed
-        # parent expansion or change any lexical, entity, alias or graph result.
+        # Glossary leads cannot seed graph expansion or change an existing rank.
+        def eligible():
+            return (v for k,v in self.visible.items() if not self.notes[k].get('wiki') and v['day'] <= when)
         if local_terms and not ranks:
-            eligible = {k:v for k,v in self.visible.items()
-                        if not self.notes[k].get('wiki') and v['day'] <= when}
-            for i,key in enumerate(lexicon.candidates(query, eligible),1):
+            for i,key in enumerate(lexicon.candidates(query, {v['id']:v for v in eligible()}),1):
                 ranks[key] = {'glossary':i}
             if ranks:
                 methods.append('Glossary leads')
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
-        return [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]],methods
+        result = [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]]
+        if (local_terms and self.scope.project and 0 < len(ordered) < limit
+                and all(set(v) == {'lexical'} for v in ranks.values())):
+            terms = set(mem.query_tokens(query)[:64])
+            if not any(terms.issubset(mem.visible_tokens(row)) for row in result):
+                # Never demote a previous ranked source or discard its alias basis.
+                with self.lock:
+                    protected = {k for k,v in self.used.items()
+                                 if 'aliasBasis' in v or set(v.get('ranks', {})) - {'glossary'}}
+                pool = (r for r in eligible() if r['id'] not in ranks and r['id'] not in protected
+                        and not excerpt(r).get('truncated'))
+                key = lexicon.fill(query, {k:self.visible[k] for k in ordered}, pool)
+                if key:
+                    result.append(dict(self.visible[key], ranks={'glossary': 1}))
+                    methods.append('Glossary leads')
+        return result,methods
 
     def offer(self, rows, step, expanded=False):
         with self.lock:

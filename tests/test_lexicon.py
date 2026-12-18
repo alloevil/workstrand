@@ -200,6 +200,125 @@ class GlossarySearch(TestCase):
     def lookup(self, **bounds):
         return self.read('memory.search', dict(query=self.query), **bounds)
 
+    def test_one_complete_lead_only_after_partial_lexical_hits(self):
+        self.save([dict(note('x'), body='attachment preview'),
+                   dict(note('y'), body='upload log'),
+                   dict(note(), body='上传附件。', parent='parent'),
+                   dict(note('parent'), body='单独记录'),
+                   dict(note('older'), day='2026-04-07', body='上传附件。'),
+                   dict(note('wiki'), body='上传附件。', wiki=True),
+                   dict(note('later'), day='2099-01-01', body='上传附件。'),
+                   dict(note('outside', '海桥'), body='上传附件。')])
+        query = 'upload attachment'
+        for bounds in ({}, dict(knownAt=stamp(8), validOn='2026-04-08')):
+            with self.subTest(bounds=bounds):
+                session = self.session(**bounds)
+                self.config['LOCAL_TERMS'] = False
+                base, methods = session.search(query, False, 6)
+                self.assertEqual([(r['id'], r['ranks']) for r in base],
+                                 [('y', {'lexical': 1}), ('x', {'lexical': 2})])
+                self.config['LOCAL_TERMS'] = True
+                self.assertEqual(session.search(query, False, 2), (base, methods))
+                self.assertEqual(session.search(query, False, 1), (base[:1], methods))
+                hits, actual = session.search(query, False, 6)
+                self.assertEqual(hits[:-1], base)
+                self.assertEqual(actual, methods + ['Glossary leads'])
+                self.assertEqual((hits[-1]['id'], hits[-1]['ranks']), ('n', {'glossary': 1}))
+                self.assertEqual(self.session(ids=['x','y'], **bounds).search(query, False, 6)[0], base)
+                session.open('n')
+                self.assertEqual(session.lookup(query)[-1]['id'], 'n')
+                opened, = session.open('n')
+                self.assertEqual(opened['ranks'], {'glossary': 1})
+                self.check_claim(session, '已上传附件', {'quote': '上传附件。'}, False)
+                self.check_claim(session, '上传附件。', {'quote': '上传附件。'}, True)
+
+    def test_fill_preserves_previous_lexical_and_alias_evidence(self):
+        quote = '附件简称 ATX。'
+        self.save([dict(note('x'), body='upload preview'), dict(note(), body='上传附件。'),
+                   dict(note('def'), body=quote)])
+        self.accept(dict(subject='附件', predicate='alias', object='ATX', quote=quote,
+                         valid_from='2026-04-08'), key='def')
+        for bounds in ({}, dict(knownAt=stamp(8), validOn='2026-04-08')):
+            for first, channel in [('上传附件', 'lexical'), ('上传ATX', 'aliasLead')]:
+                with self.subTest(bounds=bounds, first=first):
+                    ids = ['x', 'n'] if channel == 'lexical' else ['x', 'n', 'def']
+                    session = self.session(ids=ids, **bounds)
+                    hit, = session.lookup(first)
+                    self.assertEqual((hit['id'], hit['ranks']), ('n', {channel: 1}))
+                    previous = dict(session.used['n'])
+                    self.assertEqual([r['id'] for r in session.lookup('upload attachment')], ['x'])
+                    self.assertEqual(session.used['n'], previous)
+
+    def test_fill_requires_one_project_same_order_and_citable_field(self):
+        self.save([dict(note('x'), body='upload preview'),
+                   dict(note('contrary'), title='上传附件', body='尚未执行'),
+                   dict(note('reverse'), body='附件上传。'),
+                   dict(note('other', '海桥'), body='上传附件。')])
+        for bounds in ({}, dict(knownAt=stamp(8), validOn='2026-04-08')):
+            for project in ('星桥', None):
+                with self.subTest(bounds=bounds, project=project):
+                    rows = self.read('memory.search', dict(query='upload attachment'), project=project, **bounds)
+                    self.assertEqual([r['id'] for r in rows], ['x'])
+
+    def test_fill_requires_a_complete_pair_on_both_sides(self):
+        self.save([dict(note('partial'), body='upload preview'),
+                   dict(note('fields'), title='上传', body='附件'),
+                   *[dict(note(str(i)), body=text) for i, text in enumerate([
+                       '上传。附件', '上传\n附件', '上传[excluded]附件', '上传附件。[excluded]',
+                       '尚未上传附件', '如果批准，上传附件', '上传附件？', '上传附件?',
+                       '已上传附件', '正在上传附件', '上传附件了', '上传的附件', '上传附件，待审批',
+                       '上传附件A1', '上传附件和发票', '上传附件。' + '记录' * 800])]])
+        self.assertEqual([r['id'] for r in self.session().search('upload attachment', False, 6)[0]],
+                         ['partial'])
+        self.save([dict(note('partial'), body='upload preview'), dict(note(), body='上传附件。'),
+                   dict(note('state'), body='上传已批准'), dict(note('online'), body='在线上传'),
+                   dict(note('damaged'), body='上传破损'), dict(note('timeout'), body='上传超时'),
+                   dict(note('late'), body='上传延迟'), dict(note('fault'), body='上传故障'),
+                   dict(note('outage'), body='上传网络中断')])
+        session = self.session()
+        for query in ('upload', 'upload approved', 'upload online', 'upload attachment?',
+                      'upload delayed', 'upload damaged', 'upload timed out',
+                      'upload malfunction', 'upload network outage',
+                      'if upload attachment', 'do not upload attachment',
+                      'upload the attachment', 'upload and attachment', 'urgent upload attachment',
+                      'upload attachment A1', 'upload attachment completed', 'upload attachment' + ' '*80):
+            with self.subTest(query=query):
+                self.assertEqual([r['id'] for r in session.search(query, False, 6)[0]], ['partial'])
+        self.save([dict(note('partial'), body='attachment preview'), dict(note(), body='上传附件。'),
+                   dict(note('frozen'), body='附件冻结')])
+        for query in ('frozen attachment', 'uploaded attachment'):
+            with self.subTest(query=query):
+                self.assertEqual([r['id'] for r in self.session().search(query, False, 6)[0]], ['partial'])
+
+    def test_complete_hits_and_other_channels_prevent_fill(self):
+        for full in ('upload attachment', 'upload the 附件', 'attachment and upload'):
+            with self.subTest(full=full):
+                self.save([dict(note('existing'), body=full), dict(note(), body='上传附件。')])
+                self.assertEqual([r['id'] for r in self.session().search('upload attachment', False, 6)[0]],
+                                 ['existing'])
+        self.save([dict(note('x'), body='upload preview', parent='parent'),
+                   dict(note('parent'), body='登记'), dict(note(), body='上传附件。')])
+        hits, _ = self.session().search('upload attachment', False, 6)
+        self.assertEqual([(h['id'], h['ranks']) for h in hits], [('x', {'lexical': 1}), ('parent', {'relation': 1})])
+        quote = '云端简称 upload。'
+        self.save([dict(note('def'), body=quote), dict(note('x'), body='upload preview'),
+                   dict(note(), body='上传附件。')])
+        self.accept(dict(subject='云端', predicate='alias', object='upload', quote=quote,
+                         valid_from='2026-04-08'), key='def')
+        self.assertEqual(self.session().search('upload attachment', False, 6), ([], [work_memory.QUALIFIED]))
+
+    def test_fill_replays_only_original_primary_concepts(self):
+        self.save([dict(note('x'), body='样品记录'), dict(note(), body='Measure sample.'),
+                   dict(note('partial'), body='calibration data'), dict(note('extra'), body='变频器标定。')])
+        self.clock.return_value = stamp(9)
+        self.save([dict(note('x'), body='样品记录'), dict(note(), body='Measure pressure.')])
+        self.assertEqual([r['id'] for r in self.session().search('测量样品', False, 6)[0]], ['x'])
+        before = self.session(knownAt=stamp(8))
+        with patch.object(mem, 'search', side_effect=AssertionError('live search')):
+            self.assertEqual([r['id'] for r in before.search('测量样品', False, 6)[0]], ['x', 'n'])
+            self.assertEqual([r['id'] for r in before.search('variable frequency drive calibration', False, 6)[0]],
+                             ['partial'])
+
     def test_supplements_remain_scoped_navigation_leads(self):
         self.save([dict(note(), body=self.phrase), dict(note('foreign', '海桥'), body=self.phrase)])
         query = 'cancelled purchase order'
