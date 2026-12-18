@@ -98,7 +98,7 @@ def draft_assistance(browser, app, collect):
     note.fill('会议确定范围\n云雀确定范围')
     expect(p.locator('.entryAI section')).to_have_count(2)
     assert len(requests)==2 and requests[-1]['automatic'] and requests[-1]['memory']
-    assert requests[-1]['version']==3 and 'agent' not in requests[-1] and requests[-1]['rev']==1
+    assert requests[-1]['version']==3 and requests[-1].get('agent') is True and requests[-1]['rev']==1
     expect(note).to_have_value('会议确定范围\n云雀确定范围')
     expect(p.get_by_label('归入项目').first).to_have_value('审图')
     expect(p.get_by_label('归入项目').last).to_have_value('')
@@ -650,7 +650,7 @@ def review_docs(browser):
     expect(p.locator('#full')).to_contain_text('技术决策记录')
     p.locator('[data-act="tab:6"]').click()
     expect(p.locator('details[data-check]')).to_have_count(31)
-    for section, count in [('judge',13), ('X',12), ('L',14), ('Y',8), ('real',12), ('flow',11)]:
+    for section, count in [('judge',13), ('X',12), ('L',14), ('Y',8), ('real',12), ('flow',11), ('diagnostic',20)]:
         p.locator(f'.changeNav a[href="#cases/{section}"]').click()
         p.locator('[data-act="unfold"]').click()
         expect(p.locator('details[data-check][open]')).to_have_count(count)

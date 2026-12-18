@@ -213,3 +213,65 @@ class Diagnostics(unittest.TestCase):
             self.assertEqual(len(calls),1)
             self.assertEqual(calls[0]['value'],[{'id':'sample'}])
             self.assertEqual(calls[0]['arguments'],{'id':'sample'})
+
+    def test_probe_contract(self):
+        """Connection probing must really call the scoped tool with the expected argument."""
+        from backend import probe, runtime_agent
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        server=SimpleNamespace(chat=Mock(return_value='{"ok":true}'))
+        with patch.object(runtime_agent,'run_hermes',side_effect=lambda *args:args[-1]('probe',{'num':7})):
+            self.assertEqual(probe.check(server),dict(json=True,tools=True))
+        server.chat.side_effect=OSError()
+        with patch.object(runtime_agent,'run_hermes',side_effect=lambda *args:args[-1]('probe',{'num':8})):
+            self.assertEqual(probe.check(server),dict(json=False,tools=False))
+
+    def test_portable_settings(self):
+        """Validate Hermes Python before touching disk and discard obsolete runtime and key settings."""
+        import portable, os, sys
+        with TemporaryDirectory() as tmp,patch.object(portable,'ROOT',Path(tmp)),patch.dict(os.environ,HERMES_PYTHON=''):
+            file=Path(tmp)/'config.json'
+            file.write_text('{"MODEL_KEY":"dummy","AGENT_RUNTIME":"old"}')
+            values=['https://example.invalid/v1/chat/completions','example','n']
+            with patch('builtins.input',side_effect=values+['']),self.assertRaises(SystemExit):
+                portable.configure()
+            self.assertIn('AGENT_RUNTIME',json.loads(file.read_text()))
+            with patch('builtins.input',side_effect=values+[sys.executable]):
+                portable.configure()
+            data=json.loads(file.read_text(encoding='utf8'))
+            self.assertEqual(data['HERMES_PYTHON'],sys.executable)
+            self.assertFalse({'AGENT_RUNTIME','MODEL_KEY'}&data.keys())
+
+    def test_desktop_probe_and_save(self):
+        """The desktop launcher uses Hermes and keeps credentials out of the saved configuration."""
+        import sys,runpy
+        from unittest.mock import MagicMock
+        from backend import runtime_agent
+        fake=MagicMock()
+        with patch.dict(sys.modules,{'tkinter':fake}),patch.object(Path,'exists',return_value=False):
+            ui=runpy.run_path('configure.py')
+        def settings():
+            return dict(MODEL_URL='https://example.invalid/v1/chat/completions',MODEL_KEY='dummy',MODEL_NAME='fixture')
+        with TemporaryDirectory() as tmp,patch.dict(ui['test'].__globals__,settings=settings,
+                cfg={'AGENT_RUNTIME':'legacy','OLD_KEY':'dummy'},path=Path(tmp)/'config.json'),patch(
+                'threading.Thread') as thread,patch.object(runtime_agent,'run_hermes') as probe,patch('subprocess.Popen') as start:
+            ui['test']()
+            thread.call_args.kwargs['target']()
+            self.assertEqual(probe.call_args.args[0].opt('MODEL_NAME'),'fixture')
+            ui['launch']()
+            self.assertEqual(start.call_args.kwargs['env']['MODEL_KEY'],'dummy')
+            cfg=json.loads((Path(tmp)/'config.json').read_text(encoding='utf8'))
+            self.assertEqual(set(cfg),{'MODEL_URL','MODEL_NAME'})
+
+    def test_replacement_edges(self):
+        """A replacement chain needs reciprocal source quotes and must terminate without a cycle."""
+        from backend.facts import decision_links
+        def row(key,prior=None,nxt=None):
+            return dict(id=key,p='sample',title='',body=key,decisions=[
+                dict(quote=key,state='withdrawn',version=1,replacedBy=nxt)],
+                replaces=dict(id=prior,quote=prior) if prior else None)
+        a,b,c=row('a',nxt='b'),row('b','a','c'),row('c','b')
+        self.assertEqual(decision_links([c,a,b]),dict(edges=[['a','b'],['b','c']],broken=[]))
+        self.assertEqual(decision_links([b,c]),dict(edges=[],broken=['b','c']))
+        self.assertEqual(decision_links([row('a','b','b'),row('b','a','a')])['broken'],['a','b'])
+        self.assertFalse(decision_links([a,dict(b,p='different'),c])['edges'])

@@ -90,7 +90,7 @@ class GuardChecks(unittest.TestCase):
             commands=[call.args[0] for call in cli.call_args_list]
             self.assertEqual([c[1] for c in commands],['add','-F','remove'])
             self.assertEqual(len({c[-1] for c in commands}),1)
-            self.assertTrue(Path(commands[0][-1]).is_relative_to(root))
+            self.assertTrue(Path(commands[0][-1]).resolve().is_relative_to(Path(root).resolve()))
             self.assertTrue(result['sag_context'])
             self.assertFalse(Path(commands[0][-1]).exists())
             cli.reset_mock()
