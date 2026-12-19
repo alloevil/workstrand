@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import threading
 WIKI=threading.Event()
 import webbrowser
@@ -33,7 +34,10 @@ def opt(name, fallback=''):
     return os.getenv(name, cfg.get(name, fallback))
 AUTO = str(opt('AUTO_EXTRACT')).lower() in ('1','true','yes') and bool(opt('MODEL_URL') and opt('MODEL_NAME'))
 MODE = opt('SEARCH_MODE','sqlite')
-ROOT = Path(opt('SAG_ROOT') or BASE/'notes').resolve()
+def journal_search():
+    return MODE in ('sag-text','sag-fast','sag-deep') and str(opt('SAG_JOURNAL'))=='1'
+
+ROOT = BASE/'notes' if journal_search() else Path(opt('SAG_ROOT') or BASE/'notes').resolve()
 DATA = BASE/'data'
 SIGNAL = threading.Event()
 def dump(obj):
@@ -89,7 +93,7 @@ def state(c):
         statuses.append(status)
     backend={'sag-fast':'SAG 快速','sag-text':'SAG 文本','sag-deep':'SAG 深度'}.get(MODE,'本地文本')
     return dict(rows=rows if rev else None,rev=rev,auto=AUTO,plus=opt('SERVER')=='fastapi',autoWiki=intel.enabled(SELF,'AUTO_WIKI'),
-                semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime='hermes',
+                sagJournal=journal_search(),semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime='hermes',
                 modelReady=bool(opt('MODEL_URL') and opt('MODEL_NAME')),backend=backend,mode=MODE,
                 draftMemory=intel.enabled(SELF,'DRAFT_MEMORY'), suggestDraft=intel.enabled(SELF,'DRAFT_SUGGEST'), agentRole=opt('AGENT_ROLE','research'),
                 agentUse=intel.enabled(SELF,'AGENT_USE_MODEL'), pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
@@ -245,7 +249,38 @@ def worker(stop=None):
             if changed.rowcount and status=='ok':
                 WIKI.set()
 
-def sag(q, *, content=False):
+def sag(q, *, content=False, session=None):
+    if str(opt('SAG_JOURNAL')) != '1':
+        return _run_sag(q, content, ROOT)
+    if session is None or not session.scope.full_project or session.scope.project is not None:
+        raise ValueError('Unrestricted journal snapshot required')
+    # Rebuild from projected originals for this query only. Never mix the
+    # journal with a separately managed SAG directory or reuse an old index.
+    with tempfile.TemporaryDirectory(prefix='workstrand-sag-') as folder:
+        root = Path(folder)
+        count = 0
+        for key, row in session.visible.items():
+            if session.notes[key].get('wiki') or row['day'] > session.when:
+                continue
+            count += 1
+            text = "# {title}\n\n{p} · {day}\n\n{body}\n".format_map(row)
+            (root / f'{count:06d}.md').write_text(text, encoding='utf-8')
+        with db() as c:
+            mem.check_revision(SELF, c, session.rev)
+        if not count:
+            return ''
+        # This snapshot disappears when the call returns, so path-only SAG
+        # output would point at files the user can no longer open. Always ask
+        # SAG to include readable matches for the managed journal source. The
+        # caller still decides separately whether those matches may be shared
+        # with the model for this one request.
+        result = _run_sag(q, True, root)
+    with db() as c:
+        mem.check_revision(SELF, c, session.rev)
+    return result
+
+
+def _run_sag(q, content, root):
     exe=shutil.which('sag') or shutil.which('sag.exe')
     if not exe:
         raise FileNotFoundError()
@@ -262,8 +297,15 @@ def sag(q, *, content=False):
         args+=['--fast']
     if content and '-c' not in args:
         args+=['-c']
-    args+=['-m','5','--',q,str(ROOT)]
-    r=subprocess.run(args,capture_output=True,encoding='utf8',errors='replace',timeout=75,cwd=ROOT)
+    args+=['-m','5','--',q,str(root)]
+    # A journal search receives the chosen texts, not the server's model
+    # credentials, independent directory or other unrelated environment values.
+    options={}
+    if journal_search():
+        names=('PATH','SYSTEMROOT','WINDIR','PATHEXT','HOME','USERPROFILE','APPDATA','LOCALAPPDATA',
+               'LANG','LC_ALL','TMP','TEMP','TMPDIR','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE')
+        options['env']={k:os.environ[k] for k in names if k in os.environ}
+    r=subprocess.run(args,capture_output=True,encoding='utf8',errors='replace',timeout=75,cwd=root,**options)
     if r.returncode not in (0,1) or (r.returncode==1 and r.stderr and r.stderr.strip()):
         raise RuntimeError()
     return r.stdout[:12000] or ('' if content else '未找到匹配结果')
@@ -275,7 +317,14 @@ def respond(d):
         out['error']='SAG skipped (limited scope)' if d.get('lang')=='en' else '当前范围已禁用 SAG'
     elif intel.sag_allowed(d) and not d.get('use') and MODE in ('sag-text','sag-fast','sag-deep'):
         try:
-            out['evidence']='SAG · '+sag(q)
+            if str(opt('SAG_JOURNAL')) == '1':
+                session = work_memory.EvidenceSession(SELF, work_memory.Scope.parse(d), d.get('rev'))
+                text = sag(q, session=session)
+                if not text.strip():
+                    return dict(evidence=intel.sag_no_matches(d))
+            else:
+                text = sag(q)
+            out['evidence']='SAG · '+text
         except Exception:
             out['error']='SAG unavailable' if d.get('lang')=='en' else 'SAG 暂不可用'
     if d.get('use'):
@@ -287,7 +336,7 @@ def respond(d):
             out['error']='No verified answer' if d.get('lang')=='en' else '未生成带有效引文的回答'
     return out
 
-def dispatch(path,d):
+def dispatch(path,d,*,http=False):
     if path=='/preferences':
         return entry.settings(SELF,d)
     if path=='/suggest':
@@ -311,6 +360,14 @@ def dispatch(path,d):
         return owl_bridge.reason(SELF,d)
     if path=='/synthesis':
         return synthesis(d)
+    if path in ('/agent','/ask') and isinstance(d,dict) and d.get('sag') is True:
+        # A tab opened before a restart must not silently switch sources.
+        # Keep unversioned in-process callers compatible. Both HTTP servers
+        # require an explicit source and mode before handing over journal text.
+        pinned=http or opt('SERVER')=='fastapi' or 'rev' in d
+        if (journal_search() and pinned or 'sagJournal' in d or 'sagMode' in d):
+            if d.get('sagJournal') is not journal_search() or d.get('sagMode')!=MODE:
+                raise ValueError('SAG source changed. Refresh before searching.')
     if path=='/ask':
         return respond(d)
     if path=='/reports':
@@ -377,7 +434,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<n<32*1024*1024:
                 return self.send_error(413)
             d=json.loads(self.rfile.read(n))
-            result=dispatch(self.path,d)
+            result=dispatch(self.path,d,http=True)
             if result is None:
                 return self.send_error(409)
         except Exception:

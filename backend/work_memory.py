@@ -143,9 +143,9 @@ def review_preview(s, draft, preview):
 
 def validate_request(d, *, require_rev):
     """Use the same wire contract on both local HTTP transports, before any retrieval."""
-    flags = {'use', 'semantic', 'sag', 'sagContext'}
+    flags = {'use', 'semantic', 'sag', 'sagContext', 'sagJournal'}
     fields = {'q', 'role', 'lang', 'project', 'ids', 'start', 'end', 'validOn', 'knownAt',
-              'previous', 'rev'} | flags
+              'previous', 'rev', 'sagMode'} | flags
     # Legacy standard-server callers also send day and txt. Neither is evidence.
     if not require_rev:
         fields.update(('day', 'txt'))
@@ -157,7 +157,7 @@ def validate_request(d, *, require_rev):
         raise ValueError('Expected a revision')
     if any(type(d[key]) is not bool for key in flags.intersection(d)):
         raise ValueError('Expected explicit boolean options')
-    if any(not isinstance(d.get(key, ''), str) for key in ('lang', 'role', 'start', 'end', 'validOn', 'knownAt')):
+    if any(not isinstance(d.get(key, ''), str) for key in ('lang', 'role', 'start', 'end', 'validOn', 'knownAt', 'sagMode')):
         raise ValueError('Invalid agent option')
     previous = d.get('previous', [])
     if not isinstance(previous, list) or len(previous) > 4 or any(

@@ -835,6 +835,10 @@ def sag_allowed(d, scope=None):
     return d.get('sag') is True and scope.full_project and scope.project is None
 
 
+def sag_no_matches(d):
+    return 'SAG · No matches found' if d.get('lang') == 'en' else 'SAG · 未找到匹配结果'
+
+
 def external_context(session, d, query, use_model):
     s = session.server
     if not d.get('sag'):
@@ -846,7 +850,13 @@ def external_context(session, d, query, use_model):
         return ''
     share = d.get('sagContext') is True and use_model
     try:
-        text = s.sag(query, content=True) if share else s.sag(query)
+        if str(s.opt('SAG_JOURNAL')) == '1':
+            text = s.sag(query, content=share, session=session)
+            if not text.strip():
+                session.steps.append(dict(tool=sag_no_matches(d), count=0))
+                return ''
+        else:
+            text = s.sag(query, content=True) if share else s.sag(query)
     except Exception:
         session.steps.append(dict(tool='SAG unavailable', count=0))
         return ''

@@ -301,6 +301,19 @@ def draft_assistance(browser, app, collect):
     expect(tail).to_have_count(0)
     expect(picker.locator('option[value="旧项目名"]')).to_have_count(0)
     expect(query.get_by_label('SAG',exact=True)).to_be_enabled()
+    # Journal search is separate from sharing excerpts with a model.
+    p.evaluate("()=>{runtimeState.sagJournal=true;runtimeState.mode='sag-deep';goDesk(3,{use:true})}")
+    expect(query).to_contain_text('所有项目当前可见的日志原文')
+    expect(query).to_contain_text('深度模式')
+    journal=query.get_by_label('SAG',exact=True)
+    journal.check()
+    query.get_by_text('开始分析').click()
+    expect(journal).not_to_be_checked()
+    sent=p.evaluate('memoryCalls.at(-1)')
+    assert sent['sag'] and sent['sagJournal'] and sent['sagMode']=='sag-deep' and not sent['sagContext']
+    query.get_by_text('开始分析').click()
+    p.wait_for_function('memoryCalls.length===4')
+    assert not p.evaluate('memoryCalls.at(-1).sag')
     p.evaluate("""()=>{
       const send=call
       call=(path,payload)=>path==='editions'?Promise.resolve({status:'ready',pages:[{...activeThread[0],id:1,current:true,at:today}]}):send(path,payload)

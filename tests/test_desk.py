@@ -904,6 +904,148 @@ class WorkMemory(unittest.TestCase):
             self.assertEqual(session.open(copies[0]['id']),[])
             self.assertEqual(session.sources,[])
 
+    def test_sag_journal_materializes_only_current_visible_text(self):
+        s.cfg['SAG_JOURNAL']='1'
+        seen=[]
+        def inspect(args, *, cwd, **kwargs):
+            directory=Path(cwd)
+            files=list(directory.glob('*.md'))
+            seen.append((directory,Path(args[-1]),[f.read_text(encoding='utf8') for f in files]))
+            return Mock(returncode=0,stdout='fixture')
+        hidden=dict(self.a,id='hidden',title='撤回内容',body='保留部分',
+                    decisions=[dict(quote='撤回内容',state='withdrawn',version=1)])
+        rows=[hidden,dict(self.a,id='wiki',wiki=True,title='wiki-only'),
+              dict(self.a,id='future',day='2099-05-01',title='future-only'),
+              dict(self.a,id='sample',demo=True,title='demo-only')]
+        req=dict(q='远岚',use=False,sag=True)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s.shutil,'which',return_value='sag'), \
+                patch.object(s.subprocess,'run',side_effect=inspect):
+            s.update(dict(rev=0,rows=rows+[self.a]))
+            self.assertEqual(s.dispatch('/agent',req)['sagText'],'fixture')
+            s.update(dict(rev=1,rows=rows+[dict(self.a,title='修订标题')]))
+            self.assertIn('fixture',s.dispatch('/ask',req)['evidence'])
+            s.update(dict(rev=2,rows=rows))
+            s.dispatch('/agent',req)
+            s.update(dict(rev=3,rows=[]))
+            s.dispatch('/ask',req)
+        self.assertEqual([len(texts) for _,_,texts in seen],[2,2,1])
+        self.assertEqual(len({root for root,_,_ in seen}),3)
+        for root,arg,texts in seen:
+            self.assertEqual(root,arg)
+            self.assertNotEqual(root,s.ROOT)
+            self.assertFalse(root.exists())
+            self.assertIn('保留部分',str(texts))
+            for secret in ('撤回内容','wiki-only','future-only','demo-only'):
+                self.assertNotIn(secret,str(texts))
+        self.assertIn(self.a['title'],str(seen[0][2]))
+        self.assertNotIn(self.a['title'],str(seen[1][2]))
+        self.assertIn('修订标题',str(seen[1][2]))
+        self.assertNotIn('修订标题',str(seen[2][2]))
+
+    def test_sag_journal_discards_stale_and_failed_reads(self):
+        s.cfg['SAG_JOURNAL']='1'
+        s.update(dict(rev=0,rows=[self.a]))
+        roots=[]
+        def change(args, *, cwd, **kwargs):
+            roots.append(Path(cwd))
+            if len(roots)==1:
+                raise TimeoutError()
+            s.update(dict(rev=1,rows=[self.b]))
+            return Mock(returncode=0,stdout='obsolete')
+        with patch.object(s,'MODE','sag-fast'),patch.object(s.shutil,'which',return_value='sag'), \
+                patch.object(s.subprocess,'run',side_effect=change):
+            req=dict(q='远岚',sag=True,use=False)
+            self.assertIn('error',s.dispatch('/ask',req))
+            self.assertIn('error',s.dispatch('/ask',req))
+        self.assertEqual(len(roots),2)
+        self.assertFalse(any(path.exists() for path in roots))
+
+    def test_sag_journal_binds_mode_and_source_without_inheriting_model_settings(self):
+        import os
+        s.cfg['SAG_JOURNAL']='1'
+        s.update(dict(rev=0,rows=[self.a]))
+        query=dict(q='远岚',sag=True,use=False)
+        with patch.object(s,'MODE','sag-deep'), patch.object(s.shutil,'which',return_value='sag'), \
+                patch.object(s.subprocess,'run',return_value=Mock(returncode=0,stdout='match')) as run, \
+                patch.dict(os.environ,dict(MODEL_KEY='dummy',SAG_ROOT='unrelated',PATH='fixture')):
+            with s.db() as c:
+                self.assertTrue(s.state(c)['sagJournal'])
+            for path in ('/ask','/agent'):
+                for old in ({},dict(rev=1),dict(sagJournal=False,sagMode='sag-deep'),
+                            dict(sagJournal=True,sagMode='sag-text'),dict(sagJournal=True)):
+                    with self.assertRaises(ValueError):
+                        s.dispatch(path,dict(query,**old),http=True)
+                run.assert_not_called()
+                current=dict(query,rev=1,sagJournal=True,sagMode='sag-deep')
+                s.dispatch(path,dict(current,ids=[]),http=True)
+                run.assert_not_called()
+                s.dispatch(path,current,http=True)
+                run.assert_called_once()
+                env=run.call_args.kwargs['env']
+                self.assertEqual(env,dict(PATH='fixture'))
+                self.assertFalse(Path(run.call_args.kwargs['cwd']).exists())
+                run.reset_mock()
+                with patch.dict(s.cfg,dict(SAG_JOURNAL='0')):
+                    with self.assertRaises(ValueError):
+                        s.dispatch(path,current,http=True)
+                    run.assert_not_called()
+
+    def test_sag_journal_returns_readable_matches_without_sharing_them_with_model(self):
+        s.cfg['SAG_JOURNAL']='1'
+        s.update(dict(rev=0,rows=[self.a]))
+        roots=[]
+        calls=[]
+        sag_text='readable SAG match from the temporary journal'
+        def inspect(args, *, cwd, **kwargs):
+            root=Path(cwd)
+            roots.append(root)
+            calls.append(list(args))
+            self.assertTrue(list(root.glob('*.md')))
+            return Mock(returncode=0,stdout=sag_text)
+        with patch.object(s.shutil,'which',return_value='sag'), \
+                patch.object(s.subprocess,'run',side_effect=inspect):
+            for mode in ('sag-fast','sag-deep','sag-text'):
+                with self.subTest(mode=mode),patch.object(s,'MODE',mode):
+                    shown=s.dispatch('/ask',dict(q='远岚',use=False,sag=True))
+                    self.assertIn(sag_text,shown['evidence'])
+                    self.reply(self.empty)
+                    result=s.dispatch('/agent',dict(self.ask,project=None,sag=True,sagContext=False,
+                                                    sagJournal=True,sagMode=mode))
+                    self.assertEqual(result['sagText'],sag_text)
+                    self.assertNotIn(sag_text,str(self.requests))
+                    for model_call in self.chat.call_args_list:
+                        self.assertNotIn(sag_text,str(model_call.args))
+                        self.assertNotIn(sag_text,str(model_call.kwargs))
+        self.assertEqual(len(calls),6)
+        self.assertTrue(all('-c' in args for args in calls))
+        self.assertTrue(all(not root.exists() for root in roots))
+
+    def test_sag_journal_no_matches_are_status_only(self):
+        s.cfg['SAG_JOURNAL']='1'
+        query=dict(self.ask,project=None,sag=True,sagContext=True,sagJournal=True,sagMode='sag-fast')
+        with patch.object(s,'MODE','sag-fast'), patch.object(s.shutil,'which',return_value='sag'), \
+                patch.object(s.subprocess,'run') as run:
+            empty=s.dispatch('/agent',dict(query,rev=0))
+            self.assertIn(dict(tool='SAG · 未找到匹配结果',count=0),empty['steps'])
+            self.assertEqual(empty['sagText'],'')
+            run.assert_not_called()
+            self.chat.assert_not_called()
+            s.update(dict(rev=0,rows=[self.a]))
+            for code,text,lang,message in [(0,'','zh','SAG · 未找到匹配结果'),(1,' \n\t','en','SAG · No matches found')]:
+                with self.subTest(code=code):
+                    run.return_value=Mock(returncode=code,stdout=text,stderr='')
+                    self.reply(self.empty)
+                    result=s.dispatch('/agent',dict(query,lang=lang))
+                    self.assertIn(dict(tool=message,count=0),result['steps'])
+                    self.assertEqual(result['sagText'],'')
+                    self.chat.assert_called()
+                    self.assertNotIn('external:sag',str(self.requests))
+                    self.assertNotIn(message,str(self.chat.call_args_list))
+                    self.assertEqual(s.dispatch('/ask',dict(query,lang=lang,use=False)),dict(evidence=message))
+            run.return_value=Mock(returncode=1,stdout='',stderr='fixture error')
+            failed=s.dispatch('/agent',dict(query,use=False))
+            self.assertIn(dict(tool='SAG unavailable',count=0),failed['steps'])
+
     def test_once_only_sag(self):
         # R6. Consent does not persist; every scope boundary applies to both modes.
         s.update(dict(rev=0,rows=[self.a]))

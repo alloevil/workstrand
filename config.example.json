@@ -5,6 +5,7 @@
   "SEARCH_MODE": "sqlite",
   "LOCAL_TERMS": true,
   "SAG_ROOT": "",
+  "SAG_JOURNAL": "0",
   "SAG_JS": "",
   "SERVER": "standard",
   "HERMES_PYTHON": "",
