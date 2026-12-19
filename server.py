@@ -2,7 +2,7 @@
 import sys
 from backend import memory_engine as mem
 from backend import intelligence as intel
-from backend import task_judgment, entry, work_memory, facts, tools
+from backend import task_judgment, entry, work_memory, facts, tools, journal_sync
 SELF=sys.modules[__name__]
 from datetime import date
 import hashlib
@@ -12,7 +12,6 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 import threading
 WIKI=threading.Event()
 import webbrowser
@@ -40,6 +39,7 @@ def journal_search():
 ROOT = BASE/'notes' if journal_search() else Path(opt('SAG_ROOT') or BASE/'notes').resolve()
 DATA = BASE/'data'
 SIGNAL = threading.Event()
+JOURNAL = journal_sync.JournalSync(SELF)
 def dump(obj):
     return json.dumps(obj,ensure_ascii=False)
 
@@ -116,6 +116,7 @@ def setup():
         from backend import deepfusion
         deepfusion.setup(c)
         intel.queue(SELF,c,rows)
+    JOURNAL.sync()
     SIGNAL.set()
     WIKI.set()
 
@@ -145,7 +146,8 @@ def state(c):
     return dict(rows=rows if rev else None,rev=rev,auto=AUTO,recheckTasks=recheck_tasks(),plus=opt('SERVER')=='fastapi',autoWiki=intel.enabled(SELF,'AUTO_WIKI'),
                 tooLong=len(too_long),tooLongIds=too_long,extractLimit=extract_limit(),
                 taskLimitIds=task_limited,largeTasks=large_tasks(),
-                sagJournal=journal_search(),semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime='hermes',
+                sagJournal=journal_search(),sagMirror=JOURNAL.status(rev),
+                semantic=bool(opt('EMBED_URL') and opt('EMBED_NAME')),runtime='hermes',
                 modelReady=bool(opt('MODEL_URL') and opt('MODEL_NAME')),backend=backend,mode=MODE,
                 draftMemory=intel.enabled(SELF,'DRAFT_MEMORY'), suggestDraft=intel.enabled(SELF,'DRAFT_SUGGEST'), agentRole=opt('AGENT_ROLE','research'),
                 agentUse=intel.enabled(SELF,'AGENT_USE_MODEL'), pending=statuses.count('pending') if AUTO else 0,failed=statuses.count('failed'))
@@ -292,6 +294,7 @@ def update(d,retry=False):
         if not retry:
             mem.changes(c,prev['rows'] or [],result['rows'] or [],ts=now)
         intel.queue(SELF,c,result['rows'] or [],retry)
+    JOURNAL.notify()
     WIKI.set()
     SIGNAL.set()
     return result
@@ -452,32 +455,11 @@ def worker(stop=None):
 def sag(q, *, content=False, session=None):
     if str(opt('SAG_JOURNAL')) != '1':
         return _run_sag(q, content, ROOT)
-    if session is None or not session.scope.full_project or session.scope.project is not None:
-        raise ValueError('Unrestricted journal snapshot required')
-    # Rebuild from projected originals for this query only. Never mix the
-    # journal with a separately managed SAG directory or reuse an old index.
-    with tempfile.TemporaryDirectory(prefix='workstrand-sag-') as folder:
-        root = Path(folder)
-        count = 0
-        for key, row in session.visible.items():
-            if session.notes[key].get('wiki') or row['day'] > session.when:
-                continue
-            count += 1
-            text = "# {title}\n\n{p} · {day}\n\n{body}\n".format_map(row)
-            (root / f'{count:06d}.md').write_text(text, encoding='utf-8')
-        with db() as c:
-            mem.check_revision(SELF, c, session.rev)
-        if not count:
-            return ''
-        # This snapshot disappears when the call returns, so path-only SAG
-        # output would point at files the user can no longer open. Always ask
-        # SAG to include readable matches for the managed journal source. The
-        # caller still decides separately whether those matches may be shared
-        # with the model for this one request.
-        result = _run_sag(q, True, root)
-    with db() as c:
-        mem.check_revision(SELF, c, session.rev)
-    return result
+    if session is None:
+        raise ValueError('Journal session required')
+    with JOURNAL.files(session) as root:
+        # The isolated folder will disappear. Return readable matches only.
+        return _run_sag(q, True, root) if root else ''
 
 
 def _run_sag(q, content, root):
@@ -546,7 +528,10 @@ def dispatch(path,d,*,http=False):
     if path=='/facts':
         if isinstance(d,dict) and d.get('suggest') is True:
             return facts.suggest(SELF,d)
-        return facts.apply(SELF,d)
+        result=facts.apply(SELF,d)
+        if result and result['committed']:
+            JOURNAL.notify()
+        return result
     if path=='/core':
         return tools.dispatch(SELF,d)
     if path=='/ontology':
@@ -561,6 +546,8 @@ def dispatch(path,d,*,http=False):
     if path=='/synthesis':
         return synthesis(d)
     if path in ('/agent','/ask') and isinstance(d,dict) and d.get('sag') is True:
+        if path == '/ask':
+            work_memory.validate_request(d, require_rev=opt('SERVER')=='fastapi')
         # A tab opened before a restart must not silently switch sources.
         # Keep unversioned in-process callers compatible. Both HTTP servers
         # require an explicit source and mode before handing over journal text.
@@ -649,6 +636,7 @@ if __name__=='__main__':
     setup()
     threading.Thread(target=wiki_worker,daemon=True).start()
     service=ThreadingHTTPServer(('127.0.0.1',8765),Handler)
+    JOURNAL.start()
     threading.Thread(target=worker,daemon=True).start()
     print('http://'+HOST+'   auto:',AUTO,' search:',MODE)
     if os.name=='nt' or os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY') or sys.platform=='darwin':

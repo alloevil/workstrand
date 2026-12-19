@@ -222,7 +222,7 @@ class Scope:
         review_pool = {r['id']:r for r in candidates if self.include(r) and r['day'] <= cutoff}
         return facts.validate_lineage(candidates, cutoff, review_pool=review_pool)
 
-    def snapshot(self, s, rev=None, *, when=None, alerts=None):
+    def snapshot(self, s, rev=None, *, when=None, alerts=None, days=None):
         when = self.valid_on or when or facts.project_day(s.opt,self.project)
         with s.db() as c:
             if self.historical:
@@ -238,17 +238,37 @@ class Scope:
                 head, rows = snapshot['rev'], snapshot['rows'] or []
         if rev is not None and rev != head:
             raise ValueError('stale')
+        # A live all-project reader can span different business dates. Apply
+        # each calendar before masking the original, not after a global mask.
+        if days is None:
+            days = {}
         if not self.historical:
-            rows = self.validate(rows,when)
-            if alerts is not None:
-                alerts.extend(facts.invalidations(filter(self.include,rows),when))
-        selected = [x for x in rows if self.include(x)]
-        if not self.valid_on:
-            # Only an explicit as-of view can expose backfilled facts from
-            # a later journal entry. Do not use a future alias in live search.
-            selected = [facts.mask(x, [f for f in facts.visible(x,when)
-                                       if x['day'] <= when or f['predicate'] != 'alias'])
-                        if x.get('factLog') else x for x in selected]
+            groups = {}
+            for row in rows:
+                if not self.permitted(row):
+                    continue
+                project = row['p']
+                if project not in days:
+                    days[project] = (facts.project_day(getattr(s, 'opt', {}.get), project)
+                                     if self.project is None else when)
+                groups.setdefault(days[project], []).append(row)
+            validated = {}
+            for day, group in groups.items():
+                checked = self.validate(group, day)
+                if alerts is not None:
+                    alerts.extend(facts.invalidations(filter(self.include, checked), day))
+                validated.update((x['id'], x) for x in checked)
+            rows = [validated[x['id']] for x in rows if x['id'] in validated]
+        selected = []
+        for row in rows:
+            if not self.include(row):
+                continue
+            # Only an explicit as-of view may expose later aliases.
+            if row.get('factLog') and not self.valid_on:
+                day = days.get(row['p'], when)
+                row = facts.mask(row, [f for f in facts.visible(row, day)
+                                       if row['day'] <= day or f['predicate'] != 'alias'])
+            selected.append(row)
         return head, selected
 
 
@@ -410,7 +430,8 @@ class EvidenceSession:
         self.scope = scope
         self.when = scope.valid_on or facts.project_day(getattr(s,'opt',{}.get),scope.project)
         self.invalidations = []
-        self.rev, self.rows = scope.snapshot(s, rev, when=self.when, alerts=self.invalidations)
+        self.days = {}
+        self.rev, self.rows = scope.snapshot(s, rev, when=self.when, alerts=self.invalidations, days=self.days)
         self.links = facts.decision_links(self.rows)
         # Hide unverified replacement claims from every lookup, not only history.
         broken = set(self.links['broken'])
@@ -418,7 +439,9 @@ class EvidenceSession:
             self.rows = [dict(r, decisions=[dict(d, state='stale') if d['state']=='confirmed' else d
                                            for d in r.get('decisions', [])])
                          if r['id'] in broken and r.get('replaces') else r for r in self.rows]
-        self.allowed = mem.projected(self.rows, today=self.when)
+        self.allowed = {}
+        for day, group in self.by_day(self.rows):
+            self.allowed.update(mem.projected(group, today=day))
         # The final decision projection can still hide a span, for example
         # when a replacement lost its predecessor in this scope.
         self.rows = [dict(r, factLog=[f for f in r['factLog'] if any(
@@ -435,14 +458,20 @@ class EvidenceSession:
         # Compute conflicts inside the already-authorized snapshot. The original
         # record stays authoritative for citation checks and canonical proof hashes.
         self.effective = {}
-        when = self.when
         self.aliases = []
-        for fact in facts.timeline(self.readable, when):
-            if fact['predicate'] == 'alias':
-                self.aliases.append(fact)
-            proof = fact['evidence']
-            hint = {k:fact[k] for k in ('subject','predicate','object','valid_from','status')}
-            self.effective.setdefault(proof['note'],[]).append(dict(hint,quote=proof['quote']))
+        for day, group in self.by_day(self.readable):
+            for fact in facts.timeline(group, day):
+                if fact['predicate'] == 'alias':
+                    self.aliases.append(fact)
+                proof = fact['evidence']
+                hint = {k:fact[k] for k in ('subject','predicate','object','valid_from','status')}
+                self.effective.setdefault(proof['note'],[]).append(dict(hint,quote=proof['quote']))
+
+    def by_day(self, rows):
+        groups = {}
+        for row in rows:
+            groups.setdefault(self.days.get(row['p'], self.when), []).append(row)
+        return groups.items()
 
     def revisions(self, key):
         """Audit a scoped version without returning withheld text or later transactions."""

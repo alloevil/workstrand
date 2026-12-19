@@ -669,6 +669,14 @@ function extractionNotice(id){
   return word(' · 此前待办候选超限，请手动核对',' · Task review skipped due to size. Check manually.')
  return ''
 }
+function journalMirrorStatus(){
+ const state=runtimeState.sagMirror
+ if(state==='ready')return word(' · SAG 本机明文副本已同步',' · SAG local plain-text copy synced')
+ if(state==='pending')return word(' · SAG 本机明文副本待同步',' · SAG local plain-text copy pending')
+ if(state==='error')return word(' · SAG 副本同步失败，原文仍可用',' · SAG copy failed. Originals are available.')
+ if(state==='cleanup-error')return word(' · SAG 本机副本未清除，请检查数据目录',' · SAG copy removal failed. Check the data folder.')
+ return ''
+}
 function taskReviewStatus(){
  const count=runtimeState.taskLimitIds?.size
  const mode=autoAI&&runtimeState.largeTasks?word(' · 允许发送超过 80 条待办摘录',' · Over 80 task excerpts allowed'):''

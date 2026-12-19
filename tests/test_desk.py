@@ -2,6 +2,8 @@
 import json, tempfile, threading, time, unittest
 from tests.review_fixture import scripted
 from tests.test_journal_eval import JournalEvaluation
+from tests.test_journal_mirror import JournalMirror
+from tests.test_journal_sync import JournalCase
 from tests.test_template_eval import TemplateEvaluation
 from tests.test_grounding import GroundedJournal
 from contextlib import contextmanager

@@ -565,6 +565,7 @@ function workspace(w:Host){
   {use&&!past&&<p className="sub">{t('将发送问题、同范围最近四次提问和匹配记录片段。仅对检索样本分析，完整周期报告请用工作台。','Sends your question, last four same-scope questions and matched snippets. Use the work log for full period reports.')}</p>}
   {use&&past&&<p className="sub">{t('仅发送问题及历史范围内的片段。','Sends the question and historical excerpts only.')}</p>}
   {!restricted&&w.config.sagJournal&&<p className="sub">{t('勾选 SAG 后，本次问题和所有项目当前可见的日志原文、项目名及日期将交给 SAG。Workstrand 会在查询后清理临时目录。','For this search, SAG receives your question and currently visible journal text, project names and dates across all projects. Workstrand removes its temporary folder afterwards.')}
+   {['ready','pending','error'].includes(w.config.sagMirror)&&t(' 已启用本机明文副本，关闭设置并重启后清除。',' Local plain-text copies are enabled. Turn off the setting and restart to remove them.')}
    {w.config.mode==='sag-deep'&&t(' 深度模式还可能调用 SAG 配置的服务。',' Deep mode may also use services configured by SAG.')}</p>}
   {restricted&&w.config.mode?.startsWith('sag-')&&<p className="sub">{t('已限定项目或日期，SAG 检索已禁用。','SAG is unavailable with a project or date filter.')}</p>}
   {sag&&!restricted&&<div className="sub">{use?<label><input type="checkbox" checked={share} onChange={e=>allow(e.target.checked)}/> {t('仅本次允许模型读取 SAG 结果的前 1500 个字符','Share the first 1,500 characters of SAG results with the model once')}</label>:t('SAG 结果单列。','SAG results appear separately.')}</div>}
