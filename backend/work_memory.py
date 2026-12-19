@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 import json
+import re
 import threading
 from typing import FrozenSet, Optional
 
@@ -145,7 +146,7 @@ def validate_request(d, *, require_rev):
     """Use the same wire contract on both local HTTP transports, before any retrieval."""
     flags = {'use', 'semantic', 'sag', 'sagContext', 'sagJournal', 'sagIndex'}
     fields = {'q', 'role', 'lang', 'project', 'ids', 'start', 'end', 'validOn', 'knownAt',
-              'previous', 'rev', 'sagMode'} | flags
+              'previous', 'rev', 'sagMode', 'candidateSelection'} | flags
     # Legacy standard-server callers also send day and txt. Neither is evidence.
     if not require_rev:
         fields.update(('day', 'txt'))
@@ -163,6 +164,23 @@ def validate_request(d, *, require_rev):
     if not isinstance(previous, list) or len(previous) > 4 or any(
             not isinstance(q, str) or len(q) > 1600 for q in previous):
         raise ValueError('Invalid previous questions')
+    validate_candidate_request(d)
+
+
+def validate_candidate_request(d):
+    if 'candidateSelection' not in d:
+        return
+    token = d['candidateSelection']
+    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', token):
+        raise ValueError('Invalid candidate selection')
+    if (type(d.get('rev')) is not int or not isinstance(d.get('project'), str)
+            or not d['project'].strip() or not isinstance(d.get('ids'), list)
+            or len(d['ids']) != 1 or not isinstance(d['ids'][0], str) or not d['ids'][0]
+            or d.get('use') is not True or d.get('previous') != []
+            or any(d.get(key) is True for key in
+                   ('semantic','sag','sagContext','sagJournal','sagIndex'))
+            or any(key in d for key in ('start','end','validOn','knownAt'))):
+        raise ValueError('Invalid candidate confirmation')
 
 
 @dataclass(frozen=True)
@@ -741,6 +759,35 @@ class EvidenceSession:
     def records(self):
         # External context never enters the journal ID space or the proof checker.
         return list(self.used.values()) + ([self.external] if self.external else [])
+
+
+def candidate_projection(session, key):
+    if (key not in session.visible or key not in session.notes
+            or session.notes[key].get('wiki')):
+        raise ValueError('Candidate is unavailable')
+    selected = session.offer([session.visible[key]], 'Selected originals')
+    if len(selected) != 1:
+        raise ValueError('Candidate is unavailable')
+    row = selected[0]
+    card = dict(((field, session.allowed[key][field])
+                 for field in ('id','p','day','title','body')),
+                sourceVersion=row.get('sourceVersion', 1))
+    return card, row
+
+
+def candidate_fingerprint(session, query, role, lang, card, selected):
+    project = card['p']
+    value = dict(protocol='candidate-selection-v1', rev=session.rev, q=query,
+                 role=role, lang=lang, project=project, id=card['id'],
+                 projectDay=session.days.get(project, session.when),
+                 candidate=card, selected=selected)
+    return json.dumps(value, ensure_ascii=False, sort_keys=True,
+                      separators=(',', ':')).encode('utf-8')
+
+
+def candidate_record(row):
+    """Drop query-routing metadata before comparing two reader projections."""
+    return {key:value for key,value in row.items() if key not in ('ranks', 'aliasBasis')}
 
 
 def timeline_view(s, d):

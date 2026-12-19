@@ -251,11 +251,11 @@ def draft_assistance(browser, app, collect):
         if(path!=='agent')return send(path,payload)
         memoryCalls.push(payload)
         const id=data.find(x=>x.p==='改正').id
-        if(memoryCalls.length===1)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',
+        if(memoryCalls.length===1)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:payload.rev,
           candidates:[{id,p:'改正',day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',sourceVersion:1}],
           records:[{id,day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',p:'改正'}]})
         if(memoryCalls.length===2)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:payload.rev,
-          candidates:[{id,p:'改正',day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',sourceVersion:1}],
+          candidates:[{id,p:'改正',day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',sourceVersion:1,candidateSelection:'S'.repeat(32)}],
           records:[{id,day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',p:'改正'}]})
         if(payload.ids&&memoryCalls.length===3)return Promise.resolve(null)
         if(payload.q==='版本冲突回归')return Promise.resolve(null)
@@ -278,9 +278,10 @@ def draft_assistance(browser, app, collect):
     expect(p.get_by_text('缺少版本的候选正文',exact=True)).to_be_visible()
     thread_before_missing_revision_click=p.evaluate('activeThread.length')
     calls_before_missing_revision_click=p.evaluate('memoryCalls.length')
-    p.locator('.candidateRecords article').filter(has_text='缺少版本的候选正文').get_by_role(
-        'button',name='用此记录限定问题范围',exact=True).click()
-    expect(p.get_by_role('alert')).to_contain_text('记录版本已变化，请刷新后重试')
+    stale_candidate=p.locator('.candidateRecords article').filter(has_text='缺少版本的候选正文')
+    expect(stale_candidate).to_contain_text('候选来自旧页面，请刷新后重新检索')
+    expect(stale_candidate.get_by_role(
+        'button',name='用此记录限定问题范围',exact=True)).to_be_disabled()
     assert p.evaluate('memoryCalls.length')==calls_before_missing_revision_click
     assert not p.evaluate('memoryCalls.some(x=>Array.isArray(x.ids))')
     assert p.evaluate('activeThread.length')==thread_before_missing_revision_click
@@ -292,13 +293,14 @@ def draft_assistance(browser, app, collect):
     p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
         'button',name='用此记录限定问题范围',exact=True).click()
     p.wait_for_function('memoryCalls.length===3')
-    expect(p.get_by_role('alert')).to_contain_text('记录版本已变化，请刷新后重试')
+    expect(p.get_by_role('alert')).to_contain_text('候选已变化或过期，请重新检索')
     confirmed=p.evaluate('memoryCalls[2]')
     assert confirmed['q']==p.evaluate('memoryCalls[1].q') and confirmed['rev']==p.evaluate('memoryCalls[1].rev')
     assert confirmed['rev']!=p.evaluate('rev')
     assert confirmed['ids']==[p.evaluate("data.find(x=>x.p==='改正').id")]
     assert confirmed['project']=='改正'
     assert confirmed['sag'] is False and confirmed['sagContext'] is False and confirmed['semantic'] is False
+    assert confirmed['candidateSelection']=='S'*32 and confirmed['previous']==[]
     assert 'sagText' not in confirmed
     p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
         'button',name='用此记录限定问题范围',exact=True).click()

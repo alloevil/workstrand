@@ -1138,6 +1138,138 @@ class WorkMemory(unittest.TestCase):
                 values.append(s.dump(item))
         self.chat.side_effect=values
 
+    def test_candidate_review_tokens_are_opaque_one_use_and_bounded(self):
+        clock = [100.0]
+        reviews = s.CandidateReviews(ttl=10, limit=2, now=lambda:clock[0])
+        first = reviews.issue(b'first candidate body')
+        second = reviews.issue(b'second candidate body')
+        self.assertRegex(first, r'^[A-Za-z0-9_-]{32}$')
+        self.assertTrue(all(len(digest) == 32 and isinstance(expires, float)
+                            for digest, expires in reviews.items.values()))
+        self.assertNotIn(b'candidate body', repr(reviews.items).encode())
+        third = reviews.issue(b'third candidate body')
+        with self.assertRaises(ValueError):
+            reviews.consume(first, b'first candidate body')
+        reviews.consume(second, b'second candidate body')
+        with self.assertRaises(ValueError):
+            reviews.consume(second, b'second candidate body')
+        forged = reviews.issue(b'bound')
+        with self.assertRaises(ValueError):
+            reviews.consume(forged, b'changed')
+        with self.assertRaises(ValueError):
+            reviews.consume(forged, b'bound')
+        clock[0] += 11
+        with self.assertRaises(ValueError):
+            reviews.consume(third, b'third candidate body')
+        restart = s.CANDIDATE_REVIEWS.issue(b'restart')
+        s.setup()
+        with self.assertRaises(ValueError):
+            s.CANDIDATE_REVIEWS.consume(restart, b'restart')
+
+    def test_candidate_confirmation_wire_contract_is_explicit(self):
+        from backend import work_memory as wm
+        token = 'A' * 32
+        valid = dict(q='问题', rev=1, project='星桥', ids=['a'], use=True,
+                     semantic=False, sag=False, sagContext=False, sagIndex=False,
+                     previous=[], candidateSelection=token)
+        wm.validate_request(valid, require_rev=True)
+        invalid = [
+            dict(valid, candidateSelection='short'),
+            dict(valid, rev=True),
+            dict(valid, project=''),
+            dict(valid, ids=[]),
+            dict(valid, ids=['a', 'b']),
+            dict(valid, use=False),
+            {key:value for key,value in valid.items() if key != 'previous'},
+            dict(valid, previous=['earlier']),
+            dict(valid, semantic=True),
+            dict(valid, sag=True),
+            dict(valid, sagContext=True),
+            dict(valid, sagJournal=True),
+            dict(valid, sagIndex=True),
+            dict(valid, validOn=''),
+        ]
+        for request in invalid:
+            with self.subTest(request=request), self.assertRaises(ValueError):
+                wm.validate_request(request, require_rev=True)
+
+    def test_candidate_fingerprint_binds_card_reader_frame_and_project_day(self):
+        from backend import work_memory as wm
+        s.update(dict(rows=[self.a, self.b], rev=0))
+        with patch.object(wm.facts, 'project_day', return_value='2025-04-02'):
+            session = wm.EvidenceSession(
+                s, wm.Scope.parse(dict(project='星桥', ids=['a'])), 1)
+        card, selected = wm.candidate_projection(session, 'a')
+        fingerprint = wm.candidate_fingerprint(
+            session, 'unseen phrasing', 'research', 'zh', card, selected)
+        for changed in [
+            wm.candidate_fingerprint(session, 'other question', 'research', 'zh', card, selected),
+            wm.candidate_fingerprint(session, 'unseen phrasing', 'review', 'zh', card, selected),
+            wm.candidate_fingerprint(session, 'unseen phrasing', 'research', 'en', card, selected),
+            wm.candidate_fingerprint(session, 'unseen phrasing', 'research', 'zh',
+                                     dict(card, body='changed'), selected),
+            wm.candidate_fingerprint(session, 'unseen phrasing', 'research', 'zh', card,
+                                     dict(selected, effectiveFacts=[{'status':'Changed'}])),
+            wm.candidate_fingerprint(session, 'unseen phrasing', 'research', 'zh', card,
+                                     dict(selected, sourceVersion=2)),
+        ]:
+            token = s.CANDIDATE_REVIEWS.issue(fingerprint)
+            with self.assertRaises(ValueError):
+                s.CANDIDATE_REVIEWS.consume(token, changed)
+        self.assertEqual(wm.candidate_record(dict(selected, ranks={'lexical':1}, aliasBasis='x')),
+                         wm.candidate_record(selected))
+        self.assertNotEqual(wm.candidate_record(dict(selected, body='changed')),
+                            wm.candidate_record(selected))
+
+    def test_candidate_project_day_change_is_rejected_before_reader(self):
+        from backend import work_memory as wm
+        s.update(dict(rows=[self.a, self.b], rev=0))
+        with patch.object(wm.facts, 'project_day', return_value='2025-04-02'):
+            session = wm.EvidenceSession(
+                s, wm.Scope.parse(dict(project='星桥', ids=['a'])), 1)
+        card, selected = wm.candidate_projection(session, 'a')
+        fingerprint = wm.candidate_fingerprint(
+            session, 'unseen phrasing', 'research', 'zh', card, selected)
+        token = s.CANDIDATE_REVIEWS.issue(fingerprint)
+        request = dict(q='unseen phrasing', rev=1, project='星桥', ids=['a'], use=True,
+                       semantic=False, sag=False, sagContext=False, previous=[],
+                       candidateSelection=token)
+        with patch.object(wm.facts, 'project_day', return_value='2025-04-03'), \
+                patch('backend.runtime_agent.run_hermes') as reader, self.assertRaises(ValueError):
+            s.dispatch('/agent', request)
+        reader.assert_not_called()
+
+    def test_ask_rejects_candidate_scope_bypasses_before_reader(self):
+        from backend import work_memory as wm
+        s.update(dict(rows=[self.a, dict(self.a, id='c', title='same project')], rev=0))
+        session = wm.EvidenceSession(
+            s, wm.Scope.parse(dict(project='星桥', ids=['a'])), 1)
+        card, selected = wm.candidate_projection(session, 'a')
+        token = s.CANDIDATE_REVIEWS.issue(wm.candidate_fingerprint(
+            session, 'unseen phrasing', 'research', 'zh', card, selected))
+        request = dict(q='unseen phrasing', rev=1, project='星桥', ids=['a'], use=True,
+                       semantic=False, sag=False, sagContext=False, previous=[],
+                       candidateSelection=token)
+        invalid = [
+            dict(request, ids=['a', 'c']),
+            dict(request, previous=['earlier']),
+            dict(request, start='2025-04-01'),
+            dict(request, semantic=True),
+            dict(request, sagJournal=True),
+        ]
+        with patch('backend.runtime_agent.run_hermes') as reader:
+            for changed in invalid:
+                with self.subTest(changed=changed), self.assertRaises(ValueError):
+                    s.dispatch('/ask', changed)
+            reader.assert_not_called()
+
+        # A normal explicit-ID /ask is not a candidate confirmation.
+        self.reply(self.empty)
+        ordinary = s.dispatch('/ask', dict(self.ask, ids=['a'], semantic=False,
+                                            sag=False, sagContext=False))
+        self.assertEqual(ordinary['reply'], '')
+        self.assertIn('error', ordinary)
+
     def test_ownership_and_decision_review(self):
         # R1. A verbatim quote can still have the wrong actor or modality.
         raw = '远岚承诺周五提供环境。准备再看看，今天没定。我明天复测。'
@@ -1827,6 +1959,8 @@ class WorkMemory(unittest.TestCase):
             self.assertEqual(result['revision'],rev+1)
             self.assertEqual(result['rejections'].get('object_binding'),1)
             self.assertIn('a',{row['id'] for row in result['records']})
+            selection=result['candidates'][0].pop('candidateSelection')
+            self.assertRegex(selection,r'^[A-Za-z0-9_-]{32}$')
             self.assertEqual(result['candidates'],[dict(
                 id='a',p='星桥',day='2025-04-01',title=original,body='',sourceVersion=1)])
             self.assertEqual(set(result['candidates'][0]),
@@ -1894,6 +2028,8 @@ class WorkMemory(unittest.TestCase):
             result=s.dispatch('/agent',dict(self.ask,q='未见格式问题',project=None,rev=1,
                                              sag=True,sagContext=True,semantic=True))
         self.assertEqual(result['items'],[])
+        selection=result['candidates'][0].pop('candidateSelection')
+        self.assertRegex(selection,r'^[A-Za-z0-9_-]{32}$')
         self.assertEqual(result['candidates'],[dict(
             id='a',p='星桥',day='2025-04-01',title='格式失败候选甲',
             body='离线虚构原文',sourceVersion=1)])
@@ -2010,8 +2146,8 @@ class WorkMemory(unittest.TestCase):
             result=s.dispatch('/agent',dict(self.ask,q='unseen',project=None,rev=1,
                                              sag=True,sagContext=True,semantic=True))
         self.assertEqual([row['id'] for row in result['candidates']],['a'])
-        self.assertNotIn('w',str(result['candidates']))
-        self.assertNotIn('external:sag',str(result['candidates']))
+        self.assertNotIn('w',{row['id'] for row in result['candidates']})
+        self.assertNotIn('external:sag',{row['id'] for row in result['candidates']})
 
     def test_sag_semantic_same_id_from_another_project_stays_a_candidate(self):
         from backend import tools
@@ -2058,6 +2194,7 @@ class WorkMemory(unittest.TestCase):
                                                 sag=True,sagContext=True,semantic=True))
         self.assertEqual(candidate['delivery'],'candidates')
         self.assertEqual(candidate['revision'],1)
+        selection=candidate['candidates'][0]['candidateSelection']
 
         def selected(server,instruction,payload,schemas,invoke):
             self.assertEqual([row['id'] for row in payload['records']],['a'])
@@ -2065,20 +2202,27 @@ class WorkMemory(unittest.TestCase):
             return s.dump(dict(items=[claim]))
         self.reply(self.supported)
         with patch.object(s,'sag') as sag,patch('backend.runtime_agent.run_hermes',selected):
-            answer=s.dispatch('/agent',dict(self.ask,q=question,project=None,ids=['a'],rev=1,
-                                             sag=True,sagContext=True,semantic=False))
+            answer=s.dispatch('/agent',dict(self.ask,q=question,project='星桥',ids=['a'],rev=1,
+                                             use=True,semantic=False,sag=False,sagContext=False,
+                                             previous=[],candidateSelection=selection))
         sag.assert_not_called()
         self.assertEqual(answer['items'],[claim])
         self.assertEqual(answer['candidates'],[])
         self.assertEqual(answer['revision'],1)
         self.assertEqual(answer['steps'][0],dict(tool='Selected originals',count=1))
-        self.assertIn(dict(tool='SAG skipped (limited scope)',count=0),answer['steps'])
+        self.assertFalse(any(step['tool'].startswith('SAG') for step in answer['steps']))
 
-        s.update(dict(rows=[dict(self.a,title=original,body=''),self.b],rev=1))
         with patch.object(s,'sag') as sag,self.assertRaises(ValueError):
-            s.dispatch('/agent',dict(self.ask,q=question,project=None,ids=['a'],rev=1,
-                                     sag=False,sagContext=False,semantic=False))
+            s.dispatch('/agent',dict(self.ask,q=question,project='星桥',ids=['a'],rev=1,
+                                     use=True,semantic=False,sag=False,sagContext=False,
+                                     previous=[],candidateSelection=selection))
         sag.assert_not_called()
+
+        # Ordinary explicit-ID reads are not candidate confirmation and remain compatible.
+        self.reply(self.empty)
+        ordinary=s.dispatch('/agent',dict(self.ask,q=question,project='星桥',ids=['a'],rev=1,
+                                          sag=False,sagContext=False,semantic=False))
+        self.assertEqual([row['id'] for row in ordinary['records']],['a'])
 
     def test_open_record_does_not_bind_a_sag_guided_candidate(self):
         hint = '灯塔复核'
