@@ -251,8 +251,9 @@ def draft_assistance(browser, app, collect):
         if(path!=='agent')return send(path,payload)
         memoryCalls.push(payload)
         const id=data.find(x=>x.p==='改正').id
-        if(memoryCalls.length===1)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:payload.rev,
-          candidates:[{id,p:'改正',day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',sourceVersion:1}],
+        if(memoryCalls.length===1)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:undefined,
+          candidates:[{id,p:'改正',day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',sourceVersion:1},
+            {id:id+'-review',p:'改正',day:'2025-04-06',title:'缺少版本的可点候选',body:'缺少版本但带令牌',sourceVersion:1,candidateSelection:'R'.repeat(32)}],
           records:[{id,day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',p:'改正'}]})
         if(memoryCalls.length===2)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:payload.rev,
           candidates:[{id,p:'改正',day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',sourceVersion:1,candidateSelection:'S'.repeat(32)}],
@@ -286,6 +287,10 @@ def draft_assistance(browser, app, collect):
     assert not p.evaluate('memoryCalls.some(x=>Array.isArray(x.ids))')
     assert p.evaluate('activeThread.length')==thread_before_missing_revision_click
     assert not p.evaluate('activeThread.at(-1).items.length')
+    p.locator('.candidateRecords article').filter(has_text='缺少版本但带令牌').get_by_role(
+        'button',name='用此记录限定问题范围',exact=True).click()
+    expect(p.get_by_role('alert')).to_contain_text('候选已过期，请刷新后重新检索')
+    assert p.evaluate('memoryCalls.length')==calls_before_missing_revision_click
     query.get_by_text('开始分析').click()
     p.wait_for_function('memoryCalls.length===2')
     expect(p.get_by_text('候选原文正文',exact=True)).to_be_visible()
