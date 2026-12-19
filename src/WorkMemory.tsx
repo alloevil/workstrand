@@ -97,6 +97,7 @@ function focusLabels(t:any):Record<string,string>{
 function Rationale({w,alert:a}:Props&{alert:any}){
  const t=w.word,i=a.insight
  const hints:string[]=[]
+ if(i?.prerequisites?.length)hints.push(t('核对前置任务','Check prerequisites'))
  if(i?.paths.length)hints.push(t('影响 '+i.paths.length+' 项','Affects '+i.paths.length+' downstream'))
  if(i?.inversion)hints.push(t('下游先到期','Downstream due first'))
  if(i?.slips.length>=2)hints.push(t('已推迟 '+i.slips.length+' 次',i.slips.length+' postponements'))
@@ -110,6 +111,13 @@ function Rationale({w,alert:a}:Props&{alert:any}){
  for(const path of i?.paths||[])for(const edge of path.edges)edges.add(edge)
  return <details className="priorityProof">
   <summary>{hints.join(' · ')}</summary>
+  {!!i?.prerequisites?.length&&<>
+   <b>{t('前置任务尚未标记完成','Prerequisites not marked complete')}</b>
+   {i.prerequisites.map(({relation,task}:any,n:number)=><div className="prerequisite" key={n}>
+    {quote(relation)}{quote(task)}
+   </div>)}
+   {i.morePrerequisites&&<small>{t('仅显示前三项。','Showing the first 3 only.')}</small>}
+  </>}
   {i?.inversion&&<>
    <b>{t('核对排期','Check dates')}</b>
    <div>{t('上游预计 ','Upstream due ')}{a.source.when}{t('，下游截止 ',' · Downstream due ')}{i.inversion.when}</div>

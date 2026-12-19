@@ -546,7 +546,55 @@ def core_fact_editor(browser, app, collect):
         p.context.close()
 
 
+def prerequisite_evidence(browser, app, collect):
+    p=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai')
+    p.set_default_timeout(5000)
+    p.clock.set_fixed_time('2026-12-14T02:00:00Z')
+    p.goto(app.resolve().as_uri())
+    expect(p.locator('#note')).to_be_visible()
+    assert p.evaluate("""async ()=>{
+      const note=(id,title,body='')=>({id,title,body,time:'09:00',day:today,p:'材试',taskMode:'legacy',closed:[]})
+      return await save([note('up','待办：明天标定'),note('down','待办：今天复检'),
+        note('edge','送检安排','依赖：复检 | 标定')])
+    }""")
+    card=p.locator('.attentionItem').filter(has=p.get_by_text('待办：今天复检',exact=True))
+    expect(card.locator('strong')).to_have_text('今天到期')
+    details=card.locator('.priorityProof')
+    expect(details.locator('summary')).to_contain_text('核对前置任务')
+    details.locator('summary').click()
+    quotes=details.locator('.prerequisite .priorityQuote')
+    expect(quotes).to_have_count(2)
+    for n,source in enumerate(('依赖：复检 | 标定','待办：明天标定')):
+        expect(quotes.nth(n)).to_contain_text(source)
+        quotes.nth(n).locator('.memoryEvidence').click()
+        expect(p.locator('#modal .quote').first).to_contain_text(source)
+        p.keyboard.press('Escape')
+    # A completed prerequisite must disappear without closing the downstream work.
+    upstream=p.locator('.attentionItem').filter(has=p.get_by_text('待办：明天标定',exact=True))
+    upstream.get_by_role('button',name='完成',exact=True).click()
+    expect(upstream).to_have_count(0)
+    expect(card.locator('strong')).to_have_text('今天到期')
+    expect(card.locator('.prerequisite')).to_have_count(0)
+    p.evaluate("""()=>{
+      const other=Array.from({length:4},(_,n)=>({...get('down'),id:'q'+n,title:'待办：样本'+n}))
+      data=[get('down'),...other,{...get('edge'),body:other.map((_,n)=>'依赖：复检 | 样本'+n).join('\\n')}]
+      render()
+    }""")
+    expect(details.locator('.prerequisite')).to_have_count(3)
+    expect(details).to_contain_text('仅显示前三项')
+    # Opening the first occurrence would highlight a cancellation in the title.
+    assert p.evaluate("""async ()=>{
+      const source={...get('q0'),title:'取消待办：明天标定',body:'待办：明天标定',captureMode:'semantic'}
+      return await save([get('down'),source,{...get('edge'),body:'依赖：复检 | 标定'}])
+    }""")
+    expect(card.locator('strong')).to_have_text('今天到期')
+    expect(card.locator('.prerequisite')).to_have_count(0)
+    collect(p)
+    p.context.close()
+
+
 def exercise(browser,app,collect):
+    prerequisite_evidence(browser,app,collect)
     core_fact_editor(browser,app,collect)
     draft_assistance(browser,app,collect)
     from tests.browser_qa import edit_saved_entries
