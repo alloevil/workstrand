@@ -236,6 +236,38 @@ def draft_assistance(browser, app, collect):
     assert saved[-1][0]['wiki'] and saved[-1][0]['derivedRefs'][0]['quote']=='确定范围'
     p.evaluate("""()=>{
       runtimeState.mode='sag-fast'
+      const send=call
+      window.callBeforeMissingCandidateRevision=send
+      window.missingCandidateRevisionCalls=[]
+      call=(path,payload)=>{
+        if(path!=='agent')return send(path,payload)
+        missingCandidateRevisionCalls.push(payload)
+        const id=data.find(x=>x.p==='改正').id
+        return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',
+          candidates:[{id,p:'改正',day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',sourceVersion:1}],
+          records:[{id,day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',p:'改正'}]})
+      }
+      goDesk(3,{use:true})
+    }""")
+    query=p.locator('.workQuery')
+    query.get_by_text('开始分析').click()
+    expect(p.get_by_text('缺少版本的候选正文',exact=True)).to_be_visible()
+    thread_before_missing_revision_click=p.evaluate('activeThread.length')
+    calls_before_missing_revision_click=p.evaluate('missingCandidateRevisionCalls.length')
+    p.locator('.candidateRecords article').filter(has_text='缺少版本的候选正文').get_by_role(
+        'button',name='确认此记录后回答',exact=True).click()
+    expect(p.get_by_role('alert')).to_contain_text('记录版本已变化，请刷新后重试')
+    assert p.evaluate('missingCandidateRevisionCalls.length')==calls_before_missing_revision_click
+    assert not p.evaluate('missingCandidateRevisionCalls.some(x=>Array.isArray(x.ids))')
+    assert p.evaluate('activeThread.length')==thread_before_missing_revision_click
+    assert not p.evaluate('activeThread.at(-1).items.length')
+    p.evaluate("""()=>{
+      call=window.callBeforeMissingCandidateRevision
+      activeThread=window.sampleThread
+      goDesk(3)
+    }""")
+    p.evaluate("""()=>{
+      runtimeState.mode='sag-fast'
       runtimeState.semantic=true
       const send=call
       activeThread=window.sampleThread
