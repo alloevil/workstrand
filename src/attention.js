@@ -5,6 +5,26 @@ function analyzeAttention(p,today,extract,ref){
  const scoped=(x,s)=>Number(!!x.demo)+'|'+normalize(s)
  const {taskTopic:topic,calendarDay:valid}=typeof module!=='undefined'?require('./ontology'):{taskTopic,calendarDay}
  const graph=new Map(), open=new Map(), closed=new Set(), moves=new Map(), progress=new Map()
+ const sourceLines=new Map()
+ function original({x,v}){
+  // Index the source opened by trace() once, even for a long list of edges.
+  // Only a unique whole line can rule out a clipped qualifier or date.
+  if(!sourceLines.has(x)){
+   const text=x.organised?.raw??x.sourceRaw??(x.title+'\n'+x.body)
+   const lines=new Map()
+   let longest=0
+   if(typeof text==='string')for(const match of text.matchAll(/[^\n]+/g)){
+    const line=match[0].trim()
+    // trace() uses indexOf. Only a longer preceding line could contain an
+    // earlier partial match. Equal whole lines are ambiguous in either case.
+    if(line)lines.set(line,!lines.has(line)&&(line.length>=longest||
+      text.indexOf(line)===match.index+match[0].indexOf(line)))
+    longest=Math.max(longest,line.length)
+   }
+   sourceLines.set(x,lines)
+  }
+  return sourceLines.get(x).get(v.trim())===true
+ }
  for(const x of p.notes){
   for(const o of extract(x).items)if(o.k==='todo'&&o.done)closed.add(scoped(x,topic(o,x.day)))
   for(const line of (x.title+'\n'+x.body).split(/\r?\n/)){
@@ -15,7 +35,7 @@ function analyzeAttention(p,today,extract,ref){
    if(/^(关系|關係|relation)$/i.test(m[1])&&!/^(依赖|依賴|depends ?on)$/i.test(parts.shift()))continue
    const [base,from,end]=parts, start=from||x.day
    if(!name||!base||name.length>160||base.length>160||parts.length>3||
-      !valid(start)||start>today||(end&&(!valid(end)||end<=today)))continue
+      !valid(start)||start>today||(end&&(!valid(end)||end<=today))||!original({x,v:line}))continue
    const key=scoped(x,base), next=scoped(x,name)
    if(!graph.has(key))graph.set(key,new Map())
    if(!graph.get(key).has(next))graph.get(key).set(next,{name,source:ref(x,line.trim())})
@@ -41,7 +61,7 @@ function analyzeAttention(p,today,extract,ref){
   const demo=!!task.x.demo, prior=oldest.get(demo)
   if(!prior||task.x.day<prior.x.day||(task.x.day===prior.x.day&&task.workId<prior.workId))oldest.set(demo,task)
   const root=scoped(task.x,topic(task,task.x.day))
-  const info=task.insight={paths:[],slips:task.when?(moves.get(task.workId)||[]):[]}
+  const info=task.insight={paths:[],prerequisites:[],slips:task.when?(moves.get(task.workId)||[]):[]}
   if(open.get(root)!==task)continue
   // Follow reverse edges breadth first. Keep one shortest proof per downstream name.
   const queue=[{key:root,edges:[]}],seen=new Set([root])
@@ -60,6 +80,23 @@ function analyzeAttention(p,today,extract,ref){
      info.inversion={...ref(x,v,n),when,update}
     }
    }
+  }
+ }
+ // Only a direct edge between two unambiguous open tasks can explain an
+ // existing reminder. Keep source spans, never pointers to other insights.
+ function unique(key){
+  const task=open.get(key)
+  return task&&!closed.has(key)&&!(task.start>today)&&original(task)?task:null
+ }
+ for(const [key,edges] of graph){
+  const prior=unique(key)
+  if(!prior)continue
+  for(const [next,{source}] of edges){
+   const target=unique(next)
+   if(!target||key===next)continue
+   const info=target.insight
+   if(info.prerequisites.length>=3)info.morePrerequisites=true
+   else info.prerequisites.push({relation:source,task:{...ref(prior.x,prior.v,prior.n),origin:prior.origin}})
   }
  }
  for(const [demo,task] of oldest){
