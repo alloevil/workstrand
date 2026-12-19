@@ -578,9 +578,20 @@ def dispatch(path,d,*,http=False):
     if path=='/editions':
         return intel.editions(SELF,d['project'])
     if path=='/retry-wiki':
+        # The existing empty request retries all failures. A project refresh
+        # must never widen to other projects on an invalid or stale selection.
+        if not isinstance(d, dict) or (d and (set(d) != {'project','rev'}
+                or not isinstance(d['project'],str) or not d['project'].strip()
+                or type(d['rev']) is not int)):
+            raise ValueError('Invalid Wiki refresh')
         with db() as c:
-            intel.queue(SELF,c,state(c)['rows'] or [],True)
-        WIKI.set()
+            c.execute('BEGIN IMMEDIATE')
+            snapshot=mem.verified_state(SELF,c)
+            if d and d['rev']!=snapshot['rev']:
+                return None
+            active=intel.queue(SELF,c,snapshot['rows'] or [],True,project=d.get('project'))
+        if active:
+            WIKI.set()
         return {'ok':True}
     if path=='/calibrate':
         from backend.probe import calibration

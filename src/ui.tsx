@@ -411,9 +411,13 @@ function workspace(w:Host){
   useEffect(()=>{if(w.here||sample)refresh()},[p])
   if(!w.here&&(!sample||!res))return null
   const item=res?.pages[i],prev=res?.pages[i+1]
-  const status:Record<string,string>={off:t('自动整理未开启，可在本机设置启用。','Enable automatic drafts in local settings.'),pending:t('正在整理，可稍后刷新。','Building draft. Refresh later.'),ready:t('已更新','Up to date'),failed:t('生成失败或没有有效引文。','No verified draft.')}
+  const status:Record<string,string>={stale:t('来源已经变化，请更新本项目的专题。','Sources have changed. Refresh this project’s draft.'),off:t('自动整理未开启，可在本机设置启用。','Enable automatic drafts in local settings.'),pending:t('正在整理，可稍后刷新。','Building draft. Refresh later.'),ready:t('已更新','Up to date'),failed:t('生成失败或没有有效引文。','No verified draft.')}
   return <div className="card"><div className="row wrap"><h2 className="grow">{t('AI 专题版本','AI editions')}</h2><button className="line" onClick={()=>{choose(0);refresh()}}>{t('刷新','Refresh')}</button></div>
   <p className="sub">{sample?t('虚构的归组示例。未调用模型，仅本次体验有效。','Simulated grouping. No model call. Changes last for this demo.'):res?status[res.status]:t('读取中…','Loading…')}</p>{res?.status==='failed'&&<button onClick={async()=>{await w.call('retry-wiki',{});refresh()}}>{t('重试失败的项目','Retry failed projects')}</button>}
+  {res?.status==='stale'&&<button onClick={async()=>{
+   try{await w.call('retry-wiki',{project:p,rev:w.rev});choose(0);refresh()}
+   catch{w.tip(t('未提交更新，请刷新后重试。','Could not request an update. Reload and retry.'))}
+  }}>{t('仅更新本项目','Update this project only')}</button>}
   {item&&<><select value={i} onChange={e=>choose(+e.target.value)}>{res.pages.map((r:any,n:number)=><option value={n} key={r.id}>#{r.id} · {stamp(r.at)}</option>)}</select>
   <p className={'receiptLabel '+(item.current?'confirmed':'pending')}>{item.current?t('来源一致 · 请复核结论','Sources match · verify claims'):t('历史版本，链接指向现有原文','Historical · links open current notes')}</p>
   {item.deep&&<p className="quote">{t('全量复核自','Full review of')} #{item.deep.parent} · {item.deep.pairs} {t('对','pairs')} · {item.deep.merged} {t('项归组','merged')} · {item.deep.conflicts} {t('组冲突','conflicts')} · {item.deep.oversized} {t('项超长跳过','oversized')}</p>}

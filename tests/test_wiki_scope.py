@@ -71,6 +71,92 @@ class WikiScope(TestCase):
     def test_undated(self):
         self.check_hidden_owner(valid_from=None)
 
+    def test_refresh_only_the_expired_project_without_editing_history(self):
+        with patch.object(facts, 'project_day', return_value='2026-04-09') as calendar:
+            self.accept(dict(self.owner,valid_to='2026-04-10'),self.phase)
+            first = self.publish()
+            self.assertIn('林工',str(first['items']))
+            self.inputs.clear()
+            self.reviews.clear()
+            request = dict(project='星桥',rev=self.state()['rev'])
+            with s.db() as c:
+                c.execute("INSERT INTO jobs VALUES('远山','other','failed')")
+            calendar.return_value = '2026-04-10'
+            stale = s.dispatch('/editions',dict(project='星桥'))
+            self.assertEqual(stale['status'],'stale')
+            self.assertFalse(stale['pages'][0]['editable'])
+            self.assertFalse(ai.wiki_once(s))
+            self.assertFalse(self.inputs or self.reviews)
+            self.assertIsNone(s.dispatch('/retry-wiki',dict(request,rev=request['rev']-1)))
+            for invalid in (dict(project='星桥'),dict(request,project=''),dict(request,project=None),
+                            dict(request,project=['星桥']),dict(request,project='不存在'),dict(request,other=True)):
+                with self.assertRaises(ValueError):
+                    s.dispatch('/retry-wiki',invalid)
+            self.assertTrue(s.dispatch('/retry-wiki',request)['ok'])
+            self.assertEqual(ai.editions(s,'星桥')['status'],'pending')
+            with s.db() as c:
+                self.assertEqual(c.execute("SELECT status FROM jobs WHERE p='远山'").fetchone()[0], 'failed')
+            current = self.publish()
+            self.assertNotIn('林工', str(current['items']))
+            self.assertNotEqual(current['id'],first['id'])
+            self.assertEqual(ai.editions(s,'星桥')['pages'][1]['items'],first['items'])
+            self.assertTrue(s.dispatch('/retry-wiki',request)['ok'])
+            self.assertFalse(ai.wiki_once(s))
+            self.config['AUTO_WIKI'] = 'false'
+            self.assertEqual(ai.editions(s,'星桥')['status'],'off')
+
+    def test_future_notes_wait_for_the_project_day(self):
+        future = dict(id='later', p='星桥', day='2026-04-11', title='未到期', body='晚一天。', closed=[])
+        self.save(self.state()['rows'] + [future, dict(future,id='only',p='远山')])
+        self.publish()
+        self.assertNotIn('晚一天', str((self.inputs,self.reviews)))
+        request = dict(project='远山',rev=self.state()['rev'])
+        with self.assertRaises(ValueError):
+            s.dispatch('/retry-wiki',request)
+        with patch.object(facts,'project_day',return_value='2026-04-11'):
+            for project in ('星桥','远山'):
+                self.assertEqual(ai.editions(s,project)['status'],'stale')
+            self.assertFalse(ai.wiki_once(s))
+            self.assertTrue(s.dispatch('/retry-wiki',request)['ok'])
+            self.assertTrue(ai.wiki_once(s))
+            self.assertIn('晚一天',str(self.inputs[-1]))
+            self.assertFalse(ai.wiki_once(s))
+
+    def test_disabling_drafts_suspends_pending_work_and_discards_inflight_output(self):
+        self.config['AUTO_WIKI']='false'
+        with patch.object(s,'WIKI') as wake:
+            s.dispatch('/retry-wiki',dict(project='星桥',rev=self.state()['rev']))
+            wake.set.assert_not_called()
+        self.assertFalse(ai.wiki_once(s))
+        self.assertFalse(self.inputs)
+        self.config['AUTO_WIKI']='true'
+
+        def disable_after_read(*args):
+            self.config['AUTO_WIKI']='false'
+            return self.read_inputs(*args)
+
+        with patch.object(runtime_agent,'run_hermes',side_effect=disable_after_read):
+            self.assertTrue(ai.wiki_once(s))
+            self.assertFalse(ai.wiki_once(s))
+        self.assertTrue(self.inputs)
+        self.assertFalse(self.reviews)
+        self.assertFalse(ai.editions(s,'星桥')['pages'])
+        self.config['AUTO_WIKI']='true'
+
+        def disable_after_review(*args):
+            self.config['AUTO_WIKI']='false'
+            return self.review_inputs(*args)
+
+        with patch.object(s,'chat',side_effect=disable_after_review):
+            self.assertTrue(ai.wiki_once(s))
+            self.assertFalse(ai.wiki_once(s))
+        self.assertTrue(self.reviews)
+        with s.db() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM fragments').fetchone()[0],0)
+        self.assertFalse(ai.editions(s,'星桥')['pages'])
+        self.config['AUTO_WIKI']='true'
+        self.publish()
+
     def test_future(self):
         self.check_hidden_owner(valid_from='2026-04-11')
 
@@ -129,6 +215,148 @@ class WikiScope(TestCase):
         report, = ai.saved_reports(s, {})['reports']
         self.assertTrue(report['current'])
         self.assertEqual(report['items'][0]['text'], self.visible)
+
+    def test_digest_expiry_without_a_save(self):
+        self.config['AUTO_DIGEST'] = 'true'
+        self.accept(dict(self.owner, valid_to='2026-04-10'), self.phase)
+        rev = self.state()['rev']
+        with patch('datetime.date', wraps=date) as host, patch.object(facts, 'project_day') as project:
+            project.return_value = '2026-04-09'
+            with patch.object(self, 'visible', '林工'):
+                for day in (9, 10):
+                    host.today.return_value = date(2026, 4, day)
+                    ai.run_digest(s)
+            self.inputs.clear()
+            self.reviews.clear()
+            with patch.object(ai.mem, 'verified_state', wraps=ai.mem.verified_state) as read, \
+                    patch.object(facts, 'current_pool', wraps=facts.current_pool) as project_rows:
+                reports = s.dispatch('/reports', {})['reports']
+                self.assertEqual([r['kind'] for r in reports], ['review', 'proactive'])
+                self.assertTrue(all(r['current'] and r['items'][0]['text'] == '林工' for r in reports))
+                read.assert_called_once()
+                project_rows.assert_called_once()
+            project.return_value = '2026-04-10'
+            self.assertFalse(any(r['current'] for r in s.dispatch('/reports', {})['reports']))
+            ai.run_digest(s)
+            self.check_inputs(phase=True)
+            ai.run_digest(s)
+            self.assertFalse(self.inputs or self.reviews)
+            current, previous = s.dispatch('/reports', {})['reports']
+            self.assertTrue(current['current'])
+            self.assertNotIn('林工', str(current))
+            self.assertFalse(previous['current'])
+            self.assertEqual(self.state()['rev'], rev)
+
+    def test_digest_stops_if_visibility_changes_during_generation(self):
+        self.config['AUTO_DIGEST'] = 'true'
+        self.accept(dict(self.owner, valid_to='2026-04-10'))
+        with patch('datetime.date', wraps=date) as host, patch.object(facts, 'project_day') as project:
+            host.today.return_value = date(2026, 4, 10)
+            project.return_value = '2026-04-09'
+            def change_day(*args):
+                result = self.read_inputs(*args)
+                project.return_value = '2026-04-10'
+                return result
+            with patch.object(runtime_agent, 'run_hermes', side_effect=change_day):
+                ai.run_digest(s)
+            self.check_inputs(owner=True, phase=True)
+            self.assertEqual(s.dispatch('/reports', {})['reports'], [])
+            ai.run_digest(s)
+            self.check_inputs(phase=True)
+            self.assertTrue(s.dispatch('/reports', {})['reports'][0]['current'])
+
+    def test_digest_legacy_and_out_of_project_day(self):
+        self.config['AUTO_DIGEST'] = 'true'
+        self.save(self.state()['rows'] + [dict(id='future', p='星桥', day='2026-04-10',
+                                               title='明日资料', body='未到项目日期', closed=[])])
+        legacy = dict(review=ai.mem.digest(ai.REVIEW), items=[dict(text='legacy')])
+        with s.db() as c:
+            c.execute('INSERT INTO digests VALUES(?,?,?,?)',
+                      ('2026-04-10', 'review', self.state()['rev'], ai.mem.wire(legacy)))
+        with patch('datetime.date', wraps=date) as host, patch.object(facts, 'project_day') as project:
+            host.today.return_value = date(2026, 4, 10)
+            project.return_value = '2026-04-09'
+            self.assertFalse(s.dispatch('/reports', {})['reports'][0]['current'])
+            ai.run_digest(s)
+            self.assertTrue(self.inputs)
+            self.assertNotIn('未到项目日期', str((self.inputs, self.reviews)))
+            self.assertTrue(s.dispatch('/reports', {})['reports'][0]['current'])
+            project.return_value = '2026-04-10'
+            self.assertFalse(s.dispatch('/reports', {})['reports'][0]['current'])
+
+    def test_digest_commit_rechecks_context_and_preserves_another_winner(self):
+        self.config['AUTO_DIGEST'] = 'true'
+        def result(text):
+            return dict(items=[dict(text=text, refs=[dict(id='n', quote=self.visible)])])
+
+        def save_during_generation(*args):
+            self.save([dict(self.state()['rows'][0], title='修订后')])
+            return result('superseded')
+
+        def finish_other_run(*args):
+            with patch.object(ai, 'summarize', return_value=result('winner')):
+                ai.run_digest(s)
+            return result('late')
+
+        with patch('datetime.date', wraps=date) as host:
+            host.today.return_value = date(2026, 4, 10)
+            with patch.object(ai, 'summarize', side_effect=save_during_generation):
+                ai.run_digest(s)
+            self.assertEqual(s.dispatch('/reports', {})['reports'], [])
+            with patch.object(ai, 'summarize', return_value=result('unverified')), \
+                    patch.object(facts, 'project_day', side_effect=['2026-04-10', ValueError('clock')]):
+                with self.assertRaisesRegex(ValueError, 'clock'):
+                    ai.run_digest(s)
+            self.assertEqual(s.dispatch('/reports', {})['reports'], [])
+            with patch.object(ai, 'summarize', side_effect=finish_other_run):
+                ai.run_digest(s)
+            page, = s.dispatch('/reports', {})['reports']
+            self.assertTrue(page['current'])
+            self.assertNotIn('_inputs', page)
+            self.assertEqual(page['items'][0]['text'], 'winner')
+
+    def test_digest_rejects_altered_output_and_rechecks_cached_fragments(self):
+        self.config['AUTO_DIGEST'] = 'true'
+        with patch('datetime.date', wraps=date) as host:
+            host.today.return_value = date(2026, 4, 10)
+            ai.run_digest(s)
+            original, = s.dispatch('/reports', {})['reports']
+            for table in ('digests', 'fragments'):
+                for field in ('text', 'quote'):
+                    with self.subTest(table=table, field=field), s.db() as c:
+                        payload = json.loads(c.execute('SELECT payload FROM ' + table).fetchone()[0])
+                        item = payload['items'][0]
+                        if field == 'text':
+                            item['text'] = '改写后的结论'
+                        else:
+                            # This is a real but different quote, never reviewed for this claim.
+                            item['refs'][0]['quote'] = self.phase['quote']
+                        c.execute('UPDATE ' + table + ' SET payload=?', (ai.mem.wire(payload),))
+                        if table == 'fragments':
+                            c.execute('DELETE FROM digests')
+                    if table == 'digests':
+                        self.assertFalse(s.dispatch('/reports', {})['reports'][0]['current'])
+                    before = len(self.reviews)
+                    ai.run_digest(s)
+                    self.assertEqual(s.dispatch('/reports', {})['reports'], [original])
+                    self.assertEqual(len(self.reviews), before + int(table == 'fragments'))
+            with s.db() as c:
+                c.execute("UPDATE digests SET payload='{'")
+                c.execute("UPDATE fragments SET payload='null'")
+            self.assertEqual(s.dispatch('/reports', {})['reports'], [])
+            ai.run_digest(s)
+            self.assertEqual(s.dispatch('/reports', {})['reports'], [original])
+
+    def test_digest_cannot_commit_an_invisible_reference(self):
+        self.config['AUTO_DIGEST'] = 'true'
+        self.accept(dict(self.owner, valid_from=None))
+        with patch('datetime.date', wraps=date) as host:
+            host.today.return_value = date(2026, 4, 10)
+            for key, quote in [('n', '林工'), ('other', self.visible), ('n', '[excluded]')]:
+                item = dict(text=self.visible, refs=[dict(id=key, quote=quote)])
+                with patch.object(ai, 'summarize', return_value=dict(items=[item])):
+                    ai.run_digest(s)
+                self.assertEqual(s.dispatch('/reports', {})['reports'], [])
 
     def test_links_reject_hidden_clips_before_model(self):
         self.save(self.state()['rows'] + [dict(id='other', p='远山', day='2026-04-08',
