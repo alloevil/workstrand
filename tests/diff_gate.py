@@ -258,6 +258,7 @@ def draft_assistance(browser, app, collect):
           candidates:[{id,p:'改正',day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',sourceVersion:1}],
           records:[{id,day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',p:'改正'}]})
         if(payload.ids&&memoryCalls.length===3)return Promise.resolve(null)
+        if(payload.q==='版本冲突回归')return Promise.resolve(null)
         return Promise.resolve({...activeThread[0],historical:!!payload.validOn,sagCleanupUnconfirmed:payload.sagIndex,
           candidates:[],
           snapshotText:payload.validOn?{[id]:{title:'快照原文',body:'当时材料的最后一步'}}:undefined,
@@ -366,6 +367,20 @@ def draft_assistance(browser, app, collect):
     p.wait_for_function('memoryCalls.length===7')
     assert not p.evaluate('memoryCalls.at(-1).sag')
     assert p.evaluate('memoryCalls.at(-1).sagIndex===false')
+    # A revision conflict on the initial request must not append a broken turn.
+    before_conflict = p.evaluate('activeThread.length')
+    query.locator('#q').fill('版本冲突回归')
+    journal.check()
+    query.get_by_text('开始分析').click()
+    expect(query.get_by_role('alert')).to_contain_text('请检查 SAG 知识库是否留有临时日志索引')
+    expect(journal).not_to_be_checked()
+    expect(query.locator('#q')).to_have_value('版本冲突回归')
+    assert p.evaluate('memoryCalls.at(-1).sagIndex===true')
+    assert p.evaluate('activeThread.length') == before_conflict
+    query.get_by_text('开始分析').click()
+    expect(query.get_by_role('alert')).to_contain_text('检查本地服务或刷新后重试')
+    assert p.evaluate('memoryCalls.at(-1).sagIndex===false')
+    assert p.evaluate('activeThread.length') == before_conflict
     p.evaluate("""()=>{
       const send=call
       window.wikiRefresh=[]
