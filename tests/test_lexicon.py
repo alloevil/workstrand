@@ -619,6 +619,61 @@ class GlossarySearch(TestCase):
                 self.check_claim(session, '已上传附件', {'quote': '上传附件。'}, False)
                 self.check_claim(session, '上传附件。', {'quote': '上传附件。'}, True)
 
+    def test_fill_keeps_a_current_denial_as_one_verbatim_lead(self):
+        for query, partial, positive, denial in [
+            ('upload attachment', 'upload preview', '上传附件。', '复核；尚未上传附件。'),
+            ('测量样品', '样品记录', 'Measure sample.', 'Did not measure sample. Check again.'),
+            ('提交工单', '提交计划', 'Submit service ticket.', 'Didn’t submit service ticket.'),
+            ('申请预算', '申请计划', 'Apply for budget.', 'Did not apply for budget.'),
+        ]:
+            self.save([dict(note('x'), body=partial), dict(note('z'), body=positive),
+                       dict(note(), body=denial), dict(note('outside', '海桥'), body=denial)])
+            for bounds in ({}, dict(knownAt=stamp(8), validOn='2026-04-08')):
+                with self.subTest(query=query, bounds=bounds):
+                    session = self.session(**bounds)
+                    self.assertEqual([r['id'] for r in session.search(query, False, 1)[0]], ['x'])
+                    packet = tools.Reader(session).respond('look_up', dict(query=query))
+                    self.assertEqual([(r['id'], r['ranks']) for r in packet['records']],
+                                     [('x', {'lexical': 1}), ('n', {'glossary': 1})])
+                    self.assertIn('caution', packet)
+                    self.assertEqual(session.open('n')[0]['body'], denial)
+                    self.check_claim(session, positive, dict(quote=denial), False)
+                    self.check_claim(session, denial, dict(quote=denial), True)
+                    self.assertEqual([r['id'] for r in self.session(ids=['x', 'n'], **bounds).lookup(query)],
+                                     ['x'])
+
+    def test_fill_denial_respects_both_time_axes_and_newer_statements(self):
+        query = '提交报告'
+        rows = [dict(note('x'), body='提交计划', day='2026-04-06'),
+                dict(note('z'), body='Submit report.', day='2026-04-07')]
+        self.save(rows)
+        self.clock.return_value = stamp(9)
+        rows.append(dict(note(), body="Didn't submit report."))
+        self.save(rows)
+        for known, valid, expected in [(8, 8, 'z'), (9, 7, 'z'), (9, 8, 'n')]:
+            session = self.session(knownAt=stamp(known), validOn=f'2026-04-{valid:02d}')
+            self.assertEqual([r['id'] for r in session.lookup(query)], ['x', expected])
+        self.assertEqual([r['id'] for r in self.session().lookup(query)], ['x', 'n'])
+        self.clock.return_value = stamp(10)
+        self.save(rows + [dict(note('latest'), body='Submit report.', day='2026-04-09')])
+        self.assertEqual([r['id'] for r in self.session().lookup(query)], ['x', 'latest'])
+
+    def test_fill_denial_requires_an_explicit_matching_clause(self):
+        for query, positive, texts in [
+            ('upload attachment', '上传附件', ['未上传报告。上传附件吗？', '如果未上传附件', '请勿上传附件',
+                                            '未上传附件？', '未上传。附件', '未上传\n附件', '未附件上传',
+                                            '未上传附件A1', '未上传附件。[excluded]', '未upload attachment']),
+            ('提交报告', 'Submit report', ['Do not submit report', 'Never submit report', 'Did not submit report?',
+                                        'Did not submit the report', 'Did not submit. Report', 'Did not\nsubmit report',
+                                        'Did not submission report', 'Did not submitting report', 'Did not 提交报告',
+                                        'Did not submitted report', 'Never submitted report']),
+            ('投标报告', 'Bid submission report', ['Did not bid submission report']),
+        ]:
+            for text in texts:
+                with self.subTest(text=text):
+                    rows = [dict(note('yes'), body=positive, day='2026-04-07'), dict(note(), body=text)]
+                    self.assertEqual(lexicon.fill(query, {}, rows), 'yes')
+
     def test_fill_preserves_previous_lexical_and_alias_evidence(self):
         quote = '附件简称 ATX。'
         self.save([dict(note('x'), body='upload preview'), dict(note(), body='上传附件。'),
