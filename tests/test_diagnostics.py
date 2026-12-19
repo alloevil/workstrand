@@ -266,6 +266,34 @@ class Diagnostics(unittest.TestCase):
             cfg=json.loads((Path(tmp)/'config.json').read_text(encoding='utf8'))
             self.assertEqual(set(cfg),{'MODEL_URL','MODEL_NAME'})
 
+    def test_sag_journal_settings_keep_sources_separate(self):
+        import runpy,sys
+        from unittest.mock import MagicMock
+        fake=MagicMock()
+        def variable(value):
+            v=MagicMock()
+            v.get.return_value=value
+            return v
+        fake.BooleanVar.side_effect=fake.StringVar.side_effect=variable
+        with patch.dict(sys.modules,{'tkinter':fake}),patch.object(Path,'exists',return_value=False):
+            ui=runpy.run_path('configure.py')
+        fields=ui['values']
+        self.assertFalse(ui['journal'].get())
+        self.assertEqual(ui['settings']()['SAG_JOURNAL'],'0')
+        fields['SEARCH_MODE'].get.return_value='sag-text'
+        with self.assertRaises(ValueError):
+            ui['settings']()
+        ui['journal'].get.return_value=True
+        ui['refresh_source']()
+        self.assertEqual(ui['settings']()['SAG_JOURNAL'],'1')
+        ui['root_entry'].configure.assert_called_with(state='disabled')
+        with TemporaryDirectory() as tmp:
+            fields['SAG_ROOT'].get.return_value=tmp
+            ui['journal'].get.return_value=False
+            ui['refresh_source']()
+            ui['root_entry'].configure.assert_called_with(state='normal')
+            self.assertEqual(ui['settings']()['SAG_ROOT'],tmp)
+
     def test_replacement_edges(self):
         """A replacement chain needs reciprocal source quotes and must terminate without a cycle."""
         from backend.facts import decision_links

@@ -529,7 +529,7 @@ function workspace(w:Host){
     let result:any
     if(w.here){
      result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:w.language.output('answer'),use,semantic:semantic&&!past,sag:sag&&!restricted,
-       sagContext:!restricted&&share&&use&&sag,validOn,knownAt:known?new Date(known).toISOString():'',previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
+       sagMode:w.config.mode,sagJournal:!!w.config.sagJournal,sagContext:!restricted&&share&&use&&sag,validOn,knownAt:known?new Date(known).toISOString():'',previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
     }else{
      const candidates=rows.filter(x=>(p==='*'||x.p===p)&&(!start||x.day>=start)&&(!end||x.day<=end))
      const matches=candidates.map(x=>{
@@ -544,7 +544,7 @@ function workspace(w:Host){
      update([...thread,{...result,q:text,scope,role}].slice(-20));type('')
     }
    }catch{fail(t('请求失败，检查本地服务或刷新后重试。','Check the local service or refresh and retry.'))}
-   finally{wait(false);allow(false)}
+   finally{wait(false);allow(false);if(w.config.sagJournal)setSag(false)}
   }
   useEffect(()=>{alive.current=true;if(w.args.send)ask();return ()=>{alive.current=false}},[])
   return <><Header title={t('Agent 助手','Agent')} hint={t('限定查询范围，逐项检查引用。助手只能读取，不会替你确认决策。','Choose a scope and verify quotes. Read-only tools cannot approve decisions.')}><button className="line" disabled={!thread.length||busy} onClick={()=>update([])}>{t('清空对话','Clear session')}</button></Header>
@@ -564,7 +564,9 @@ function workspace(w:Host){
   <button className="primary" onClick={ask} disabled={busy}>{busy?t('检索中…','Working…'):use?t('开始分析','Analyze'):t('检索原文','Search')} ↑</button></div>
   {use&&!past&&<p className="sub">{t('将发送问题、同范围最近四次提问和匹配记录片段。仅对检索样本分析，完整周期报告请用工作台。','Sends your question, last four same-scope questions and matched snippets. Use the work log for full period reports.')}</p>}
   {use&&past&&<p className="sub">{t('仅发送问题及历史范围内的片段。','Sends the question and historical excerpts only.')}</p>}
-  {restricted&&w.config.mode?.startsWith('sag-')&&<p className="sub">{t('已限定项目或日期，独立 SAG 目录检索已禁用。','SAG is unavailable with a project or date filter.')}</p>}
+  {!restricted&&w.config.sagJournal&&<p className="sub">{t('勾选 SAG 后，本次问题和所有项目当前可见的日志原文、项目名及日期将交给 SAG。Workstrand 会在查询后清理临时目录。','For this search, SAG receives your question and currently visible journal text, project names and dates across all projects. Workstrand removes its temporary folder afterwards.')}
+   {w.config.mode==='sag-deep'&&t(' 深度模式还可能调用 SAG 配置的服务。',' Deep mode may also use services configured by SAG.')}</p>}
+  {restricted&&w.config.mode?.startsWith('sag-')&&<p className="sub">{t('已限定项目或日期，SAG 检索已禁用。','SAG is unavailable with a project or date filter.')}</p>}
   {sag&&!restricted&&<div className="sub">{use?<label><input type="checkbox" checked={share} onChange={e=>allow(e.target.checked)}/> {t('仅本次允许模型读取 SAG 结果的前 1500 个字符','Share the first 1,500 characters of SAG results with the model once')}</label>:t('SAG 结果单列。','SAG results appear separately.')}</div>}
   {semantic&&!past&&<p className="sub">{t('将向配置的向量服务发送问题及范围内未缓存的记录片段。','Sends your query and uncached excerpts in scope to the embedding service.')}</p>}
   {error&&<p role="alert">{error}</p>}</div>

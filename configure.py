@@ -21,6 +21,8 @@ labels = {
     "密钥（仅本次）": "Key (session only)",
     "检索方式": "Search mode",
     "SAG 索引目录": "SAG index folder",
+    "用 SAG 检索工作台日志": "Search Workstrand journals with SAG",
+    "日志来源仅在 SAG 模式生效。每次提问需手动选择 SAG，问题和所有项目当前可见的日志原文会交给 SAG。sag-deep 还可能调用其他服务。": "Journal search only applies in SAG modes. Select SAG for each question to share the question and all currently visible journal text across projects with SAG. sag-deep may also use a separate service.",
     "SAG JS 入口（可选）": "SAG JS entry (optional)",
     "自动向上方服务提交新建和修改的工作记录，提取摘要和要点": "Send new and edited notes to this model for automatic extraction",
     "接口示例  https://内网主机/v1/chat/completions\nsqlite 仅查本机记录，sag-text 查原文，sag-deep 需预先配置决策服务。": "Example  https://intranet-host/v1/chat/completions\nsqlite uses local notes. sag-text matches text. sag-deep requires a decision service.",
@@ -50,10 +52,29 @@ frame.columnconfigure(1,weight=1)
 ttk.Label(frame,text=tr("启动工作台"),font=("Microsoft YaHei UI",15,"bold")).grid(row=0,columnspan=2,sticky="w")
 ttk.Label(frame,text=tr("直接启动即可保存和查阅记录。模型和 SAG 可稍后配置。")).grid(row=1,columnspan=2,sticky="w",pady=9)
 values={}
+journal=tk.BooleanVar(value=str(cfg.get('SAG_JOURNAL'))=='1')
+def refresh_source(event=None):
+    local=values['SEARCH_MODE'].get()=='sqlite'
+    journal_button.configure(state='disabled' if local else 'normal')
+    root_entry.configure(state='disabled' if local or journal.get() else 'normal')
+
 for n,(key,title) in enumerate([("MODEL_URL",tr("内网接口完整地址")),("MODEL_NAME",tr("模型名称")),("MODEL_KEY",tr("密钥（仅本次）")),("SEARCH_MODE",tr("检索方式")),("SAG_ROOT",tr("SAG 索引目录")),("SAG_JS",tr("SAG JS 入口（可选）"))],2):
-    ttk.Label(frame,text=title).grid(row=n,column=0,sticky="w",padx=(0,12),pady=7)
+    ttk.Label(frame,text=title).grid(row=n,column=0,sticky="nw" if key=='SAG_ROOT' else "w",padx=(0,12),pady=7)
     var=values[key]=tk.StringVar(value=cfg.get(key,"") if key!="MODEL_KEY" else "")
+    if key=='SAG_ROOT':
+        source=ttk.Frame(frame)
+        source.grid(row=n,column=1,sticky='ew',pady=5)
+        source.columnconfigure(0,weight=1)
+        root_entry=ttk.Entry(source,textvariable=var)
+        root_entry.grid(row=0,column=0,sticky='ew')
+        journal_button=ttk.Checkbutton(source,text=tr("用 SAG 检索工作台日志"),variable=journal,command=refresh_source)
+        journal_button.grid(row=1,column=0,sticky='w',pady=5)
+        ttk.Label(source,wraplength=410,text=tr("日志来源仅在 SAG 模式生效。每次提问需手动选择 SAG，问题和所有项目当前可见的日志原文会交给 SAG。sag-deep 还可能调用其他服务。")).grid(row=2,column=0,sticky='w')
+        refresh_source()
+        continue
     field=ttk.Combobox(frame,values=["sqlite","sag-text","sag-fast","sag-deep"],state="readonly",textvariable=var) if key=="SEARCH_MODE" else ttk.Entry(frame,textvariable=var,show="*" if key=="MODEL_KEY" else "")
+    if key=='SEARCH_MODE':
+        field.bind('<<ComboboxSelected>>',refresh_source)
     field.grid(row=n,column=1,sticky="ew")
 auto=tk.BooleanVar(value=bool(cfg.get("AUTO_EXTRACT",False)))
 ttk.Checkbutton(frame,text=tr("自动向上方服务提交新建和修改的工作记录，提取摘要和要点"),variable=auto).grid(row=8,columnspan=2,sticky="w",pady=10)
@@ -67,13 +88,15 @@ values['HERMES_PYTHON']=tk.StringVar(value=os.getenv('HERMES_PYTHON') or cfg.get
 ttk.Entry(frame,textvariable=values['HERMES_PYTHON']).grid(row=13,column=1,sticky='ew')
 def settings():
     data={k:v.get().strip() for k,v in values.items()}
+    data['SAG_JOURNAL']='1' if journal.get() else '0'
+    if (data['SEARCH_MODE']!='sqlite' and not journal.get()
+            and (not data['SAG_ROOT'] or not Path(data['SAG_ROOT']).is_dir())):
+        raise ValueError(tr("请选择有效的 SAG 索引目录"))
     url=data['MODEL_URL']
     if url and (urlsplit(url).scheme not in ('http','https') or not urlsplit(url).hostname):
         raise ValueError(tr("请填写有效的 HTTP 或 HTTPS 地址"))
     if (url or data['MODEL_NAME'] or auto.get() or workflow.get() or data['MODEL_KEY']) and not (url and data['MODEL_NAME']):
         raise ValueError(tr("请同时填写模型地址和名称"))
-    if data['SEARCH_MODE']!='sqlite' and not Path(data['SAG_ROOT'] or '_not_set_').is_dir():
-        raise ValueError(tr("请选择有效的 SAG 索引目录"))
     data['AUTO_EXTRACT']=auto.get()
     data['AUTO_WIKI']=workflow.get()
     data['WIKI_LANG']='en' if english else 'zh'
