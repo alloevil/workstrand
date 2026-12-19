@@ -5,6 +5,41 @@ from tests.coverage_map import has_assertion, validate_browser, entries, mapping
 
 
 class GuardChecks(unittest.TestCase):
+    def test_loopback_launch_without_name_lookup(self):
+        """A disposable HTTP fixture must bind a local OS-assigned port without DNS."""
+        import tempfile
+        from pathlib import Path
+        from tests.test_service import launch
+
+        prelude = """
+import socket, sys
+def unexpected_lookup(*args, **kwargs):
+    raise AssertionError('Loopback fixture attempted a name lookup')
+socket.getfqdn = unexpected_lookup
+def check_bind(event, args):
+    if event == 'socket.bind' and args[1] != ('127.0.0.1', 0):
+        raise AssertionError('Expected ephemeral loopback bind')
+sys.addaudithook(check_bind)
+"""
+        fixture = """
+import http.server, json
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps([self.path, self.server.socket.getsockname(), HOST]).encode())
+http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler).serve_forever()
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root/'portable.py').write_text(fixture, encoding='utf-8')
+            with launch(root, prelude) as call:
+                route, (address, port), host = call('/probe')
+            self.assertEqual(route, '/probe')
+            self.assertEqual(address, '127.0.0.1')
+            self.assertGreater(port, 0)
+            self.assertEqual(host, f'127.0.0.1:{port}')
+
     def test_portable_runtime_imports_in_isolation(self):
         """Catch missing runtime modules without fetching the Windows interpreter."""
         import subprocess
