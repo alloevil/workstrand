@@ -376,19 +376,47 @@ def _pair(text):
     return keys
 
 
+def _denies_pair(clause, target):
+    """Only a complete, same-order denial can take a positive lead's slot."""
+    if target[0][0] != 'action' or len(clause) > 80:
+        return False
+    text = normal(clause)
+    denial = _DENIAL_PREFIX.match(text)
+    if not denial or denial['past']:
+        return False
+    pair = text[denial.end():].strip()
+    if _pair(pair) != target or not _primary._whole(clause, target):
+        return False
+    if not denial['english']:
+        return bool(re.fullmatch(r'[\u3400-\u9fff \t]+', pair))
+    # Action groups also contain nouns. Require an independently registered
+    # participle of the entire action, including any trailing words.
+    if not re.fullmatch(r'[a-z]+(?:[ \t]+[a-z]+)+', pair):
+        return False
+    _, action = next(_primary._scan(pair, skip_links=False))
+    verb, *tail = action
+    stems = (verb, verb.removesuffix('e'), verb + verb[-1])
+    return any((target[0], (stem + 'ing', *tail)) in _primary.explicit for stem in stems)
+
+
 def fill(query, existing, rows):
     """At most one whole-clause lead behind partial lexical matches."""
     target = _pair(query)
     if not target or _primary.candidates(query, existing):
         return None
-    best = None
+    best = denial = None
     for row in rows:
         if '[excluded]' in row['title'] or '[excluded]' in row['body']:
             continue
         # Use the same field as verbatim review. Keep questions and commas intact.
         field = row['body'].strip() or row['title']
-        if any(_pair(clause.strip()) == target for clause in re.split(r'[。;；]|\.(?=\s|$)', field)):
-            rank = row['day'], row['id']
-            if best is None or rank > best:
+        rank = row['day'], row['id']
+        for clause in re.split(r'[。;；]|\.(?=\s|$)', field):
+            clause = clause.strip()
+            if (best is None or rank > best) and _pair(clause) == target:
                 best = rank
+            elif (denial is None or rank > denial) and _denies_pair(clause, target):
+                denial = rank
+    if best and denial and denial[0] >= best[0]:
+        return denial[-1]
     return best and best[-1]
