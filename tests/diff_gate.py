@@ -258,7 +258,7 @@ def draft_assistance(browser, app, collect):
           candidates:[{id,p:'改正',day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',sourceVersion:1}],
           records:[{id,day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',p:'改正'}]})
         if(payload.ids&&memoryCalls.length===3)return Promise.resolve(null)
-        return Promise.resolve({...activeThread[0],historical:!!payload.validOn,
+        return Promise.resolve({...activeThread[0],historical:!!payload.validOn,sagCleanupUnconfirmed:payload.sagIndex,
           candidates:[],
           snapshotText:payload.validOn?{[id]:{title:'快照原文',body:'当时材料的最后一步'}}:undefined,
           records:[{id:data.find(x=>x.p==='改正').id,day:'2025-04-06',title:'快照原文',body:'当时材料',p:'改正'}]})
@@ -273,6 +273,7 @@ def draft_assistance(browser, app, collect):
     query.get_by_text('开始分析').click()
     expect(share).not_to_be_checked()
     assert p.evaluate('memoryCalls[0].sagContext && memoryCalls[0].semantic')
+    assert p.evaluate('memoryCalls[0].sagIndex===false')
     expect(p.get_by_text('缺少版本的候选正文',exact=True)).to_be_visible()
     thread_before_missing_revision_click=p.evaluate('activeThread.length')
     calls_before_missing_revision_click=p.evaluate('memoryCalls.length')
@@ -351,16 +352,20 @@ def draft_assistance(browser, app, collect):
     p.evaluate("()=>{runtimeState.sagJournal=true;runtimeState.sagMirror='ready';runtimeState.mode='sag-deep';goDesk(3,{use:true})}")
     expect(query).to_contain_text('本机明文副本')
     expect(query).to_contain_text('所有项目当前可见的日志原文')
+    expect(query).to_contain_text('桌面端共享的知识库')
+    expect(query).to_contain_text('清理失败可能留下数据')
     expect(query).to_contain_text('深度模式')
     journal=query.get_by_label('SAG',exact=True)
     journal.check()
     query.get_by_text('开始分析').click()
     expect(journal).not_to_be_checked()
     sent=p.evaluate('memoryCalls.at(-1)')
-    assert sent['sag'] and sent['sagJournal'] and sent['sagMode']=='sag-deep' and not sent['sagContext']
+    assert sent['sag'] and sent['sagJournal'] and sent['sagIndex'] and sent['sagMode']=='sag-deep' and not sent['sagContext']
+    expect(p.get_by_role('alert').filter(has_text='未能确认临时日志索引已移除')).to_be_visible()
     query.get_by_text('开始分析').click()
     p.wait_for_function('memoryCalls.length===7')
     assert not p.evaluate('memoryCalls.at(-1).sag')
+    assert p.evaluate('memoryCalls.at(-1).sagIndex===false')
     p.evaluate("""()=>{
       const send=call
       window.wikiRefresh=[]

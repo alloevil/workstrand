@@ -452,17 +452,29 @@ def worker(stop=None):
             if changed.rowcount and status=='ok':
                 WIKI.set()
 
-def sag(q, *, content=False, session=None):
+def sag(q, *, content=False, session=None, index=False):
     if str(opt('SAG_JOURNAL')) != '1':
         return _run_sag(q, content, ROOT)
     if session is None:
         raise ValueError('Journal session required')
-    with JOURNAL.files(session) as root:
-        # The isolated folder will disappear. Return readable matches only.
-        return _run_sag(q, True, root) if root else ''
+    if index is not True or not journal_search() or not q.strip():
+        raise ValueError('Journal indexing consent required')
+    temporary = journal_sync.Index(_sag_command)
+    try:
+        with JOURNAL.files(session, temporary) as root:
+            if not root:
+                return ''
+            with temporary.registered():
+                JOURNAL.check(session)
+                # The isolated folder will disappear. Return readable matches only.
+                return _run_sag(q, True, temporary.root, temporary)
+    finally:
+        # A second failure while closing the local folder must not hide this warning.
+        if temporary.cleanup_unconfirmed:
+            raise journal_sync.CleanupError() from None
 
 
-def _run_sag(q, content, root):
+def _sag_command():
     exe=shutil.which('sag') or shutil.which('sag.exe')
     if not exe:
         raise FileNotFoundError()
@@ -472,7 +484,15 @@ def _run_sag(q, content, root):
         target=opt('SAG_JS')
         if not target or not Path(target).is_file():
             raise ValueError('SAG_JS')
-        args=[shutil.which('node') or 'node',target]
+        node=shutil.which('node')
+        if not node or node.lower().endswith(('.cmd','.bat')):
+            raise ValueError('Expected a native Node executable')
+        args=[node,str(Path(target).resolve())]
+    return args
+
+
+def _run_sag(q, content, root, temporary=None):
+    args=[]
     if MODE=='sag-text':
         args+=['-F','-i','-c']
     elif MODE=='sag-fast':
@@ -480,15 +500,12 @@ def _run_sag(q, content, root):
     if content and '-c' not in args:
         args+=['-c']
     args+=['-m','5','--',q,str(root)]
-    # A journal search receives the chosen texts, not the server's model
-    # credentials, independent directory or other unrelated environment values.
-    options={}
-    if journal_search():
-        names=('PATH','SYSTEMROOT','WINDIR','PATHEXT','HOME','USERPROFILE','APPDATA','LOCALAPPDATA',
-               'LANG','LC_ALL','TMP','TEMP','TMPDIR','NODE_EXTRA_CA_CERTS','SSL_CERT_FILE')
-        options['env']={k:os.environ[k] for k in names if k in os.environ}
-    r=subprocess.run(args,capture_output=True,encoding='utf8',errors='replace',timeout=75,cwd=root,**options)
-    if r.returncode not in (0,1) or (r.returncode==1 and r.stderr and r.stderr.strip()):
+    if temporary is not None:
+        r=temporary.run(args)
+    else:
+        r=subprocess.run(_sag_command()+args,capture_output=True,encoding='utf8',errors='replace',timeout=75,cwd=root)
+    if r.returncode not in (0,1) or (r.returncode==1 and
+            (r.stderr and r.stderr.strip() or temporary is not None and r.stdout.strip())):
         raise RuntimeError()
     return r.stdout[:12000] or ('' if content else '未找到匹配结果')
 
@@ -501,12 +518,14 @@ def respond(d):
         try:
             if str(opt('SAG_JOURNAL')) == '1':
                 session = work_memory.EvidenceSession(SELF, work_memory.Scope.parse(d), d.get('rev'))
-                text = sag(q, session=session)
+                text = sag(q, session=session, index=d.get('sagIndex'))
                 if not text.strip():
                     return dict(evidence=intel.sag_no_matches(d))
             else:
                 text = sag(q)
             out['evidence']='SAG · '+text
+        except journal_sync.CleanupError:
+            out.update(error=intel.sag_cleanup_warning(d), sagCleanupUnconfirmed=True)
         except Exception:
             out['error']='SAG unavailable' if d.get('lang')=='en' else 'SAG 暂不可用'
     if d.get('use'):
@@ -516,6 +535,8 @@ def respond(d):
         out['reply']='\n'.join(o['text']+' '+', '.join('#'+r['id'] for r in o['refs']) for o in result['items'])
         if not out['reply']:
             out['error']='No verified answer' if d.get('lang')=='en' else '未生成带有效引文的回答'
+        if result.get('sagCleanupUnconfirmed'):
+            out.update(error=intel.sag_cleanup_warning(d), sagCleanupUnconfirmed=True)
     return out
 
 def dispatch(path,d,*,http=False):
@@ -555,6 +576,9 @@ def dispatch(path,d,*,http=False):
         if (journal_search() and pinned or 'sagJournal' in d or 'sagMode' in d):
             if d.get('sagJournal') is not journal_search() or d.get('sagMode')!=MODE:
                 raise ValueError('SAG source changed. Refresh before searching.')
+        if journal_search() and intel.sag_allowed(d):
+            if d.get('sagIndex') is not True or http and type(d.get('rev')) is not int:
+                raise ValueError('Journal indexing requires consent and a current revision')
     if path=='/ask':
         return respond(d)
     if path=='/reports':

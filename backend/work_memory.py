@@ -143,7 +143,7 @@ def review_preview(s, draft, preview):
 
 def validate_request(d, *, require_rev):
     """Use the same wire contract on both local HTTP transports, before any retrieval."""
-    flags = {'use', 'semantic', 'sag', 'sagContext', 'sagJournal'}
+    flags = {'use', 'semantic', 'sag', 'sagContext', 'sagJournal', 'sagIndex'}
     fields = {'q', 'role', 'lang', 'project', 'ids', 'start', 'end', 'validOn', 'knownAt',
               'previous', 'rev', 'sagMode'} | flags
     # Legacy standard-server callers also send day and txt. Neither is evidence.
@@ -452,6 +452,7 @@ class EvidenceSession:
         self.audit = []
         self.lock = threading.Lock()
         self.external = None
+        self.sag_cleanup_unconfirmed = False
         self.notes = {row['id']:row for row in self.rows}
         self.readable = [r for r in self.rows if not (r.get('wiki') and 'derivedRefs' in r)]
         self.visible = {row['id']:self.allowed[row['id']] for row in self.readable}

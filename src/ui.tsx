@@ -21,7 +21,7 @@ type Note={id:string,day:string,time:string,title:string,p:string,body:string,wi
 type Fact={k:string,v:string,done?:boolean}
 type Claim={conflict?:number,variants?:Claim[],text:string,refs:{id:string,quote:string}[]}
 type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number}
-type Result={delivery?:string,candidates?:Candidate[],revision:number,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
+type Result={delivery?:string,candidates?:Candidate[],revision:number,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,sagCleanupUnconfirmed?:boolean,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
 type Person={name:string,key:string,label:string,person:string,stale:boolean}
 type Host={rows:Note[],word:(zh:string,en:string)=>string,extract:(x:Note)=>{originals:string[],identities:Person[],items:Fact[],people:string[],organizations:string[]},decisionStatus:(x:Note,q:string)=>string,decisionLabel:(v:string)=>string,thread:Result[],[key:string]:any}
 const dateOf=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
@@ -502,6 +502,7 @@ function workspace(w:Host){
   const [p,setP]=useState(w.args.project??'*'),[start,from]=useState(w.args.start||''),[end,to]=useState(w.args.end||'')
   const [role,select]=useState<string>(w.args.role||w.config.agentRole||'research'),[q,type]=useState(w.args.q||''),[use,ai]=useState(!!(w.args.use??w.config.agentUse)&&w.model),[semantic,embed]=useState(false)
   const [sag,setSag]=useState(false),[share,allow]=useState(false)
+  useEffect(()=>{setSag(false);allow(false)},[w.config.sagJournal,w.config.mode])
   const [validOn,valid]=useState(''),[known,asOf]=useState('')
   const past=!!validOn||!!known
   const [catalog,replaceCatalog]=useState<{key:string,projects:string[]}>()
@@ -527,6 +528,7 @@ function workspace(w:Host){
   const update=(turns:Result[])=>{change(turns);w.rememberThread(turns)}
   async function ask(){
    const text=q.trim()||roles[role][1]
+   const sagIndex=!!w.config.sagJournal&&sag&&!restricted
    if(busy)return
    if(start&&end&&start>end){fail(t('检查日期范围','Check date range'));return}
    wait(true);fail('')
@@ -534,7 +536,8 @@ function workspace(w:Host){
     let result:any
     if(w.here){
      result=await w.call('agent',{q:text,role,project:p==='*'?null:p,start,end,rev:w.rev,lang:w.language.output('answer'),use,semantic:semantic&&!past,sag:sag&&!restricted,
-       sagMode:w.config.mode,sagJournal:!!w.config.sagJournal,sagContext:!restricted&&share&&use&&sag,validOn,knownAt:known?new Date(known).toISOString():'',previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
+       sagMode:w.config.mode,sagJournal:!!w.config.sagJournal,sagIndex,sagContext:!restricted&&share&&use&&sag,validOn,knownAt:known?new Date(known).toISOString():'',previous:thread.filter(y=>y.scope===scope).slice(-4).map(y=>y.q)})
+     if(!result)throw new Error('stale revision')
     }else{
      const candidates=rows.filter(x=>(p==='*'||x.p===p)&&(!start||x.day>=start)&&(!end||x.day<=end))
      const matches=candidates.map(x=>{
@@ -548,7 +551,7 @@ function workspace(w:Host){
     if(alive.current){
      update([...thread,{...result,q:text,scope,role}].slice(-20));type('')
     }
-   }catch{fail(t('请求失败，检查本地服务或刷新后重试。','Check the local service or refresh and retry.'))}
+   }catch{fail(sagIndex?t('请求失败，请检查 SAG 知识库是否留有临时日志索引。','Request failed. Check the SAG knowledge base for a remaining temporary journal index.'):t('请求失败，检查本地服务或刷新后重试。','Check the local service or refresh and retry.'))}
    finally{wait(false);allow(false);if(w.config.sagJournal)setSag(false)}
   }
   async function confirmCandidate(r:Result,candidate:Candidate){
@@ -581,7 +584,7 @@ function workspace(w:Host){
   <button className="primary" onClick={ask} disabled={busy}>{busy?t('检索中…','Working…'):use?t('开始分析','Analyze'):t('检索原文','Search')} ↑</button></div>
   {use&&!past&&<p className="sub">{t('将发送问题、同范围最近四次提问和匹配记录片段。仅对检索样本分析，完整周期报告请用工作台。','Sends your question, last four same-scope questions and matched snippets. Use the work log for full period reports.')}</p>}
   {use&&past&&<p className="sub">{t('仅发送问题及历史范围内的片段。','Sends the question and historical excerpts only.')}</p>}
-  {!restricted&&w.config.sagJournal&&<p className="sub">{t('勾选 SAG 后，本次问题和所有项目当前可见的日志原文、项目名及日期将交给 SAG。Workstrand 会在查询后清理临时目录。','For this search, SAG receives your question and currently visible journal text, project names and dates across all projects. Workstrand removes its temporary folder afterwards.')}
+  {!restricted&&w.config.sagJournal&&<p className="sub">{t('勾选 SAG 后，本次问题将交给 SAG。所有项目当前可见的日志原文、项目名及日期会临时加入 SAG 桌面端共享的知识库。查询后会尝试移除索引并清理临时目录，中断或清理失败可能留下数据。','Selecting SAG sends this question to SAG and temporarily indexes visible journal text, project names and dates across all projects in the knowledge base shared with SAG Desktop. Workstrand tries to remove the index and temporary folder after this search. Interruptions or cleanup failures may leave data behind.')}
    {['ready','pending','error'].includes(w.config.sagMirror)&&t(' 已启用本机明文副本，关闭设置并重启后清除。',' Local plain-text copies are enabled. Turn off the setting and restart to remove them.')}
    {w.config.mode==='sag-deep'&&t(' 深度模式还可能调用 SAG 配置的服务。',' Deep mode may also use services configured by SAG.')}</p>}
   {restricted&&w.config.mode?.startsWith('sag-')&&<p className="sub">{t('已限定项目或日期，SAG 检索已禁用。','SAG is unavailable with a project or date filter.')}</p>}
@@ -590,6 +593,7 @@ function workspace(w:Host){
   {error&&<p role="alert">{error}</p>}</div>
   <div aria-live="polite">{thread.filter(r=>r.scope===scope).reverse().map((r,j)=><div key={thread.length-j} className="card"><small>{roles[r.role][0]} · {r.runtime}</small><h2>{r.q}</h2>
   <div className="bar">{r.steps.map((s,i)=><span className="origin" key={i}>{i+1} · {s.tool} · {s.count}</span>)}</div>
+  {r.sagCleanupUnconfirmed&&<p role="alert">{t('未能确认临时日志索引已移除，请检查 SAG 知识库。','Could not confirm removal of the temporary journal index. Check the SAG knowledge base.')}</p>}
   {r.fallback&&r.items.length>0&&<p>{t('复核未完成，仅保留程序已核验的结论。','Review incomplete. Only independently verified claims remain.')}</p>}
   {r.delivery==='insufficient'&&<p>{t('已查阅的原文不足以回答。','The records read do not establish an answer.')}</p>}
   {r.delivery==='unread'&&<p>{t('未能读取相关证据，请核对检索范围。','No supporting records were read. Check the search scope.')}</p>}
