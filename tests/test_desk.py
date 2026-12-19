@@ -1791,7 +1791,7 @@ class WorkMemory(unittest.TestCase):
             self.assertEqual(wait_result()['failed'],0)
             self.assertEqual(queue.call_args.args[2][0]['knowledge']['summary'],'复测')
 
-    def test_shared_sag_guides_local_lookup_without_forwarding_hints(self):
+    def test_shared_sag_hint_hit_remains_an_unbound_candidate(self):
         # The scripted reader models term extraction, not model accuracy.
         s.cfg.update(EMBED_URL='test://offline', EMBED_NAME='fixture')
         for rev, (question, hint, original) in enumerate([
@@ -1818,12 +1818,284 @@ class WorkMemory(unittest.TestCase):
                     patch('backend.memory_engine.embed',side_effect=RuntimeError()) as embed:
                 result=s.dispatch('/agent',dict(self.ask,q=question,rev=rev+1,project=None,
                                                  sag=True,sagContext=True,semantic=True))
-            self.assertEqual(result['items'],[claim])
+            self.assertEqual(result['items'],[])
+            self.assertEqual(result['delivery'],'candidates')
+            self.assertEqual(result['revision'],rev+1)
+            self.assertEqual(result['rejections'].get('object_binding'),1)
+            self.assertIn('a',{row['id'] for row in result['records']})
+            self.assertEqual(result['candidates'],[dict(
+                id='a',p='星桥',day='2025-04-01',title=original,body='',sourceVersion=1)])
+            self.assertEqual(set(result['candidates'][0]),
+                             {'id','p','day','title','body','sourceVersion'})
+            self.assertNotIn('external:sag',{row['id'] for row in result['candidates']})
+            guided = [call for call in result['audit'] if call['tool']=='memory.search'][0]
+            self.assertEqual(guided.get('queryOrigin'),'external_hint')
+            self.assertEqual(guided.get('candidateSources'),['a'])
             embed.assert_not_called()
             self.assertEqual(self.chat.call_count,1)
             self.assertNotIn(external,str(self.chat.call_args_list))
             self.assertIn('SAG hints (local lookup only)',str(result['steps']))
             self.assertNotIn(hint,str(result['steps']+result['audit']))
+
+    def test_sag_abstention_surfaces_only_valid_reader_candidates(self):
+        first=dict(self.a,title='候选命中甲',body='离线虚构原文甲')
+        second=dict(self.b,title='候选命中乙',body='离线虚构原文乙')
+        s.update(dict(rows=[first,second],rev=0))
+        exposed=[]
+
+        def abstain_after_hit(server,instruction,payload,schemas,invoke):
+            found=invoke.__self__.respond('look_up',dict(query='候选命中'))['records']
+            exposed.extend(row['id'] for row in found)
+            self.assertEqual(set(exposed),{'a','b'})
+            return s.dump(dict(items=[],abstain=True))
+
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='候选命中'), \
+                patch('backend.runtime_agent.run_hermes',abstain_after_hit):
+            result=s.dispatch('/agent',dict(self.ask,q='未见表达',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(result['items'],[])
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertEqual([row['id'] for row in result['candidates']],exposed)
+        self.assertEqual({row['title'] for row in result['candidates']},
+                         {'候选命中甲','候选命中乙'})
+        self.assertNotIn('external:sag',{row['id'] for row in result['candidates']})
+        self.chat.assert_not_called()
+
+        def abstain_after_miss(server,instruction,payload,schemas,invoke):
+            self.assertFalse(invoke.__self__.respond(
+                'look_up',dict(query='完全不存在的离线词'))['records'])
+            return s.dump(dict(items=[],abstain=True))
+
+        self.chat.reset_mock()
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='无效提示'), \
+                patch('backend.runtime_agent.run_hermes',abstain_after_miss):
+            missed=s.dispatch('/agent',dict(self.ask,q='另一个未见表达',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(missed['items'],[])
+        self.assertEqual(missed['candidates'],[])
+        self.assertNotEqual(missed['delivery'],'candidates')
+        self.chat.assert_not_called()
+
+    def test_sag_malformed_answer_preserves_only_exposed_candidates(self):
+        candidate=dict(self.a,title='格式失败候选甲',body='离线虚构原文')
+        s.update(dict(rows=[candidate,self.b],rev=0))
+
+        def malformed_after_hit(server,instruction,payload,schemas,invoke):
+            found=invoke.__self__.respond('look_up',dict(query='格式失败候选甲'))['records']
+            self.assertEqual([row['id'] for row in found],['a'])
+            return 'not-json'
+
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='格式失败候选甲'), \
+                patch('backend.runtime_agent.run_hermes',malformed_after_hit):
+            result=s.dispatch('/agent',dict(self.ask,q='未见格式问题',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(result['items'],[])
+        self.assertEqual(result['candidates'],[dict(
+            id='a',p='星桥',day='2025-04-01',title='格式失败候选甲',
+            body='离线虚构原文',sourceVersion=1)])
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertEqual(result['failureStage'],'answer format')
+        self.assertTrue(result['fallback'])
+        self.assertNotIn('b',{row['id'] for row in result['records']})
+        self.chat.assert_not_called()
+
+        def malformed_after_miss(server,instruction,payload,schemas,invoke):
+            self.assertFalse(invoke.__self__.respond(
+                'look_up',dict(query='zzzxqvnohit'))['records'])
+            return 'not-json'
+
+        self.chat.reset_mock()
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='无效格式提示'), \
+                patch('backend.runtime_agent.run_hermes',malformed_after_miss):
+            missed=s.dispatch('/agent',dict(self.ask,q='另一个未见格式问题',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(missed['items'],[])
+        self.assertEqual(missed['candidates'],[])
+        self.assertNotEqual(missed['delivery'],'candidates')
+        self.assertEqual(missed['failureStage'],'answer format')
+        self.chat.assert_not_called()
+
+    def test_sag_original_lookup_never_authorizes_a_candidate(self):
+        from backend import tools
+        question = '星桥验收结果'
+        target = dict(self.a,title='星桥验收结果已记录',body='')
+        distractor = dict(self.b,title='海风灯塔复核已完成',body='')
+        s.update(dict(rows=[target,distractor],rev=0))
+        hint = '灯塔复核'
+
+        def run_case(claim_id, claim_text, lookup_hint):
+            claim = dict(text=claim_text,refs=[dict(id=claim_id,quote=claim_text)])
+            def scripted(server, instruction, payload, schemas, invoke):
+                self.assertIn('remains a candidate',instruction)
+                reader=invoke.__self__
+                self.assertEqual(reader.respond('look_up',dict(query=lookup_hint))['records'][0]['id'],claim_id)
+                self.assertEqual(reader.respond(tools.ORIGINAL_LOOKUP,{})['records'][0]['id'],'a')
+                return s.dump(dict(items=[claim]))
+            self.reply(self.supported)
+            with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value=hint), \
+                    patch('backend.runtime_agent.run_hermes',scripted), \
+                    patch('backend.memory_engine.embed',side_effect=RuntimeError()) as embed:
+                result=s.dispatch('/agent',dict(self.ask,q=question,project=None,rev=1,
+                                                 sag=True,sagContext=True,semantic=True))
+            embed.assert_not_called()
+            return claim,result
+
+        wrong, rejected = run_case('b',distractor['title'],hint)
+        self.assertEqual(rejected['items'],[])
+        self.assertEqual(rejected['delivery'],'candidates')
+        self.assertEqual(rejected['rejections'].get('object_binding'),1)
+        self.assertIn('b',{row['id'] for row in rejected['records']})
+        self.assertEqual([x.get('confirmedSources') for x in rejected['audit']
+                          if x['tool']=='memory.original'],[['a']])
+
+        right, accepted = run_case('a',target['title'],'星桥验收')
+        self.assertEqual(accepted['items'],[])
+        self.assertEqual(accepted['delivery'],'candidates')
+        self.assertEqual(accepted['candidates'][0]['id'],'a')
+        self.assertEqual(accepted['rejections'].get('object_binding'),1)
+
+    def test_sag_original_only_and_tasks_only_sources_are_candidates(self):
+        from backend import tools
+        for rev, tool, quote in [
+            (0,tools.ORIGINAL_LOOKUP,self.a['title']),
+            (1,'tasks','待办：测试装配体'),
+        ]:
+            s.update(dict(rows=[self.a,self.b],rev=rev))
+            claim=dict(text=quote,refs=[dict(id='a',quote=quote)])
+            def scripted(server,instruction,payload,schemas,invoke,tool=tool):
+                response=invoke.__self__.respond(tool,{})
+                self.assertIn('a',{row['id'] for row in response['records']})
+                return s.dump(dict(items=[claim]))
+            self.reply(self.supported)
+            with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='untrusted hint'), \
+                    patch('backend.runtime_agent.run_hermes',scripted):
+                result=s.dispatch('/agent',dict(self.ask,q='远岚',project=None,rev=rev+1,
+                                                 sag=True,sagContext=True,semantic=True))
+            self.assertEqual(result['items'],[])
+            self.assertEqual(result['delivery'],'candidates')
+            self.assertEqual([row['id'] for row in result['candidates']],['a'])
+            self.assertEqual(result['revision'],rev+1)
+
+    def test_external_reader_context_sources_enter_the_candidate_gate(self):
+        from backend import tools,work_memory as wm
+        context=dict(self.a,id='c',title='相邻原文',body='',captureMode='raw')
+        s.update(dict(rows=[self.a,context],rev=0))
+        session=wm.EvidenceSession(s,wm.Scope.parse(dict(project='星桥')),1)
+        session.external=dict(id='external:sag',p='',day='',title='SAG',body='hint',
+                              closed=[],decisionStates={})
+        reader=tools.Reader(session,semantic=False)
+        response=reader.respond('tasks',{})
+        self.assertEqual({row['id'] for row in response['records']},{'a'})
+        self.assertEqual({row['id'] for row in response['contextRecords']},{'c'})
+        self.assertEqual(session.external_turn_sources,{'a','c'})
+        self.assertEqual(session.audit[0]['candidateSources'],['a','c'])
+
+    def test_sag_candidates_exclude_wiki_and_external_sources(self):
+        local=dict(self.a,title='候选词本地原文',body='')
+        wiki=dict(self.a,id='w',title='候选词 Wiki 摘要',body='',wiki=True)
+        s.update(dict(rows=[local,wiki,self.b],rev=0))
+        local_claim=dict(text=local['title'],refs=[dict(id='a',quote=local['title'])])
+        wiki_claim=dict(text=wiki['title'],refs=[dict(id='w',quote=wiki['title'])])
+        def scripted(server,instruction,payload,schemas,invoke):
+            found=invoke.__self__.respond('look_up',dict(query='候选词'))['records']
+            self.assertEqual({row['id'] for row in found},{'a','w'})
+            return s.dump(dict(items=[local_claim,wiki_claim]))
+        self.reply(self.supported)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='候选词'), \
+                patch('backend.runtime_agent.run_hermes',scripted):
+            result=s.dispatch('/agent',dict(self.ask,q='unseen',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual([row['id'] for row in result['candidates']],['a'])
+        self.assertNotIn('w',str(result['candidates']))
+        self.assertNotIn('external:sag',str(result['candidates']))
+
+    def test_sag_semantic_same_id_from_another_project_stays_a_candidate(self):
+        from backend import tools
+        question='unseen object phrasing'
+        target=dict(self.a,title='星桥真实对象',body='')
+        distractor=dict(self.b,title='海风灯塔复核已完成',body='')
+        s.update(dict(rows=[target,distractor],rev=0))
+        s.cfg.update(EMBED_URL='test://offline',EMBED_NAME='fixture',EMBED_INPUT_TYPE='true')
+        claim=dict(text=distractor['title'],refs=[dict(id='b',quote=distractor['title'])])
+        def vectors(texts,_opt,*,purpose='passage'):
+            if purpose=='query':
+                return [[1.0,0.0] for _ in texts]
+            return [[1.0,0.0] if distractor['title'] in text else [0.0,1.0] for text in texts]
+        def scripted(server,instruction,payload,schemas,invoke):
+            reader=invoke.__self__
+            self.assertEqual(reader.respond('look_up',dict(query='灯塔复核'))['records'][0]['id'],'b')
+            original=reader.respond(tools.ORIGINAL_LOOKUP,{})
+            self.assertEqual(original['records'][0]['id'],'b')
+            return s.dump(dict(items=[claim]))
+        self.reply(self.supported)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='灯塔复核'), \
+                patch('backend.runtime_agent.run_hermes',scripted), \
+                patch('backend.memory_engine.embed',side_effect=vectors):
+            result=s.dispatch('/agent',dict(self.ask,q=question,project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(result['items'],[])
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertEqual([row['id'] for row in result['candidates']],['b'])
+        original=[x for x in result['audit'] if x['tool']=='memory.original'][0]
+        self.assertIn('b',original['confirmedSources'])
+
+    def test_selected_candidate_is_preloaded_for_a_second_non_sag_review(self):
+        question='lighthouse'
+        original='灯塔核对第七版草图'
+        s.update(dict(rows=[dict(self.a,title=original,body=''),self.b],rev=0))
+        claim=dict(text=original,refs=[dict(id='a',quote=original)])
+        def first(server,instruction,payload,schemas,invoke):
+            self.assertEqual(invoke.__self__.respond('look_up',dict(query='灯塔'))['records'][0]['id'],'a')
+            return s.dump(dict(items=[claim]))
+        self.reply(self.supported)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='灯塔'), \
+                patch('backend.runtime_agent.run_hermes',first):
+            candidate=s.dispatch('/agent',dict(self.ask,q=question,project=None,rev=1,
+                                                sag=True,sagContext=True,semantic=True))
+        self.assertEqual(candidate['delivery'],'candidates')
+        self.assertEqual(candidate['revision'],1)
+
+        def selected(server,instruction,payload,schemas,invoke):
+            self.assertEqual([row['id'] for row in payload['records']],['a'])
+            self.assertNotIn('external:sag',str(payload))
+            return s.dump(dict(items=[claim]))
+        self.reply(self.supported)
+        with patch.object(s,'sag') as sag,patch('backend.runtime_agent.run_hermes',selected):
+            answer=s.dispatch('/agent',dict(self.ask,q=question,project=None,ids=['a'],rev=1,
+                                             sag=True,sagContext=True,semantic=False))
+        sag.assert_not_called()
+        self.assertEqual(answer['items'],[claim])
+        self.assertEqual(answer['candidates'],[])
+        self.assertEqual(answer['revision'],1)
+        self.assertEqual(answer['steps'][0],dict(tool='Selected originals',count=1))
+        self.assertIn(dict(tool='SAG skipped (limited scope)',count=0),answer['steps'])
+
+        s.update(dict(rows=[dict(self.a,title=original,body=''),self.b],rev=1))
+        with patch.object(s,'sag') as sag,self.assertRaises(ValueError):
+            s.dispatch('/agent',dict(self.ask,q=question,project=None,ids=['a'],rev=1,
+                                     sag=False,sagContext=False,semantic=False))
+        sag.assert_not_called()
+
+    def test_open_record_does_not_bind_a_sag_guided_candidate(self):
+        hint = '灯塔复核'
+        distractor = dict(self.b,title='海风灯塔复核已完成',body='补充原文')
+        s.update(dict(rows=[self.a,distractor],rev=0))
+        claim = dict(text=distractor['title'],refs=[dict(id='b',quote=distractor['title'])])
+        def scripted(server, instruction, payload, schemas, invoke):
+            reader=invoke.__self__
+            self.assertEqual(reader.respond('look_up',dict(query=hint))['records'][0]['id'],'b')
+            self.assertEqual(reader.respond('open_record',dict(id='b'))['records'][0]['id'],'b')
+            return s.dump(dict(items=[claim]))
+        self.reply(self.supported)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value=hint), \
+                patch('backend.runtime_agent.run_hermes',scripted), \
+                patch('backend.memory_engine.embed',side_effect=AssertionError('must stay offline')):
+            result=s.dispatch('/agent',dict(self.ask,q='无关问题',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(result['items'],[])
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertEqual(result['rejections'].get('object_binding'),1)
+        self.assertIn('b',{row['id'] for row in result['records']})
 
     def test_sag_original_query_tool_is_dynamic_and_fail_closed(self):
         from backend import tools, work_memory as wm

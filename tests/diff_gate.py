@@ -251,7 +251,15 @@ def draft_assistance(browser, app, collect):
         if(path!=='agent')return send(path,payload)
         memoryCalls.push(payload)
         const id=data.find(x=>x.p==='改正').id
+        if(memoryCalls.length===1)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',
+          candidates:[{id,p:'改正',day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',sourceVersion:1}],
+          records:[{id,day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',p:'改正'}]})
+        if(memoryCalls.length===2)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:payload.rev,
+          candidates:[{id,p:'改正',day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',sourceVersion:1}],
+          records:[{id,day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',p:'改正'}]})
+        if(payload.ids&&memoryCalls.length===3)return Promise.resolve(null)
         return Promise.resolve({...activeThread[0],historical:!!payload.validOn,
+          candidates:[],
           snapshotText:payload.validOn?{[id]:{title:'快照原文',body:'当时材料的最后一步'}}:undefined,
           records:[{id:data.find(x=>x.p==='改正').id,day:'2025-04-06',title:'快照原文',body:'当时材料',p:'改正'}]})
       }
@@ -265,6 +273,36 @@ def draft_assistance(browser, app, collect):
     query.get_by_text('开始分析').click()
     expect(share).not_to_be_checked()
     assert p.evaluate('memoryCalls[0].sagContext && memoryCalls[0].semantic')
+    expect(p.get_by_text('缺少版本的候选正文',exact=True)).to_be_visible()
+    thread_before_missing_revision_click=p.evaluate('activeThread.length')
+    calls_before_missing_revision_click=p.evaluate('memoryCalls.length')
+    p.locator('.candidateRecords article').filter(has_text='缺少版本的候选正文').get_by_role(
+        'button',name='用此记录限定问题范围',exact=True).click()
+    expect(p.get_by_role('alert')).to_contain_text('记录版本已变化，请刷新后重试')
+    assert p.evaluate('memoryCalls.length')==calls_before_missing_revision_click
+    assert not p.evaluate('memoryCalls.some(x=>Array.isArray(x.ids))')
+    assert p.evaluate('activeThread.length')==thread_before_missing_revision_click
+    assert not p.evaluate('activeThread.at(-1).items.length')
+    query.get_by_text('开始分析').click()
+    p.wait_for_function('memoryCalls.length===2')
+    expect(p.get_by_text('候选原文正文',exact=True)).to_be_visible()
+    p.evaluate('rev++')
+    p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
+        'button',name='用此记录限定问题范围',exact=True).click()
+    p.wait_for_function('memoryCalls.length===3')
+    expect(p.get_by_role('alert')).to_contain_text('记录版本已变化，请刷新后重试')
+    confirmed=p.evaluate('memoryCalls[2]')
+    assert confirmed['q']==p.evaluate('memoryCalls[1].q') and confirmed['rev']==p.evaluate('memoryCalls[1].rev')
+    assert confirmed['rev']!=p.evaluate('rev')
+    assert confirmed['ids']==[p.evaluate("data.find(x=>x.p==='改正').id")]
+    assert confirmed['project']=='改正'
+    assert confirmed['sag'] is False and confirmed['sagContext'] is False and confirmed['semantic'] is False
+    assert 'sagText' not in confirmed
+    p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
+        'button',name='用此记录限定问题范围',exact=True).click()
+    p.wait_for_function('memoryCalls.length===4')
+    assert p.evaluate('memoryCalls[3].rev')==confirmed['rev']
+    p.evaluate('rev--')
     p.locator('.audit.proof button.cite').first.click()
     expect(p.locator('#modal')).to_be_visible()
     p.keyboard.press('Escape')
@@ -293,8 +331,8 @@ def draft_assistance(browser, app, collect):
     expect(tail).to_be_visible()
     expect(p.locator('#modal')).to_be_hidden()
     expect(p.get_by_text('另存为 Wiki',exact=True)).to_have_count(0)
-    assert p.evaluate('memoryCalls.length')==2
-    sent=p.evaluate('memoryCalls[1]')
+    assert p.evaluate('memoryCalls.length')==5
+    sent=p.evaluate('memoryCalls[4]')
     assert sent['project']=='旧项目名'
     assert sent['start']=='2025-04-01' and sent['end']=='2025-04-08'
     assert sent['validOn']=='2025-04-06' and sent['knownAt'].endswith('Z') and not sent['sagContext'] and not sent['semantic']
@@ -321,7 +359,7 @@ def draft_assistance(browser, app, collect):
     sent=p.evaluate('memoryCalls.at(-1)')
     assert sent['sag'] and sent['sagJournal'] and sent['sagMode']=='sag-deep' and not sent['sagContext']
     query.get_by_text('开始分析').click()
-    p.wait_for_function('memoryCalls.length===4')
+    p.wait_for_function('memoryCalls.length===7')
     assert not p.evaluate('memoryCalls.at(-1).sag')
     p.evaluate("""()=>{
       const send=call
