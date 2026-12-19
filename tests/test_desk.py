@@ -2241,6 +2241,39 @@ class WorkMemory(unittest.TestCase):
         self.assertEqual(missed['failureStage'],'answer format')
         self.chat.assert_not_called()
 
+    def test_sag_decision_proof_requires_selection_even_if_review_fails(self):
+        quote = '确定采用松木方案'
+        other = dict(self.b, title=quote, decisions=[dict(quote=quote, state='confirmed', version=1)])
+        s.update(dict(rows=[self.a, other], rev=0))
+        refs = [dict(id='b', quote=quote)]
+        frame = dict(frame=dict(op='decision'), refs=refs)
+        free = dict(text=quote, refs=refs)
+        question = '星桥做了什么决定？'
+        request = dict(self.ask, q=question, project=None, sag=True, sagContext=True)
+        for mode in ('proof', 'mixed', 'timeout'):
+            with self.subTest(mode=mode):
+                self.moves = [('look_up', dict(query='松木方案'))]
+                self.chat.reset_mock()
+                self.chat.side_effect = [
+                    s.dump(dict(items=[frame] if mode=='proof' else [frame, free])),
+                    TimeoutError() if mode=='timeout' else s.dump(self.supported)]
+                with patch.object(s,'MODE','sag-fast'), patch.object(s,'sag',return_value='松木方案'):
+                    result = s.dispatch('/agent', request)
+                card, = result['candidates']
+                self.assertEqual(card['id'], 'b')
+                self.assertEqual(result['items'], [])
+                self.assertEqual(result['delivery'], 'candidates')
+                self.assertEqual(result['omitted'], 1 if mode=='proof' else 2)
+                self.assertEqual(result['rejections']['object_binding'], 2 if mode=='mixed' else 1)
+                self.assertEqual(result['fallback'], mode=='timeout')
+                if mode!='proof':
+                    self.assertEqual(json.loads(self.chat.call_args.args[1])['proven'], [])
+        self.reply(dict(items=[frame]))
+        selected = s.dispatch('/agent', dict(self.ask, q=question, project=other['p'], ids=['b'], previous=[],
+                                             candidateSelection=card['candidateSelection']))
+        self.assertEqual(selected['delivery'], 'answered')
+        self.assertEqual(selected['items'][0]['proof']['frame'], frame['frame'])
+
     def test_sag_original_lookup_never_authorizes_a_candidate(self):
         from backend import tools
         question = '星桥验收结果'
@@ -2707,6 +2740,18 @@ class ProofCarryingClaims(unittest.TestCase):
         self.a['workStates'] = {self.quote:self.work}
         self.entry = dict(frame=dict(op='work',state='received'),refs=[self.ref])
         self.before = dict(frame=dict(op='before'),refs=[dict(id='a',quote=self.a['title']),dict(id='b',quote=self.b['title'])])
+
+    def test_multi_source_proof_needs_every_reference_bound(self):
+        raw = self.mem.wire(dict(items=[self.entry, self.before]))
+        for rank in ('glossary', 'aliasLead', None):
+            rows = [self.a, dict(self.b, ranks={rank:1}) if rank else self.b]
+            checked = self.intel.verify(raw, rows)
+            rejected = {}
+            result = self.intel.adjudicate(s, checked, rows, rejected, None,
+                                           candidate_sources=None if rank else {'b'})
+            self.assertEqual([item['proof']['frame']['op'] for item in result['items']], ['work'])
+            self.assertEqual(result['omitted'], 1)
+            self.assertEqual(rejected, dict(object_binding=1))
 
     def test_frame_and_replay(self):
         render = self.claims.render

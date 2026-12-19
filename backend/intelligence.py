@@ -303,7 +303,20 @@ def coverage(question, parts, decisions):
     return dict(coverage='gaps' if missing else 'reported',missing=missing)
 
 
+def bound_proofs(result, records, candidate_sources, rejections=None):
+    """A valid frame proves source integrity, not that the question refers to it."""
+    unbound = set(candidate_sources or ())
+    unbound.update(row['id'] for row in records if work_memory.navigation_only(row))
+    kept = [item for item in result['items'] if 'proof' not in item
+            or not any(ref['id'] in unbound for ref in item['refs'])]
+    dropped = len(result['items']) - len(kept)
+    if dropped and rejections is not None:
+        rejections['object_binding'] = rejections.get('object_binding', 0) + dropped
+    return dict(result, items=kept, omitted=result['omitted'] + dropped)
+
+
 def adjudicate(s, result, records, rejections, scope, *, question=None, candidate_sources=None):
+    result = bound_proofs(result, records, candidate_sources, rejections)
     items = [item for item in result['items'] if 'proof' not in item]
     if not items:
         return result
@@ -1103,6 +1116,8 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
             session.steps.append(dict(tool='Hermes '+failure+' failed', count=0))
             delivery = 'unavailable'
             if stage == 'evidence review':
+                # Apply the same binding rule even when the reviewer never returned.
+                checked = bound_proofs(checked, session.sources, candidate_sources)
                 kept = [item for item in checked['items'] if 'proof' in item]
                 result = dict(items=kept,omitted=checked['omitted']+len(checked['items'])-len(kept))
                 if kept:
