@@ -20,7 +20,7 @@ type Review={version:number,state:string,quote:string,at:string,reason:string,op
 type Note={id:string,day:string,time:string,title:string,p:string,body:string,wiki?:boolean,decisions?:Review[],replaces?:{id:string,quote:string},parent?:string,versions?:Note[]}
 type Fact={k:string,v:string,done?:boolean}
 type Claim={conflict?:number,variants?:Claim[],text:string,refs:{id:string,quote:string}[]}
-type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number}
+type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number,candidateSelection?:string}
 type Result={delivery?:string,candidates?:Candidate[],revision:number,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,sagCleanupUnconfirmed?:boolean,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
 type Person={name:string,key:string,label:string,person:string,stale:boolean}
 type Host={rows:Note[],word:(zh:string,en:string)=>string,extract:(x:Note)=>{originals:string[],identities:Person[],items:Fact[],people:string[],organizations:string[]},decisionStatus:(x:Note,q:string)=>string,decisionLabel:(v:string)=>string,thread:Result[],[key:string]:any}
@@ -556,14 +556,15 @@ function workspace(w:Host){
   }
   async function confirmCandidate(r:Result,candidate:Candidate){
    if(busy)return
-   if(typeof r.revision!=='number'){fail(t('记录版本已变化，请刷新后重试。','The journal revision changed. Refresh and try again.'));return}
+   if(typeof r.revision!=='number'||!candidate.candidateSelection){fail(t('候选已过期，请刷新后重新检索。','This candidate expired. Refresh and search again.'));return}
    wait(true);fail('')
    try{
     const result=await w.call('agent',{q:r.q,role:r.role,project:candidate.p,ids:[candidate.id],rev:r.revision,
-      lang:w.language.output('answer'),use:true,semantic:false,sag:false,sagContext:false,previous:[]})
+      lang:w.language.output('answer'),use:true,semantic:false,sag:false,sagContext:false,
+      candidateSelection:candidate.candidateSelection,previous:[]})
     if(!result)throw new Error('stale revision')
     if(alive.current)update([...thread,{...result,q:r.q,scope,role:r.role}].slice(-20))
-   }catch{fail(t('记录版本已变化，请刷新后重试。','The journal revision changed. Refresh and try again.'))}
+   }catch{fail(t('候选已变化或过期，请重新检索。','This candidate changed or expired. Search again.'))}
    finally{wait(false)}
   }
   useEffect(()=>{alive.current=true;if(w.args.send)ask();return ()=>{alive.current=false}},[])
@@ -606,7 +607,7 @@ function workspace(w:Host){
   {r.fallback&&!r.items.length&&<p>{t('Hermes 未完成回答。仅展示本地检索到的原文。','Hermes could not complete the answer. Showing local sources only.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}
   {!!r.items.length&&<><Evidence items={r.items} historical={r.historical} snapshot={r.historical}/>{!r.historical&&<button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0],r.items.flatMap(i=>i.refs))}>{t('另存为 Wiki','Save to Wiki')}</button>}</>}
-  {!!r.candidates?.length&&<div className="candidateRecords">{r.candidates.map(candidate=><article key={candidate.id} className="audit"><small>{name(candidate.p)} · {candidate.day}</small><h3>{candidate.title}</h3><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{candidate.body}</p><button className="primary" disabled={busy} onClick={()=>confirmCandidate(r,candidate)}>{t('用此记录限定问题范围','Use this record to narrow the scope')}</button></article>)}</div>}
+  {!!r.candidates?.length&&<div className="candidateRecords">{r.candidates.map(candidate=><article key={candidate.id} className="audit"><small>{name(candidate.p)} · {candidate.day}</small><h3>{candidate.title}</h3><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{candidate.body}</p>{!candidate.candidateSelection&&<p>{t('候选来自旧页面，请刷新后重新检索。','This candidate came from an older page. Refresh and search again.')}</p>}<button className="primary" disabled={busy||!candidate.candidateSelection} onClick={()=>confirmCandidate(r,candidate)}>{t('用此记录限定问题范围','Use this record to narrow the scope')}</button></article>)}</div>}
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}
   <details open={r.historical||!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
   {r.records.map(x=>{

@@ -9,10 +9,12 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
 import threading
+import time
 WIKI=threading.Event()
 import webbrowser
 from pathlib import Path
@@ -40,6 +42,43 @@ ROOT = BASE/'notes' if journal_search() else Path(opt('SAG_ROOT') or BASE/'notes
 DATA = BASE/'data'
 SIGNAL = threading.Event()
 JOURNAL = journal_sync.JournalSync(SELF)
+
+
+class CandidateReviews:
+    """Short-lived, one-use checks for a candidate the server actually showed."""
+
+    def __init__(self, ttl=900, limit=256, now=time.monotonic):
+        self.ttl, self.limit, self.now = ttl, limit, now
+        self.lock = threading.Lock()
+        self.items = {}
+
+    def clear(self):
+        with self.lock:
+            self.items.clear()
+
+    def issue(self, value):
+        fingerprint = hashlib.sha256(value).digest()
+        with self.lock:
+            now = self.now()
+            self.items = {token:item for token,item in self.items.items() if item[1] > now}
+            while len(self.items) >= self.limit:
+                del self.items[min(self.items, key=lambda token:self.items[token][1])]
+            token = secrets.token_urlsafe(24)
+            while token in self.items:
+                token = secrets.token_urlsafe(24)
+            self.items[token] = fingerprint, now + self.ttl
+        return token
+
+    def consume(self, token, value):
+        with self.lock:
+            item = self.items.pop(token, None)
+        if item is None or item[1] <= self.now():
+            raise ValueError('Candidate selection expired')
+        if not secrets.compare_digest(item[0], hashlib.sha256(value).digest()):
+            raise ValueError('Candidate selection changed')
+
+
+CANDIDATE_REVIEWS = CandidateReviews()
 def dump(obj):
     return json.dumps(obj,ensure_ascii=False)
 
@@ -88,6 +127,7 @@ def db():
         conn.close()
 
 def setup():
+    CANDIDATE_REVIEWS.clear()
     DATA.mkdir(exist_ok=True)
     with db() as c:
         c.executescript("""
@@ -566,9 +606,9 @@ def dispatch(path,d,*,http=False):
         return owl_bridge.reason(SELF,d)
     if path=='/synthesis':
         return synthesis(d)
-    if path in ('/agent','/ask') and isinstance(d,dict) and d.get('sag') is True:
-        if path == '/ask':
-            work_memory.validate_request(d, require_rev=opt('SERVER')=='fastapi')
+    if path in ('/agent','/ask'):
+        work_memory.validate_request(d, require_rev=opt('SERVER')=='fastapi')
+    if path in ('/agent','/ask') and d.get('sag') is True:
         # A tab opened before a restart must not silently switch sources.
         # Keep unversioned in-process callers compatible. Both HTTP servers
         # require an explicit source and mode before handing over journal text.
@@ -588,7 +628,6 @@ def dispatch(path,d,*,http=False):
     if path=='/project-links':
         return intel.link_suggestions(SELF,d)
     if path=='/agent':
-        work_memory.validate_request(d, require_rev=opt('SERVER')=='fastapi')
         return intel.agent(SELF,d)
     if path=='/journal':
         if d.get('view') == 'timeline':

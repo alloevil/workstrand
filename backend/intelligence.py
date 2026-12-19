@@ -977,9 +977,16 @@ def agent(s, d):
     scope = work_memory.Scope.parse(d)
     session = work_memory.EvidenceSession(s, scope, d.get('rev'))
     if scope.ids is not None:
-        selected = [session.visible[key] for key in d.get('ids',[])
-                    if key in session.visible and not session.notes[key].get('wiki')]
-        session.offer(selected,'Selected originals')
+        if 'candidateSelection' in d:
+            key = d['ids'][0]
+            card, selected = work_memory.candidate_projection(session, key)
+            fingerprint = work_memory.candidate_fingerprint(
+                session, query, role, lang, card, selected)
+            s.CANDIDATE_REVIEWS.consume(d['candidateSelection'], fingerprint)
+        else:
+            selected = [session.visible[key] for key in d.get('ids',[])
+                        if key in session.visible and not session.notes[key].get('wiki')]
+            session.offer(selected,'Selected originals')
     use_model = bool(d.get('use') is True and s.opt('MODEL_URL') and s.opt('MODEL_NAME'))
     if not use_model:
         session.seed(query, role, d.get('semantic') is True)
@@ -1040,10 +1047,21 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
                                 or session.notes[key].get('wiki')):
                             continue
                         seen_candidates.add(key)
-                        candidates.append(dict(
+                        candidate = dict(
                             ((field,session.allowed[key][field])
                              for field in ('id','p','day','title','body')),
-                            sourceVersion=row.get('sourceVersion',1)))
+                            sourceVersion=row.get('sourceVersion',1))
+                        exact = work_memory.EvidenceSession(
+                            s, work_memory.Scope.parse(
+                                dict(project=candidate['p'], ids=[key])), session.rev)
+                        exact_card, selected = work_memory.candidate_projection(exact, key)
+                        if (exact_card == candidate and
+                                work_memory.candidate_record(row) ==
+                                work_memory.candidate_record(selected)):
+                            fingerprint = work_memory.candidate_fingerprint(
+                                exact, query, role, lang, exact_card, selected)
+                            candidate['candidateSelection'] = s.CANDIDATE_REVIEWS.issue(fingerprint)
+                        candidates.append(candidate)
                     runtime_agent.remaining(s)
                 stage = 'answer format'
                 checked = verify(raw, session.sources, lang, originals=session.allowed, rejections=rejections)
