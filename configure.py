@@ -25,6 +25,10 @@ labels = {
     "日志来源仅在 SAG 模式生效。每次提问需手动选择 SAG，问题和所有项目当前可见的日志原文会交给 SAG。sag-deep 还可能调用其他服务。": "Journal search only applies in SAG modes. Select SAG for each question to share the question and all currently visible journal text across projects with SAG. sag-deep may also use a separate service.",
     "SAG JS 入口（可选）": "SAG JS entry (optional)",
     "自动向上方服务提交新建和修改的工作记录，提取摘要和要点": "Send new and edited notes to this model for automatic extraction",
+    "补录或修改待办及进展时，允许重发同项目后续记录": "Recheck later project notes after task or progress changes",
+    "允许自动提取和已开启的复核发送更长的全文（上限从 14,000 提高到 56,000 字符）": "Allow extraction and enabled rechecks to send full notes up to 56,000 characters instead of 14,000",
+    "允许一次发送超过 80 条同项目待办摘录（含排队和重试的记录）": "Allow over 80 same-project task excerpts per request, including queued notes and retries",
+    "需开启自动提取。模型会再次收到后续记录原文和待办摘录，可能增加调用费用。": "Requires automatic extraction. Resending later notes and task excerpts to the model may incur extra charges.",
     "接口示例  https://内网主机/v1/chat/completions\nsqlite 仅查本机记录，sag-text 查原文，sag-deep 需预先配置决策服务。": "Example  https://intranet-host/v1/chat/completions\nsqlite uses local notes. sag-text matches text. sag-deep requires a decision service.",
     "连接测试只发送一句测试文本。修改配置前请停止旧服务。": "The test sends a sample sentence. Stop the previous server before launching.",
     "请填写有效的 HTTP 或 HTTPS 地址": "Enter a valid HTTP or HTTPS endpoint",
@@ -77,7 +81,28 @@ for n,(key,title) in enumerate([("MODEL_URL",tr("内网接口完整地址")),("M
         field.bind('<<ComboboxSelected>>',refresh_source)
     field.grid(row=n,column=1,sticky="ew")
 auto=tk.BooleanVar(value=bool(cfg.get("AUTO_EXTRACT",False)))
-ttk.Checkbutton(frame,text=tr("自动向上方服务提交新建和修改的工作记录，提取摘要和要点"),variable=auto).grid(row=8,columnspan=2,sticky="w",pady=10)
+recheck=tk.BooleanVar(value=auto.get() and cfg.get("AUTO_RECHECK_TASKS") is True)
+long_notes=tk.BooleanVar(value=auto.get() and cfg.get("AUTO_LONG_NOTES") is True)
+large_tasks=tk.BooleanVar(value=auto.get() and cfg.get("AUTO_LARGE_TASKS") is True)
+options=ttk.Frame(frame)
+options.grid(row=8,columnspan=2,sticky="w",pady=8)
+ttk.Checkbutton(options,text=tr("自动向上方服务提交新建和修改的工作记录，提取摘要和要点"),variable=auto).pack(anchor="w")
+check=ttk.Checkbutton(options,text=tr("补录或修改待办及进展时，允许重发同项目后续记录"),variable=recheck)
+check.pack(anchor="w")
+length_check=ttk.Checkbutton(options,text=tr("允许自动提取和已开启的复核发送更长的全文（上限从 14,000 提高到 56,000 字符）"),variable=long_notes)
+length_check.pack(anchor="w")
+task_check=ttk.Checkbutton(options,text=tr("允许一次发送超过 80 条同项目待办摘录（含排队和重试的记录）"),variable=large_tasks)
+task_check.pack(anchor="w")
+def sync_extraction_options(*_):
+    if not auto.get():
+        recheck.set(False)
+        long_notes.set(False)
+        large_tasks.set(False)
+    for option in (check,length_check,task_check):
+        option.configure(state="normal" if auto.get() else "disabled")
+auto.trace_add("write",sync_extraction_options)
+sync_extraction_options()
+ttk.Label(options,text=tr("需开启自动提取。模型会再次收到后续记录原文和待办摘录，可能增加调用费用。"),wraplength=540).pack(anchor="w")
 ttk.Label(frame,text=tr("接口示例  https://内网主机/v1/chat/completions\nsqlite 仅查本机记录，sag-text 查原文，sag-deep 需预先配置决策服务。")).grid(row=9,columnspan=2,sticky="w")
 result=tk.StringVar(value=tr("连接测试只发送一句测试文本。修改配置前请停止旧服务。"))
 ttk.Label(frame,textvariable=result,wraplength=540).grid(row=10,columnspan=2,sticky="w",pady=10)
@@ -98,6 +123,9 @@ def settings():
     if (url or data['MODEL_NAME'] or auto.get() or workflow.get() or data['MODEL_KEY']) and not (url and data['MODEL_NAME']):
         raise ValueError(tr("请同时填写模型地址和名称"))
     data['AUTO_EXTRACT']=auto.get()
+    data['AUTO_RECHECK_TASKS']=auto.get() and recheck.get()
+    data['AUTO_LONG_NOTES']=auto.get() and long_notes.get()
+    data['AUTO_LARGE_TASKS']=auto.get() and large_tasks.get()
     data['AUTO_WIKI']=workflow.get()
     data['WIKI_LANG']='en' if english else 'zh'
     return data

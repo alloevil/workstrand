@@ -913,9 +913,9 @@ function normalize(rows){
  return {...x,time:x.time||'00:00',closed:Array.isArray(x.closed)?x.closed:[],knowledge:k&&typeof k.summary==='string'&&['decision','todo','risk','insight','people'].every(t=>Array.isArray(k[t])&&k[t].every(v=>typeof v==='string'))?k:null}
  })
 }
-function statusText(){return practice?'示例 · 仅本次有效':local?'SQLite · '+backend+(autoAI?' · 模型判断待办（含同项目任务原文）':' · 手动更新待办')+(pending?' · '+pending+' 条整理中':'')+(aiFailed?' · '+aiFailed+' 条失败':''):'本机浏览器 · 手动更新待办'}
+function statusText(){return practice?'示例 · 仅本次有效':local?'SQLite · '+backend+(autoAI?' · 模型判断待办（含同项目任务原文）':' · 手动更新待办')+(autoAI&&runtimeState.recheckTasks?' · 补录后重发同项目后续记录核对待办':'')+(pending?' · '+pending+' 条整理中':'')+(aiFailed?' · '+aiFailed+' 条失败':'')+lengthStatus()+taskReviewStatus():'本机浏览器 · 手动更新待办'}
 function readState(v){
- modelReady=!!v.modelReady;runtimeState={draftMemory:v.draftMemory,agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
+ modelReady=!!v.modelReady;runtimeState={taskLimitIds:new Set(v.taskLimitIds||[]),largeTasks:v.largeTasks,tooLongIds:new Set(v.tooLongIds||[]),extractLimit:v.extractLimit,recheckTasks:v.recheckTasks,draftMemory:v.draftMemory,agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
  runtimeState.sagJournal=v.sagJournal===true
 }
 async function call(path,obj){
@@ -991,7 +991,7 @@ async function add(){
   if(practice){if(sampleDraft.get(key)===submitted)sampleDraft.delete(key)}
   else if(sessionStorage.getItem(key)===submitted)sessionStorage.removeItem(key)
  }catch{}
- render();tip(entries.length>1?splitMessage():'已归入「'+nameOf(entries[0].p)+'」'+(autoAI?'，正在整理':''))
+ render();tip(entries.some(x=>skippedExtraction(x.id))?longNoteMessage():entries.length>1?splitMessage():'已归入「'+nameOf(entries[0].p)+'」'+(autoAI?'，正在整理':''))
  }
 }
 
@@ -1067,7 +1067,7 @@ function checkedAt(x,day){
  return closed
 }
 // Keep model results bound to source evidence. A button click is a distinct human action.
-function taskActions(x){
+function taskActions(x,dueDate){
  const changes=x.taskAction?[x.taskAction]:(x.knowledge?.taskUpdates??[])
  const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened','rescheduled']
  if(!Array.isArray(changes)||changes.length>80)return []
@@ -1075,6 +1075,7 @@ function taskActions(x){
  for(const c of changes){
   if(!c||!kinds.includes(c.action)||typeof c.workId!=='string'||seen.has(c.workId)||!Number.isSafeInteger(c.version)
    ||typeof c.quote!=='string'||!c.quote.trim()||!(x.title+'\n'+x.body).includes(c.quote))return []
+  if(c.action==='rescheduled'&&(typeof c.when!=='string'||!c.when||dueDate(c.when,x.day)!==c.when))return []
   seen.add(c.workId)
  }
  return changes
@@ -1343,9 +1344,8 @@ function makeEventEngine(spec){
    }
    for(const x of batch){
     const raw=facts.get(x)
-    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x)){
+    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x,dueDate)){
      const when=type==='rescheduled'?date:''
-     if(type==='rescheduled'&&(typeof when!=='string'||!when||dueDate(when,x.day)!==when))continue
      const match=targets.get(workId)
      if(!match||!x.p||x.ignoredEvents?.includes(v))continue
      const {source:target,item,manual}=match, prior=target.x
@@ -3129,6 +3129,7 @@ function connections(x){
  return [[word('引用','References'),references(x)],[word('反向链接','Backlinks'),list]]
 }
 function openDialog(type,title,props){
+ if(type==='source')title+=extractionNotice(props.x.id)
  if(type==='setup'){
   const connected=local&&!practice
   props={...props,connected,call,applied:v=>{
@@ -3234,13 +3235,14 @@ function edit(id,w=false,body='',derivedRefs){
  if(id&&dateIssues(x).some(i=>i.target!==x))return repairEntry(x)
  const rows=data.filter(y=>practice||!y.demo)
  const links=connections(x)
- const heading=(id?word('编辑','Edit '):word('新建','New '))+(x.wiki?word('文档','document'):word('记录','entry'))
+ const heading=(id?word('编辑','Edit '):word('新建','New '))+(x.wiki?word('文档','document'):word('记录','entry'))+
+  extractionNotice(id)
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.editor(modal,{
   existing:!!id,journalRevision,repairDay:!calendarDay(x.day),x,word,rows,projects:[...new Set(rows.map(y=>y.p).filter(Boolean))],links,heading,inspect:inspectSource,
   close:()=>modal.close(),remove:()=>removeItem(id),
-  commit:(values,metadata)=>{
+  commit:async(values,metadata)=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
    const next={...x,...values,p:values.p,day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
    if(!x.wiki){
@@ -3261,12 +3263,38 @@ function edit(id,w=false,body='',derivedRefs){
       event:r.changed||JSON.stringify(metadata.fields)!==JSON.stringify(m?.fields)?undefined:m?.event}
     }else if(r.changed)delete next.organised
    }
-   return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
+   const saved=await save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
+   if(saved&&skippedExtraction(next.id))tip(longNoteMessage())
+   return saved
   }
  })
  if(!modal.open)modal.showModal()
 }
 let draftReview
+function skippedExtraction(id){
+ return local&&!practice&&runtimeState.tooLongIds?.has(id)
+}
+function extractionNotice(id){
+ if(skippedExtraction(id))return word(' · 此前因长度跳过自动提取',' · Extraction previously skipped for length')
+ if(local&&!practice&&runtimeState.taskLimitIds?.has(id))
+  return word(' · 此前待办候选超限，请手动核对',' · Task review skipped due to size. Check manually.')
+ return ''
+}
+function taskReviewStatus(){
+ const count=runtimeState.taskLimitIds?.size
+ const mode=autoAI&&runtimeState.largeTasks?word(' · 允许发送超过 80 条待办摘录',' · Over 80 task excerpts allowed'):''
+ if(!count)return mode
+ return mode+' · '+count+word(' 条记录因候选超限跳过待办核对，请手动检查',count===1?' note exceeded the task review limit. Check manually.':' notes exceeded the task review limit. Check manually.')
+}
+function longNoteMessage(){
+ return word('原文已保存。超长记录未自动提取，请拆分或缩短后再保存。','Originals saved. Split or shorten long notes to run automatic extraction.')
+}
+function lengthStatus(){
+ const count=runtimeState.tooLongIds?.size
+ if(!count)return ''
+ return ' · '+count+word(' 条记录因长度跳过自动提取',count===1?' long note skipped':' long notes skipped')+
+  (autoAI?word('，当前字符上限 ',' · Character limit ')+runtimeState.extractLimit:'')
+}
 function splitMessage(){return word('已分条保存','Saved separately')}
 function composeEntries(preview){
  const batch=uid()
@@ -3475,9 +3503,9 @@ function normalize(rows){
  return {...x,time:x.time||'00:00',closed:Array.isArray(x.closed)?x.closed:[],knowledge:k&&typeof k.summary==='string'&&['decision','todo','risk','insight','people'].every(t=>Array.isArray(k[t])&&k[t].every(v=>typeof v==='string'))?k:null}
  })
 }
-function statusText(){return practice?'Example · Session only':local?'SQLite · '+backend+(autoAI?' · AI task updates with same-project task text':' · Manual task updates')+(pending?' · '+pending+' pending':'')+(aiFailed?' · '+aiFailed+' failed':''):'Browser storage · Manual task updates'}
+function statusText(){return practice?'Example · Session only':local?'SQLite · '+backend+(autoAI?' · AI task updates with same-project task text':' · Manual task updates')+(autoAI&&runtimeState.recheckTasks?' · Backfilled tasks resend later project notes for review':'')+(pending?' · '+pending+' pending':'')+(aiFailed?' · '+aiFailed+' failed':'')+lengthStatus()+taskReviewStatus():'Browser storage · Manual task updates'}
 function readState(v){
- modelReady=!!v.modelReady;runtimeState={draftMemory:v.draftMemory,agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
+ modelReady=!!v.modelReady;runtimeState={taskLimitIds:new Set(v.taskLimitIds||[]),largeTasks:v.largeTasks,tooLongIds:new Set(v.tooLongIds||[]),extractLimit:v.extractLimit,recheckTasks:v.recheckTasks,draftMemory:v.draftMemory,agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
  runtimeState.sagJournal=v.sagJournal===true
 }
 async function call(path,obj){
@@ -3553,7 +3581,7 @@ async function add(){
   if(practice){if(sampleDraft.get(key)===submitted)sampleDraft.delete(key)}
   else if(sessionStorage.getItem(key)===submitted)sessionStorage.removeItem(key)
  }catch{}
- render();tip(entries.length>1?splitMessage():'Saved in '+nameOf(entries[0].p)+''+(autoAI?', processing':''))
+ render();tip(entries.some(x=>skippedExtraction(x.id))?longNoteMessage():entries.length>1?splitMessage():'Saved in '+nameOf(entries[0].p)+''+(autoAI?', processing':''))
  }
 }
 
@@ -3629,7 +3657,7 @@ function checkedAt(x,day){
  return closed
 }
 // Keep model results bound to source evidence. A button click is a distinct human action.
-function taskActions(x){
+function taskActions(x,dueDate){
  const changes=x.taskAction?[x.taskAction]:(x.knowledge?.taskUpdates??[])
  const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened','rescheduled']
  if(!Array.isArray(changes)||changes.length>80)return []
@@ -3637,6 +3665,7 @@ function taskActions(x){
  for(const c of changes){
   if(!c||!kinds.includes(c.action)||typeof c.workId!=='string'||seen.has(c.workId)||!Number.isSafeInteger(c.version)
    ||typeof c.quote!=='string'||!c.quote.trim()||!(x.title+'\n'+x.body).includes(c.quote))return []
+  if(c.action==='rescheduled'&&(typeof c.when!=='string'||!c.when||dueDate(c.when,x.day)!==c.when))return []
   seen.add(c.workId)
  }
  return changes
@@ -3905,9 +3934,8 @@ function makeEventEngine(spec){
    }
    for(const x of batch){
     const raw=facts.get(x)
-    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x)){
+    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x,dueDate)){
      const when=type==='rescheduled'?date:''
-     if(type==='rescheduled'&&(typeof when!=='string'||!when||dueDate(when,x.day)!==when))continue
      const match=targets.get(workId)
      if(!match||!x.p||x.ignoredEvents?.includes(v))continue
      const {source:target,item,manual}=match, prior=target.x
@@ -5691,6 +5719,7 @@ function connections(x){
  return [[word('引用','References'),references(x)],[word('反向链接','Backlinks'),list]]
 }
 function openDialog(type,title,props){
+ if(type==='source')title+=extractionNotice(props.x.id)
  if(type==='setup'){
   const connected=local&&!practice
   props={...props,connected,call,applied:v=>{
@@ -5796,13 +5825,14 @@ function edit(id,w=false,body='',derivedRefs){
  if(id&&dateIssues(x).some(i=>i.target!==x))return repairEntry(x)
  const rows=data.filter(y=>practice||!y.demo)
  const links=connections(x)
- const heading=(id?word('编辑','Edit '):word('新建','New '))+(x.wiki?word('文档','document'):word('记录','entry'))
+ const heading=(id?word('编辑','Edit '):word('新建','New '))+(x.wiki?word('文档','document'):word('记录','entry'))+
+  extractionNotice(id)
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.editor(modal,{
   existing:!!id,journalRevision,repairDay:!calendarDay(x.day),x,word,rows,projects:[...new Set(rows.map(y=>y.p).filter(Boolean))],links,heading,inspect:inspectSource,
   close:()=>modal.close(),remove:()=>removeItem(id),
-  commit:(values,metadata)=>{
+  commit:async(values,metadata)=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
    const next={...x,...values,p:values.p,day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
    if(!x.wiki){
@@ -5823,12 +5853,38 @@ function edit(id,w=false,body='',derivedRefs){
       event:r.changed||JSON.stringify(metadata.fields)!==JSON.stringify(m?.fields)?undefined:m?.event}
     }else if(r.changed)delete next.organised
    }
-   return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
+   const saved=await save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
+   if(saved&&skippedExtraction(next.id))tip(longNoteMessage())
+   return saved
   }
  })
  if(!modal.open)modal.showModal()
 }
 let draftReview
+function skippedExtraction(id){
+ return local&&!practice&&runtimeState.tooLongIds?.has(id)
+}
+function extractionNotice(id){
+ if(skippedExtraction(id))return word(' · 此前因长度跳过自动提取',' · Extraction previously skipped for length')
+ if(local&&!practice&&runtimeState.taskLimitIds?.has(id))
+  return word(' · 此前待办候选超限，请手动核对',' · Task review skipped due to size. Check manually.')
+ return ''
+}
+function taskReviewStatus(){
+ const count=runtimeState.taskLimitIds?.size
+ const mode=autoAI&&runtimeState.largeTasks?word(' · 允许发送超过 80 条待办摘录',' · Over 80 task excerpts allowed'):''
+ if(!count)return mode
+ return mode+' · '+count+word(' 条记录因候选超限跳过待办核对，请手动检查',count===1?' note exceeded the task review limit. Check manually.':' notes exceeded the task review limit. Check manually.')
+}
+function longNoteMessage(){
+ return word('原文已保存。超长记录未自动提取，请拆分或缩短后再保存。','Originals saved. Split or shorten long notes to run automatic extraction.')
+}
+function lengthStatus(){
+ const count=runtimeState.tooLongIds?.size
+ if(!count)return ''
+ return ' · '+count+word(' 条记录因长度跳过自动提取',count===1?' long note skipped':' long notes skipped')+
+  (autoAI?word('，当前字符上限 ',' · Character limit ')+runtimeState.extractLimit:'')
+}
 function splitMessage(){return word('已分条保存','Saved separately')}
 function composeEntries(preview){
  const batch=uid()
