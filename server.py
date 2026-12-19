@@ -2,7 +2,7 @@
 import sys
 from backend import memory_engine as mem
 from backend import intelligence as intel
-from backend import task_judgment, entry, work_memory, facts, tools, journal_sync, runtime_agent
+from backend import task_judgment, entry, work_memory, facts, tools, journal_sync
 SELF=sys.modules[__name__]
 from datetime import date
 import hashlib
@@ -509,6 +509,7 @@ def sag(q, *, content=False, session=None, index=False, retry=None):
         raise ValueError('Journal session required')
     if index is not True or not journal_search() or not q.strip():
         raise ValueError('Journal indexing consent required')
+    from backend import runtime_agent
     temporary = journal_sync.Index(_sag_command, remaining=lambda: runtime_agent.remaining(SELF))
     try:
         with JOURNAL.files(session, temporary) as root:
@@ -552,6 +553,7 @@ def _run_sag(q, content, root, temporary=None):
     if temporary is not None:
         r=temporary.run(args)
     else:
+        from backend import runtime_agent
         r=subprocess.run(_sag_command()+args,capture_output=True,encoding='utf8',errors='replace',
                          timeout=min(75, runtime_agent.remaining(SELF)),cwd=root)
     if (r.returncode not in (0,1) or (r.returncode==1 or not r.stdout.strip()) and r.stderr and r.stderr.strip()
@@ -630,6 +632,7 @@ def dispatch(path,d,*,http=False):
             if d.get('sagIndex') is not True or http and type(d.get('rev')) is not int:
                 raise ValueError('Journal indexing requires consent and a current revision')
     if path=='/agent' or path=='/ask' and d.get('use'):
+        from backend import runtime_agent
         with runtime_agent.answer_budget(SELF):
             return intel.agent(SELF,d) if path=='/agent' else respond(d)
     if path=='/ask':
