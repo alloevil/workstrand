@@ -669,6 +669,10 @@ class EvidenceSession:
         return self._offer(rows, ' + '.join(methods))
 
     def open(self, key):
+        # An untrusted external excerpt can contain or invent journal IDs. It may
+        # guide a lookup, but it must not turn an unseen ID into a direct read.
+        if self.external and key not in self.used:
+            return self.offer([], 'open_record', True)
         return self.offer([self.allowed[key]] if key in self.allowed else [], 'open_record', True)
 
     def decisions(self):
