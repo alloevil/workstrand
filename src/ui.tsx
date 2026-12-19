@@ -20,7 +20,8 @@ type Review={version:number,state:string,quote:string,at:string,reason:string,op
 type Note={id:string,day:string,time:string,title:string,p:string,body:string,wiki?:boolean,decisions?:Review[],replaces?:{id:string,quote:string},parent?:string,versions?:Note[]}
 type Fact={k:string,v:string,done?:boolean}
 type Claim={conflict?:number,variants?:Claim[],text:string,refs:{id:string,quote:string}[]}
-type Result={delivery?:string,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
+type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number}
+type Result={delivery?:string,candidates?:Candidate[],revision:number,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
 type Person={name:string,key:string,label:string,person:string,stale:boolean}
 type Host={rows:Note[],word:(zh:string,en:string)=>string,extract:(x:Note)=>{originals:string[],identities:Person[],items:Fact[],people:string[],organizations:string[]},decisionStatus:(x:Note,q:string)=>string,decisionLabel:(v:string)=>string,thread:Result[],[key:string]:any}
 const dateOf=(d:Date)=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
@@ -550,6 +551,18 @@ function workspace(w:Host){
    }catch{fail(t('请求失败，检查本地服务或刷新后重试。','Check the local service or refresh and retry.'))}
    finally{wait(false);allow(false);if(w.config.sagJournal)setSag(false)}
   }
+  async function confirmCandidate(r:Result,candidate:Candidate){
+   if(busy)return
+   if(typeof r.revision!=='number'){fail(t('记录版本已变化，请刷新后重试。','The journal revision changed. Refresh and try again.'));return}
+   wait(true);fail('')
+   try{
+    const result=await w.call('agent',{q:r.q,role:r.role,ids:[candidate.id],rev:r.revision,
+      lang:w.language.output('answer'),use:true,semantic:false,sag:false,sagContext:false,previous:[]})
+    if(!result)throw new Error('stale revision')
+    if(alive.current)update([...thread,{...result,q:r.q,scope,role:r.role}].slice(-20))
+   }catch{fail(t('记录版本已变化，请刷新后重试。','The journal revision changed. Refresh and try again.'))}
+   finally{wait(false)}
+  }
   useEffect(()=>{alive.current=true;if(w.args.send)ask();return ()=>{alive.current=false}},[])
   return <><Header title={t('Agent 助手','Agent')} hint={t('限定查询范围，逐项检查引用。助手只能读取，不会替你确认决策。','Choose a scope and verify quotes. Read-only tools cannot approve decisions.')}><button className="line" disabled={!thread.length||busy} onClick={()=>update([])}>{t('清空对话','Clear session')}</button></Header>
   <div className="deskCols"><div>
@@ -581,6 +594,7 @@ function workspace(w:Host){
   {r.delivery==='insufficient'&&<p>{t('已查阅的原文不足以回答。','The records read do not establish an answer.')}</p>}
   {r.delivery==='unread'&&<p>{t('未能读取相关证据，请核对检索范围。','No supporting records were read. Check the search scope.')}</p>}
   {r.delivery==='rejected'&&<p>{t('没有结论通过证据复核。','No claims passed evidence review.')}</p>}
+  {r.delivery==='candidates'&&<p>{t('SAG 只定位到候选原文，请确认记录后再回答。','SAG found candidate originals only. Confirm a record before answering.')}</p>}
   {r.delivery==='empty'&&<p>{t('模型未提供结论。','The model returned no conclusion.')}</p>}
   {r.delivery==='invalid'&&<p>{t('回答格式或引用无法核验。','Answer format or references could not be verified.')}</p>}
   {!!r.missing?.length&&<p>{t('尚未回答的部分','Unanswered parts')} · {r.missing.join(' / ')}</p>}
@@ -588,6 +602,7 @@ function workspace(w:Host){
   {r.fallback&&!r.items.length&&<p>{t('Hermes 未完成回答。仅展示本地检索到的原文。','Hermes could not complete the answer. Showing local sources only.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}
   {!!r.items.length&&<><Evidence items={r.items} historical={r.historical} snapshot={r.historical}/>{!r.historical&&<button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0],r.items.flatMap(i=>i.refs))}>{t('另存为 Wiki','Save to Wiki')}</button>}</>}
+  {!!r.candidates?.length&&<div className="candidateRecords">{r.candidates.map(candidate=><article key={candidate.id} className="audit"><small>{name(candidate.p)} · {candidate.day}</small><h3>{candidate.title}</h3><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{candidate.body}</p><button className="primary" disabled={busy} onClick={()=>confirmCandidate(r,candidate)}>{t('确认此记录后回答','Confirm this record and answer')}</button></article>)}</div>}
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}
   <details open={r.historical||!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
   {r.records.map(x=>{

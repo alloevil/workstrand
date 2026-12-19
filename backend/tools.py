@@ -42,7 +42,8 @@ def original_lookup_schema():
     """A request-local Agent capability, never part of the public core tool set."""
     return dict(name=ORIGINAL_LOOKUP,
                 description=('Search the exact original question bound by the server. '
-                             'Use only when shared SAG hints did not locate an original.'),
+                             'Use it to compare shared SAG-guided candidates with an independent '
+                             'search. Even a same-ID match remains a candidate for user selection.'),
                 parameters=dict(type='object',properties={},required=[],additionalProperties=False))
 
 
@@ -155,6 +156,26 @@ class Reader:
         self.remaining = wm.READ_LIMIT
         self.lock = threading.RLock()
         self.context_sent = False
+        if getattr(session,'external',None):
+            # Model-supplied lookup text may be derived from shared SAG data.
+            # Keep those hits visible for audit, but do not treat them as bound
+            # to the user's question. A server-held query match is diagnostic;
+            # only an explicit later ID-scoped request authorizes normal review.
+            session.sag_candidates = set()
+            session.original_matches = set()
+            session.external_turn_sources = set()
+
+    def _record_external_sources(self):
+        """Gate every local journal original exposed during a shared SAG turn."""
+        session = self.session
+        if not getattr(session,'external',None):
+            return
+        current = {key for key in session.used if not session.notes[key].get('wiki')}
+        new = current - session.external_turn_sources
+        session.external_turn_sources.update(current)
+        if new and getattr(self,'_current_call',None) is not None:
+            prior = self._current_call.get('candidateSources',[])
+            self._current_call['candidateSources'] = sorted(set(prior) | new)
 
     def _context(self, name):
         """Bounded adjacent originals in an explicitly selected project, never a wider search."""
@@ -205,6 +226,7 @@ class Reader:
                 result['status'] = 'blocked'
         if name == 'timeline_query' and result['status'] in ('ok','empty'):
             result['invalidations'] = self.session.invalidations[:24]
+        self._record_external_sources()
         scope = self.session.scope
         return dict(result, contract='ws.read.v1', remaining=self.remaining,
                     scope=dict(rev=self.session.rev, project=scope.project,
@@ -238,6 +260,14 @@ class Reader:
             call['valid']=True
             if isinstance(result,list):
                 call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})
+                if getattr(self.session,'external',None):
+                    if tool == 'memory.search':
+                        call['queryOrigin'] = 'external_hint'
+                        call['candidateSources'] = list(call['sources'])
+                        self.session.sag_candidates.update(call['sources'])
+                    elif tool == 'memory.original':
+                        call['confirmedSources'] = list(call['sources'])
+                        self.session.original_matches.update(call['sources'])
             if name == 'state_compare':
                 for side in ('added','removed'):
                     if len(result[side])>24:
