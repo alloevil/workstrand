@@ -330,12 +330,13 @@ class Reader:
         if tool == 'decision.history':
             return s.decisions()
         if tool == 'state.compare':
-            if facts.day(value) > when or value < s.scope.start:
+            if facts.day(value) > min(s.days.values(), default=when) or value < s.scope.start:
                 raise ValueError('Outside effective time')
             # Apply the same decision-link and quotation masks on both sides.
-            before = wm.EvidenceSession(s.server, replace(s.scope, valid_on=value), s.rev)
-            left = {f['id']:f for f in facts.timeline(before.rows, value)}
-            right = {f['id']:f for f in facts.timeline(s.rows, when)}
+            before = wm.EvidenceSession(s.server, replace(s.scope, valid_on=value), s.rev,
+                                        source_days=None if s.scope.valid_on else s.days)
+            left = {f['id']:f for f in before.timeline()}
+            right = {f['id']:f for f in s.timeline()}
             # Historical facts are not citation authority for today's snapshot.
             result = dict(added=[x for k,x in right.items() if k not in left],
                           removed=[x for k,x in left.items() if k not in right])
@@ -344,10 +345,10 @@ class Reader:
         if tool == 'revision.history':
             rows = s.revisions(value)
         elif tool == 'timeline.query':
-            rows = facts.timeline(s.rows, when)
+            rows = s.timeline()
 
         elif tool == 'entity.resolve':
-            rows = facts.resolve(s.rows,when,value)
+            rows = s.resolve(value)
         elif tool == 'relation.traverse':
             if not s.scope.project:
                 raise ValueError('Select one project for dependency traversal')

@@ -1,6 +1,7 @@
 """Hermes boundary checks. No network or account credentials."""
 import json
 import os
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
@@ -393,3 +394,173 @@ class Integration(unittest.TestCase):
                 self.assertEqual(metric['leaks'],0)
                 self.assertGreater(metric['positive'],0)
                 self.assertGreater(metric['negative'],0)
+
+
+class CandidateInterruption(unittest.TestCase):
+    """Interrupt the first shared SAG turn after a real, scoped SQLite read."""
+    def setUp(self):
+        HermesOnly.setUp(self)
+        self.request = dict(q='unfamiliar wording', use=True, rev=1, sag=True, sagContext=True)
+        for name, value in [('MODE', 'sag-fast'), ('CANDIDATE_REVIEWS', s.CandidateReviews()),
+                            ('sag', lambda *a, **kw: '计划')]:
+            p = patch.object(s, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def interrupt(self, error, *, request=None, after=None):
+        observed = []
+
+        def reader(server, instruction, payload, schemas, invoke):
+            packet = invoke.__self__.respond('look_up', dict(query='计划'))
+            observed.extend(packet['records'])
+            if after:
+                after()
+            raise error
+
+        with patch.object(runtime, 'run_hermes', side_effect=reader) as run:
+            result = s.dispatch('/agent', request or self.request)
+        run.assert_called_once()
+        self.assertEqual([row['id'] for row in observed], ['a'])
+        return result
+
+    def assert_candidate(self, result):
+        self.assertEqual(result['delivery'], 'candidates')
+        self.assertEqual(result['items'], [])
+        self.assertEqual(result['failureStage'], 'runtime')
+        self.assertTrue(result['fallback'])
+        self.assertNotIn('private error', str(result))
+        self.assertNotIn('私人记录', str(result))
+        card, = result['candidates']
+        token = card.pop('candidateSelection')
+        self.assertEqual(card, dict(self.source, sourceVersion=1))
+        self.assertRegex(token, r'^[A-Za-z0-9_-]{32}$')
+        return token
+
+    def test_interrupted_after_lookup(self):
+        for failure in (TimeoutError, BrokenPipeError, RuntimeError):
+            with self.subTest(error=failure):
+                result = self.interrupt(failure('private error'))
+                token = self.assert_candidate(result)
+                self.assertEqual(result['rejections'].get('timeout'), 1 if failure is TimeoutError else None)
+                check = dict(self.question, q=self.request['q'], ids=['a'], previous=[], candidateSelection=token)
+                with patch.object(runtime, 'run_hermes', return_value='{"items":[]}') as run:
+                    s.dispatch('/agent', check)
+                    self.assertEqual([r['id'] for r in run.call_args.args[2]['records']], ['a'])
+                    with self.assertRaises(ValueError):
+                        s.dispatch('/agent', check)
+                    run.assert_called_once()
+
+    def test_worker_exits_or_returns_empty_after_a_real_tool_packet(self):
+        call = 'WS_CALL=' + json.dumps(dict(name='look_up', args=dict(query='计划'))) + '\n'
+        for end in ('', 'WS_RESULT=""\n', 'WS_RESULT={\n'):
+            with self.subTest(end=end), patch.object(runtime, 'config', return_value=dict(readLimit=2)), \
+                    patch.object(runtime.subprocess, 'Popen') as spawn:
+                worker = spawn.return_value.__enter__.return_value
+                worker.stdin = StringIO()
+                worker.stdout = StringIO(call + end)
+                result = s.dispatch('/agent', self.request)
+                spawn.assert_called_once()
+                _, reply = map(json.loads, worker.stdin.getvalue().splitlines())
+                self.assertEqual(reply['records'][0]['id'], 'a')
+                self.assert_candidate(result)
+
+    def test_failed_packet_write_does_not_authorize_its_record(self):
+        class BrokenInput(StringIO):
+            def flush(self):
+                if len(self.getvalue().splitlines()) == 3:
+                    raise BrokenPipeError('private error')
+                super().flush()
+
+        with patch.object(runtime, 'config', return_value=dict(readLimit=2)), \
+                patch.object(runtime.subprocess, 'Popen') as spawn:
+            worker = spawn.return_value.__enter__.return_value
+            worker.stdin = BrokenInput()
+            worker.stdout = StringIO(''.join('WS_CALL=' + json.dumps(
+                dict(name='look_up', args=dict(query=query))) + '\n' for query in ('计划', '私人记录')))
+            result = s.dispatch('/agent', self.request)
+        self.assertEqual(result['audit'][0]['sources'], ['a'])
+        self.assertIn('b', result['audit'][1]['sources'])
+        self.assert_candidate(result)
+        self.assertEqual(len(s.CANDIDATE_REVIEWS.items), 1)
+
+    def test_no_completed_read_no_shared_hint_or_denied_tool(self):
+        with patch.object(runtime, 'run_hermes', side_effect=TimeoutError):
+            failed = s.dispatch('/agent', dict(self.request, q='计划'))
+        self.assertEqual(failed['candidates'], [])
+        self.assertEqual(self.interrupt(TimeoutError(), request=dict(self.request, sagContext=False))['candidates'], [])
+        for error in (ValueError('Tool outside task'), PermissionError('private error')):
+            with self.subTest(error=error):
+                failed = self.interrupt(error)
+                self.assertEqual(failed['delivery'], 'unavailable')
+                self.assertEqual(failed['candidates'], [])
+                self.assertNotIn('private error', str(failed))
+        self.assertFalse(s.CANDIDATE_REVIEWS.items)
+
+    def test_truncated_original_is_not_expanded_after_interruption(self):
+        long_note = dict(self.source, body='计划' + 'x' * 1800 + 'hidden tail')
+        s.update(dict(rows=[long_note], rev=1))
+        result = self.interrupt(TimeoutError(), request=dict(self.request, rev=2))
+        self.assertEqual(result['candidates'], [])
+        self.assertNotIn('hidden tail', str(result))
+        self.assertFalse(s.CANDIDATE_REVIEWS.items)
+
+    def test_save_after_lookup_returns_a_conflict_without_retrying_stale_fts(self):
+        def reader(server, instruction, payload, schemas, invoke):
+            invoke('look_up', dict(query='计划'))
+            s.update(dict(rows=[], rev=1))
+            return '{"items":[]}'
+        with patch.object(runtime, 'run_hermes', side_effect=reader):
+            self.assertIsNone(s.dispatch('/agent', self.request))
+        self.assertFalse(s.CANDIDATE_REVIEWS.items)
+
+    def test_even_unversioned_read_cannot_recover_a_stale_candidate(self):
+        request = dict(self.request)
+        del request['rev']
+        result = self.interrupt(TimeoutError(), request=request, after=lambda: s.update(dict(rows=[], rev=1)))
+        self.assertIsNone(result)
+        self.assertFalse(s.CANDIDATE_REVIEWS.items)
+
+    def test_reader_cannot_mint_a_next_day_token_for_an_unchanged_note(self):
+        with patch.object(wm.facts, 'project_day', return_value='2025-01-02') as clock:
+            def reader(server, instruction, payload, schemas, invoke):
+                invoke('look_up', dict(query='计划'))
+                clock.return_value = '2025-01-03'
+                return '{"items":[]}'
+            with patch.object(runtime, 'run_hermes', side_effect=reader):
+                self.assertIsNone(s.dispatch('/agent', self.request))
+        self.assertFalse(s.CANDIDATE_REVIEWS.items)
+
+    def test_midnight_during_candidate_issue_requires_a_new_search(self):
+        issue = s.CANDIDATE_REVIEWS.issue
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), patch.object(
+                    wm.facts, 'project_day', return_value='2025-01-02') as clock:
+                def midnight(value):
+                    clock.return_value = '2025-01-03'
+                    return issue(value)
+                def reader(server, instruction, payload, schemas, invoke):
+                    invoke('look_up', dict(query='计划'))
+                    return '{"items":[]}'
+                with patch.object(s.CANDIDATE_REVIEWS, 'issue', side_effect=midnight) as mint:
+                    if interrupted:
+                        result = self.interrupt(TimeoutError())
+                    else:
+                        with patch.object(runtime, 'run_hermes', side_effect=reader):
+                            result = s.dispatch('/agent', self.request)
+                mint.assert_called_once()
+                self.assertIsNone(result)
+
+    def test_save_during_token_issue_invalidates_the_whole_response(self):
+        request = dict(self.request)
+        del request['rev']
+        issue = s.CANDIDATE_REVIEWS.issue
+
+        def edit(value):
+            token = issue(value)
+            s.update(dict(rows=[], rev=1))
+            return token
+
+        with patch.object(s.CANDIDATE_REVIEWS, 'issue', side_effect=edit) as mint:
+            result = self.interrupt(TimeoutError(), request=request)
+        mint.assert_called_once()
+        self.assertIsNone(result)

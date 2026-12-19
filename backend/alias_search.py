@@ -75,13 +75,13 @@ def _visible_basis(fact, row):
                for field in ('title', 'body'))
 
 
-def qualified(timeline, visible, query, when, local_terms):
+def qualified(timeline, rows, query, local_terms):
     """None defers to ordinary search. An empty list is a definitive miss."""
     query = _fold(query).removesuffix('?').rstrip()
     if not query or len(query) > 80 or re.search(
             r'什么|多少|哪些|如何|为何|是否|怎么|谁|\b(?:what|how|why|when|where|who)\b', query):
         return None
-    rows = {k:r for k,r in visible.items() if r['day'] <= when}
+    # The caller projected each project at its own effective date.
     graph = defaultdict(dict)
     names = defaultdict(set)
     for fact in timeline:
