@@ -33,6 +33,19 @@ def _check(path, directory=False):
     return True
 
 
+class QueryDirectory:
+    """Bind both the name and the directory identity before exposing it to the CLI."""
+    def __init__(self, path):
+        self.path = path
+        self.identity = path.lstat()
+        self.root = path.resolve(strict=True)
+
+    def verify(self):
+        if (not _check(self.path, directory=True) or self.path.resolve(strict=True) != self.root
+                or not os.path.samestat(self.identity, self.path.lstat())):
+            raise ValueError('Journal query directory changed')
+
+
 def _encode(docs):
     result = {}
     for key, text in docs.items():
@@ -164,30 +177,48 @@ def reconcile(data: Path, docs):
 
 
 @contextmanager
-def session_files(data: Path, docs):
+def session_files(data: Path, docs, *, preflight=None):
     """Move verified documents into an isolated one-query directory, without hard links."""
     files = _encode(docs)
-    with _locked(data), _session(data, files) as folder:
+    with _locked(data), _session(data, files, preflight) as folder:
         yield folder
 
 
 @contextmanager
-def _session(data, files):
+def _session(data, files, preflight):
     _, state = _sync(data, files)
     root = data / DIRECTORY
     token = uuid.uuid4().hex
     folder = root / ('query-' + token)
     if _check(folder, directory=True):
         raise ValueError('Journal session collision')
+    lease = root / state['lease']
     _replace(root, state, state['lease'], token.encode('ascii'))
+    marker = lease.lstat()
     folder.mkdir(mode=0o700)
+    directory = QueryDirectory(folder)
+
+    def verify_lease():
+        try:
+            directory.verify()
+        except (ValueError, OSError, RuntimeError):
+            # Do not authorize deletion of a replacement. Keep the lease
+            # recoverable for ordinary failures while restoring files.
+            if os.path.samestat(marker, lease.lstat()):
+                lease.unlink()
+            raise
+
     try:
+        if preflight is not None:
+            preflight(directory)
         for name in files:
+            directory.verify()
             (root / name).rename(folder / name)
         yield folder
     finally:
-        if _check(data, directory=True) and _check(root, directory=True) and _check(folder, directory=True):
+        if _check(data, directory=True) and _check(root, directory=True):
             for name, body in files.items():
+                verify_lease()
                 path = folder / name
                 try:
                     regular = _check(path)
@@ -196,4 +227,5 @@ def _session(data, files):
                     continue
                 if regular and path.read_bytes() == body and not _check(root / name):
                     path.rename(root / name)
+        verify_lease()
         _sync(data, files)

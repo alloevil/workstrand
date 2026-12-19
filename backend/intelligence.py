@@ -1,5 +1,5 @@
 """Evidence-bound agents and content-addressed, incremental wiki drafts."""
-from backend import fusion, claims, work_memory, facts
+from backend import fusion, claims, work_memory, facts, journal_sync
 from backend.task_judgment import response as parse_object
 import json
 import re
@@ -892,6 +892,11 @@ def sag_no_matches(d):
     return 'SAG · No matches found' if d.get('lang') == 'en' else 'SAG · 未找到匹配结果'
 
 
+def sag_cleanup_warning(d):
+    return ('Could not confirm removal of the temporary journal index. Check the SAG knowledge base.'
+            if d.get('lang') == 'en' else '未能确认临时日志索引已移除，请检查 SAG 知识库。')
+
+
 def external_context(session, d, query, use_model):
     s = session.server
     if not d.get('sag'):
@@ -904,12 +909,16 @@ def external_context(session, d, query, use_model):
     share = d.get('sagContext') is True and use_model
     try:
         if str(s.opt('SAG_JOURNAL')) == '1':
-            text = s.sag(query, content=share, session=session)
+            text = s.sag(query, content=share, session=session, index=d.get('sagIndex'))
             if not text.strip():
                 session.steps.append(dict(tool=sag_no_matches(d), count=0))
                 return ''
         else:
             text = s.sag(query, content=True) if share else s.sag(query)
+    except journal_sync.CleanupError:
+        session.sag_cleanup_unconfirmed = True
+        session.steps.append(dict(tool='SAG cleanup unconfirmed', count=0))
+        return ''
     except Exception:
         session.steps.append(dict(tool='SAG unavailable', count=0))
         return ''
@@ -975,6 +984,27 @@ def agent(s, d):
     if not use_model:
         session.seed(query, role, d.get('semantic') is True)
     sag_text = external_context(session, d, query, use_model)
+    if session.sag_cleanup_unconfirmed:
+        # Keep the warning even if a concurrent edit invalidated the request.
+        # No stale sources, CLI diagnostics or excerpts reach the reader.
+        records = []
+        try:
+            s.JOURNAL.check(session)
+            if use_model:
+                session.seed(query, role, False)
+                s.JOURNAL.check(session)
+            records = session.records
+        except Exception:
+            pass
+        return dict(items=[], omitted=0, candidates=[], revision=session.rev, sagText='',
+                    sagCleanupUnconfirmed=True, steps=session.steps, records=records,
+                    invalidations=[], runtime='local', historical=False, fallback=False,
+                    audit=[], failureStage='SAG cleanup', rejections={}, delivery='sources')
+    if sag_allowed(d, scope) and s.journal_search():
+        try:
+            s.JOURNAL.check(session)
+        except ValueError:
+            return None
     result = dict(items=[], omitted=0)
     runtime, fallback = 'local', False
     rejections = {}

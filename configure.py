@@ -24,7 +24,7 @@ labels = {
     "在本机保留当前日志的明文副本，供 SAG 检索": "Keep a local plain-text copy of current journals for SAG",
     "副本存于 data/journal-mirror-v1。关闭并重启后清除。同步本身不调用 SAG。": "Stored in data/journal-mirror-v1. Turn off and restart to remove copies. Sync never runs SAG.",
     "用 SAG 检索工作台日志": "Search Workstrand journals with SAG",
-    "日志来源仅在 SAG 模式生效。每次提问需手动选择 SAG，问题和所有项目当前可见的日志原文会交给 SAG。sag-deep 还可能调用其他服务。": "Journal search only applies in SAG modes. Select SAG for each question to share the question and all currently visible journal text across projects with SAG. sag-deep may also use a separate service.",
+    "每次勾选 SAG 会发送本次问题，并将所有项目当前可见的日志临时加入 SAG 桌面端共享的知识库。清理失败可能留下索引。sag-deep 还可能调用其他服务。": "Selecting SAG sends this question and temporarily indexes visible journals across projects in the knowledge base shared with SAG Desktop. Cleanup failures may leave an index behind. sag-deep may also use other services.",
     "SAG JS 入口（可选）": "SAG JS entry (optional)",
     "自动向上方服务提交新建和修改的工作记录，提取摘要和要点": "Send new and edited notes to this model for automatic extraction",
     "补录或修改待办及进展时，允许重发同项目后续记录": "Recheck later project notes after task or progress changes",
@@ -79,7 +79,7 @@ for n,(key,title) in enumerate([("MODEL_URL",tr("内网接口完整地址")),("M
         root_entry.grid(row=0,column=0,sticky='ew')
         journal_button=ttk.Checkbutton(source,text=tr("用 SAG 检索工作台日志"),variable=journal,command=refresh_source)
         journal_button.grid(row=1,column=0,sticky='w',pady=5)
-        ttk.Label(source,wraplength=410,text=tr("日志来源仅在 SAG 模式生效。每次提问需手动选择 SAG，问题和所有项目当前可见的日志原文会交给 SAG。sag-deep 还可能调用其他服务。")).grid(row=2,column=0,sticky='w')
+        ttk.Label(source,wraplength=410,text=tr("每次勾选 SAG 会发送本次问题，并将所有项目当前可见的日志临时加入 SAG 桌面端共享的知识库。清理失败可能留下索引。sag-deep 还可能调用其他服务。")).grid(row=2,column=0,sticky='w')
         mirror_button=ttk.Checkbutton(source,text=tr("在本机保留当前日志的明文副本，供 SAG 检索"),variable=mirror)
         mirror_button.grid(row=3,column=0,sticky='w',pady=3)
         ttk.Label(source,wraplength=410,text=tr("副本存于 data/journal-mirror-v1。关闭并重启后清除。同步本身不调用 SAG。")).grid(row=4,column=0,sticky='w')

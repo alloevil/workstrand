@@ -1,11 +1,112 @@
 """Maintain optional local SAG inputs. Only a user query can start SAG."""
 from contextlib import contextmanager
 from hashlib import sha256
+import json
+import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+import shutil
+import subprocess
+from tempfile import mkdtemp
 from threading import Event, Lock, Thread
+from time import monotonic
 
 from . import facts, journal_mirror, memory_engine as mem, work_memory
+
+
+class CleanupError(RuntimeError):
+    """The SAG service may still have an index for the disposable folder."""
+
+
+class Index:
+    """One query, one previously uncovered directory, one pinned CLI."""
+
+    def __init__(self, command):
+        self.command = command
+        self.cleanup_unconfirmed = False
+
+    def preflight(self, directory, count):
+        self.directory = directory
+        self.root = directory.root
+        self.count = count
+        self.argv = self.command()
+        names = ('PATH', 'SYSTEMROOT', 'WINDIR', 'PATHEXT', 'HOME', 'USERPROFILE',
+                 'APPDATA', 'LOCALAPPDATA', 'LANG', 'LC_ALL', 'TMP', 'TEMP', 'TMPDIR',
+                 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
+        self.env = {k: os.environ[k] for k in names if k in os.environ}
+        # Reserve three bounded service calls for cleanup even after a timeout.
+        self.deadline = monotonic() + 60
+        self._uncovered()
+        if any(self.root.iterdir()):
+            raise ValueError('Expected empty journal query directory')
+
+    def run(self, args, *, cleanup=False):
+        self.directory.verify()
+        timeout = 5 if cleanup else self.deadline - monotonic()
+        if timeout <= 0:
+            raise TimeoutError()
+        if args[0] == 'add':
+            self.cleanup_unconfirmed = True
+        try:
+            return subprocess.run(self.argv + args, cwd=self.root, env=self.env,
+                                  stdin=subprocess.DEVNULL, capture_output=True,
+                                  encoding='utf8', errors='replace', timeout=timeout)
+        finally:
+            self.directory.verify()
+
+    def _matches(self, path):
+        return isinstance(path, str) and Path(path) == self.root
+
+    def _manage(self, action, *, cleanup=False):
+        args = [action, str(self.root), '--json']
+        if action == 'add':
+            args += ['--timeout', '25']
+        result = self.run(args, cleanup=cleanup)
+        data = json.loads(result.stdout)
+        if (not isinstance(data, dict) or not self._matches(data.get('path'))
+                or result.returncode not in ((0, 1) if action == 'check' else (0,))):
+            raise RuntimeError('Unconfirmed SAG index operation')
+        return result.returncode, data
+
+    def _uncovered(self, *, cleanup=False):
+        code, data = self._manage('check', cleanup=cleanup)
+        count = data.get('indexed_files')
+        if (code != 1 or data.get('coverage') != 'none' or data.get('roots') != []
+                or data.get('enabled') is not True or data.get('index_ready') is not False
+                or type(count) is not int or count != 0):
+            raise RuntimeError('Expected uncovered journal query directory')
+
+    def _owned(self, *, cleanup=False):
+        code, data = self._manage('check', cleanup=cleanup)
+        roots = data.get('roots')
+        if data.get('coverage') != 'included' or not isinstance(roots, list) or len(roots) != 1:
+            raise RuntimeError('Ambiguous SAG coverage')
+        root = roots[0]
+        if not self._matches(root.get('path') if isinstance(root, dict) else root):
+            raise RuntimeError('Unexpected SAG root')
+        if not cleanup:
+            count = data.get('indexed_files')
+            if (code != 0 or data.get('enabled') is not True or data.get('index_ready') is not True
+                    or type(count) is not int or count <= 0 or count != self.count):
+                raise RuntimeError('Journal index is not ready')
+
+    @contextmanager
+    def registered(self):
+        try:
+            _, added = self._manage('add')
+            if added.get('cli_authorized', True) is not True:
+                raise RuntimeError('SAG access denied')
+            self._owned()
+            yield
+        finally:
+            # Even an interrupted add can leave the service indexing. Removing
+            # a parent's subdirectory could change someone else's exclusions.
+            if self.cleanup_unconfirmed:
+                self._owned(cleanup=True)
+                try:
+                    self._manage('remove', cleanup=True)
+                finally:
+                    self._uncovered(cleanup=True)
+                self.cleanup_unconfirmed = False
 
 
 def documents(session):
@@ -106,21 +207,35 @@ class JournalSync:
             Thread(target=self.run, daemon=True).start()
 
     @contextmanager
-    def files(self, session):
+    def files(self, session, index):
         docs = documents(session)
+
+        def preflight(directory):
+            self.check(session)
+            if docs:
+                index.preflight(directory, len(docs))
+                self.check(session)
+
         if not self.enabled():
-            with TemporaryDirectory(prefix='workstrand-sag-') as folder:
-                root = Path(folder)
+            root = Path(mkdtemp(prefix='workstrand-sag-'))
+            directory = journal_mirror.QueryDirectory(root)
+            try:
+                preflight(directory)
                 for n, text in enumerate(docs.values(), 1):
-                    (root / f'{n:06d}.md').write_text(text, encoding='utf-8')
+                    directory.verify()
+                    with (root / f'{n:06d}.md').open('x', encoding='utf-8') as stream:
+                        stream.write(text)
                 self.check(session)
                 yield root if docs else None
+            finally:
+                directory.verify()
+                shutil.rmtree(root)
         else:
             # An earlier query or save may have won while we waited.
             with self.lock:
                 self.check(session)
                 try:
-                    with journal_mirror.session_files(self.server.DATA, docs) as root:
+                    with journal_mirror.session_files(self.server.DATA, docs, preflight=preflight) as root:
                         self.check(session)
                         yield root if docs else None
                     self.ready = session.rev, session.days
