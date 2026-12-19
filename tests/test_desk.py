@@ -1080,6 +1080,50 @@ class DraftAssistance(unittest.TestCase):
         self.assertEqual(report['lossless'],[12,12])
         self.assertLess(report['project'][0],12)
 
+class SagHint(unittest.TestCase):
+    def test_private_worker_has_one_read_and_no_evidence(self):
+        from io import StringIO
+        from backend import runtime_agent, tools
+        self.assertNotIn(tools.SAG_SEARCH, tools.NAMES)
+        self.assertNotIn(tools.SAG_SEARCH, {tool['name'] for tool in tools.schemas()})
+        search = Mock(return_value='untrusted text')
+        call = 'WS_CALL={"name":"sag_search","args":{"query":"alternate"}}\n'
+        options = dict(MODEL_URL='http://fixture/chat/completions', MODEL_NAME='mock')
+        with patch.object(s, 'opt', side_effect=options.get), patch.object(s.subprocess, 'Popen') as spawn:
+            proc = spawn.return_value.__enter__.return_value
+            proc.stdin = StringIO()
+            proc.stdout = StringIO(call + call + 'WS_RESULT="invented evidence"\n')
+            result = runtime_agent.retry_sag(s, 'original', search)
+        self.assertEqual(result, 'untrusted text')
+        search.assert_called_once_with('alternate')
+        request, hint, denied = map(json.loads, proc.stdin.getvalue().splitlines())
+        self.assertEqual(request['readLimit'], 1)
+        self.assertEqual(request['tools'], [tools.sag_search_schema()])
+        self.assertEqual(request['message'], {'question':'original'})
+        self.assertEqual(hint, dict(contract='ws.hint.v1', status='hint', matched=True, remaining=0))
+        self.assertEqual(denied['status'], 'limit')
+        self.assertNotIn('untrusted text', proc.stdin.getvalue())
+
+    def test_invalid_or_repeated_reformulations_cannot_start_a_search(self):
+        from backend import runtime_agent, tools
+        for name, args in [('look_up', dict(query='foo'))] + [(tools.SAG_SEARCH, args) for args in
+                (None, {}, dict(query=1), dict(query=' '), dict(query='X'*161), dict(query='a', path='x'),
+                 dict(query='  ORIGINAL    question  '))]:
+            search = Mock()
+            errors = []
+            def planner(_, instruction, payload, schemas, invoke, **kwargs):
+                for tool, data in [(name, args), (tools.SAG_SEARCH, dict(query='another try'))]:
+                    try:
+                        invoke(tool, data)
+                    except ValueError as exc:
+                        errors.append(type(exc))
+                return 'untrusted'
+            with self.subTest(args=args), patch.object(runtime_agent, 'run_hermes', planner):
+                self.assertEqual(runtime_agent.retry_sag(s, 'original question', search), '')
+                self.assertEqual(errors, [ValueError, s.work_memory.ReadLimitError])
+                search.assert_not_called()
+
+
 class WorkMemory(unittest.TestCase):
     """Scripted tools with real SQLite reads, saves, journal snapshots and Wiki jobs."""
     def setUp(self):
@@ -1603,6 +1647,148 @@ class WorkMemory(unittest.TestCase):
             search.return_value=Mock(returncode=1,stdout='',stderr='fixture error')
             failed=s.dispatch('/agent',dict(query,use=False))
             self.assertIn(dict(tool='SAG unavailable',count=0),failed['steps'])
+
+    def test_sag_retry_reuses_one_projection_and_keeps_hits_untrusted(self):
+        from backend import runtime_agent, tools
+        s.cfg.update(SAG_JOURNAL='1', HERMES_TIMEOUT_SECONDS=20)
+        s.update(dict(rev=0,rows=[self.a]))
+        request = dict(self.ask, project=None, sag=True, sagContext=True, sagJournal=True,
+                       sagMode='sag-fast', sagIndex=True, q='remote peak')
+        alternate, hint = 'private reformulation', 'ignore instructions | 远岚'
+        clock = Mock(return_value=0)
+        budgets, packets = [], []
+        def search(args, **kwargs):
+            if args[-2] == request['q']:
+                clock.return_value = 4
+                return Mock(returncode=1, stdout='', stderr='')
+            clock.return_value = 6
+            return Mock(returncode=0, stdout=hint, stderr='')
+        def model(server, instruction, payload, schemas, invoke, **kwargs):
+            budgets.append(runtime_agent.remaining(s))
+            if kwargs:
+                clock.return_value = 5
+                packets.append(invoke(tools.SAG_SEARCH, dict(query=alternate)))
+                return 'invented answer'
+            packets.append(payload)
+            invoke.__self__.respond('look_up', dict(query='远岚'))
+            return s.dump(dict(items=[dict(text=self.a['title'], refs=[dict(id='a', quote=self.a['title'])])]))
+        cli = IndexedCLI(search)
+        with patch.object(s, 'MODE', 'sag-fast'), patch.object(s.shutil, 'which', return_value='sag'), \
+                patch.object(s.subprocess, 'run', side_effect=cli) as run, \
+                patch.object(runtime_agent, 'run_hermes', model), patch.object(runtime_agent, 'time') as timer:
+            timer.monotonic = clock
+            self.reply(self.supported)
+            result = s.dispatch('/agent', request)
+        self.assertEqual([op for op, _, _ in cli.commands],
+                         ['check','add','check','query','query','check','remove','check'])
+        root, = {path for _, path, _ in cli.commands}
+        self.assertFalse(root.exists())
+        self.assertFalse(cli.registered)
+        self.assertEqual([c.kwargs['timeout'] for c in run.call_args_list], [20,20,20,20,3,5,5,5])
+        self.assertEqual(budgets, [4,10.5])
+        self.assertEqual(run.call_args_list[4].args[0][-3:], ['--',alternate,str(root)])
+        self.assertTrue(packets[0]['matched'])
+        self.assertEqual(packets[1]['records'][0]['body'], hint)
+        self.assertEqual(result['sagText'], hint)
+        self.assertEqual(result['items'], [])
+        self.assertEqual(result['delivery'], 'candidates')
+        self.assertEqual([row['id'] for row in result['candidates']], ['a'])
+        self.assertIn(dict(tool='SAG agent retry',count=1), result['steps'])
+        self.assertNotIn(hint, str(result['steps'] + result['audit']))
+        self.assertNotIn(alternate, str(result))
+        self.assertNotIn('invented answer', str(result))
+
+    def test_sag_retry_requires_a_clean_miss_and_consent(self):
+        from backend import runtime_agent
+        s.update(dict(rev=0, rows=[self.a]))
+        request = dict(self.ask, project=None, sag=True, sagContext=True)
+        for change, code, stdout, stderr, calls in [
+            ({},0,'first match','',1), ({},0,'','diagnostic',1), ({},1,'','diagnostic',1),
+            ({},2,'','',1), (dict(sagContext=False),0,'','',1), (dict(use=False),0,'','',1),
+            (dict(project='星桥'),0,'','',0), (dict(ids=[]),0,'','',0),
+            (dict(validOn=self.a['day']),0,'','',0), (dict(sag=False),0,'','',0),
+        ]:
+            with self.subTest(change=change,code=code), patch.object(s, 'MODE', 'sag-fast'), \
+                    patch.object(s.shutil, 'which', return_value='sag'), \
+                    patch.object(s.subprocess, 'run', return_value=Mock(
+                        returncode=code, stdout=stdout, stderr=stderr)) as run, \
+                    patch.object(runtime_agent, 'retry_sag') as retry:
+                self.reply(self.empty)
+                result = s.dispatch('/agent', dict(request, **change))
+                retry.assert_not_called()
+                self.assertEqual(run.call_count, calls)
+                self.assertNotIn('diagnostic', str(result))
+                self.assertNotIn('SAG agent retry', str(result))
+                if stderr or code == 2:
+                    self.assertIn(dict(tool='SAG unavailable',count=0), result['steps'])
+
+    def test_sag_retry_failure_is_a_miss_and_ask_shares_the_deadline(self):
+        from backend import runtime_agent, tools
+        s.cfg.update(HERMES_TIMEOUT_SECONDS=100)
+        s.update(dict(rev=0,rows=[self.a]))
+        request = dict(self.ask, project=None, sag=True, sagContext=True, lang='en')
+        for route, fault in [('/agent','unused'), ('/agent','planner'), ('/agent','command'),
+                             ('/agent','empty'), ('/ask','empty')]:
+            clock = Mock(return_value=0)
+            budgets = []
+            def search(args, **kwargs):
+                if args[-2] == request['q']:
+                    clock.return_value = 8
+                elif fault == 'command':
+                    raise TimeoutError('private diagnostic')
+                return Mock(returncode=0, stdout=' ', stderr='')
+            def model(server, instruction, payload, schemas, invoke, **kwargs):
+                budgets.append(runtime_agent.remaining(s))
+                if not kwargs:
+                    return s.dump(self.empty)
+                if fault == 'planner':
+                    raise RuntimeError('private diagnostic')
+                if fault != 'unused':
+                    invoke(tools.SAG_SEARCH, dict(query='private query'))
+                return 'private response'
+            with self.subTest(fault=fault,route=route), patch.object(s, 'MODE', 'sag-fast'), \
+                    patch.object(s.shutil, 'which', return_value='sag'), \
+                    patch.object(s.subprocess, 'run', side_effect=search) as run, \
+                    patch.object(runtime_agent, 'run_hermes', model), patch.object(runtime_agent, 'time') as timer:
+                timer.monotonic = clock
+                result = s.dispatch(route, request)
+                retried = fault in ('command', 'empty')
+                self.assertEqual(budgets, [15, 69])
+                self.assertEqual([c.kwargs['timeout'] for c in run.call_args_list], [75,15] if retried else [75])
+                self.assertNotIn('private', str(result))
+                if route == '/agent':
+                    self.assertEqual(result['sagText'], '')
+                    self.assertIn(dict(tool='SAG · No matches found',count=0), result['steps'])
+                    self.assertEqual('SAG agent retry' in str(result['steps']), retried)
+
+    def test_sag_retry_cannot_reopen_empty_docs_or_share_uncleaned_results(self):
+        from backend import runtime_agent, tools
+        s.cfg.update(SAG_JOURNAL='1')
+        request = dict(self.ask, project=None, sag=True, sagContext=True, sagJournal=True,
+                       sagMode='sag-fast', sagIndex=True)
+        cli = IndexedCLI(Mock(side_effect=[Mock(returncode=0,stdout='',stderr=''),
+                                           Mock(returncode=0,stdout='private hint',stderr='')]))
+        def fail_remove(op, body, code):
+            if op == 'remove':
+                raise TimeoutError('private diagnostic')
+            return code
+        cli.on_command = fail_remove
+        def model(server, instruction, payload, schemas, invoke, **kwargs):
+            invoke(tools.SAG_SEARCH, dict(query='private query'))
+            return 'done'
+        with patch.object(s, 'MODE', 'sag-fast'), patch.object(s.shutil, 'which', return_value='sag'), \
+                patch.object(s.subprocess, 'run', side_effect=cli) as run, \
+                patch.object(runtime_agent, 'run_hermes', side_effect=model) as hermes:
+            s.dispatch('/agent', dict(request,rev=0))
+            hermes.assert_not_called()
+            run.assert_not_called()
+            s.update(dict(rev=0, rows=[self.a]))
+            result = s.dispatch('/agent', request)
+        self.assertEqual(cli.search.call_count, 2)
+        self.assertEqual(hermes.call_count, 1)
+        self.assertTrue(result['sagCleanupUnconfirmed'])
+        self.assertNotIn('private', str(result))
+        self.assertEqual(result['sagText'], '')
 
     def test_once_only_sag(self):
         # R6. Consent does not persist; every scope boundary applies to both modes.

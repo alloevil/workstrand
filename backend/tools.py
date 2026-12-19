@@ -36,6 +36,23 @@ TOOLS = {
 NAMES = {v[0]: key for key, v in TOOLS.items()}
 SCOPE_FIELDS = {'rev','project','ids','start','end','validOn','knownAt'}
 ORIGINAL_LOOKUP = 'look_up_original'
+SAG_SEARCH = 'sag_search'
+
+
+def sag_search_schema():
+    """Private to the single retry after an empty SAG search."""
+    return dict(name=SAG_SEARCH, description='Try one alternative short search phrase.',
+                parameters=dict(type='object', properties=dict(query=dict(TEXT)),
+                                required=['query'], additionalProperties=False))
+
+
+def sag_search_query(args, original):
+    if not isinstance(args, dict) or set(args) != {'query'}:
+        raise ValueError('Expected one search phrase')
+    query = facts.required(args['query'], 160).strip()
+    if ' '.join(query.casefold().split()) == ' '.join(original.casefold().split()):
+        raise ValueError('Expected a different search phrase')
+    return query
 
 
 def original_lookup_schema():
@@ -49,6 +66,8 @@ def original_lookup_schema():
 
 def packet(name,value,remaining):
     """Serialize the query result only at the Hermes transport boundary."""
+    if name == SAG_SEARCH:
+        return dict(contract='ws.hint.v1', status='hint', matched=value['matched'] is True, remaining=0)
     result=dict(contract='ws.read.v1',remaining=remaining,records=[])
     if isinstance(value,dict):
         result.update(value)

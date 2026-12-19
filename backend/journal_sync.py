@@ -20,8 +20,9 @@ class CleanupError(RuntimeError):
 class Index:
     """One query, one previously uncovered directory, one pinned CLI."""
 
-    def __init__(self, command):
+    def __init__(self, command, *, remaining=None):
         self.command = command
+        self.remaining = remaining
         self.cleanup_unconfirmed = False
 
     def preflight(self, directory, count):
@@ -42,6 +43,8 @@ class Index:
     def run(self, args, *, cleanup=False):
         self.directory.verify()
         timeout = 5 if cleanup else self.deadline - monotonic()
+        if not cleanup and self.remaining is not None:
+            timeout = min(timeout, self.remaining())
         if timeout <= 0:
             raise TimeoutError()
         if args[0] == 'add':

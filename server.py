@@ -2,7 +2,7 @@
 import sys
 from backend import memory_engine as mem
 from backend import intelligence as intel
-from backend import task_judgment, entry, work_memory, facts, tools, journal_sync
+from backend import task_judgment, entry, work_memory, facts, tools, journal_sync, runtime_agent
 SELF=sys.modules[__name__]
 from datetime import date
 import hashlib
@@ -492,22 +492,31 @@ def worker(stop=None):
             if changed.rowcount and status=='ok':
                 WIKI.set()
 
-def sag(q, *, content=False, session=None, index=False):
+def sag(q, *, content=False, session=None, index=False, retry=None):
+    def search(root, temporary=None):
+        def lookup(query):
+            if temporary is not None:
+                JOURNAL.check(session)
+            return _run_sag(query, content or temporary is not None, root, temporary)
+        text = lookup(q)
+        if retry is not None and not text.strip():
+            return retry(lookup)
+        return text
+
     if str(opt('SAG_JOURNAL')) != '1':
-        return _run_sag(q, content, ROOT)
+        return search(ROOT)
     if session is None:
         raise ValueError('Journal session required')
     if index is not True or not journal_search() or not q.strip():
         raise ValueError('Journal indexing consent required')
-    temporary = journal_sync.Index(_sag_command)
+    temporary = journal_sync.Index(_sag_command, remaining=lambda: runtime_agent.remaining(SELF))
     try:
         with JOURNAL.files(session, temporary) as root:
             if not root:
                 return ''
             with temporary.registered():
-                JOURNAL.check(session)
                 # The isolated folder will disappear. Return readable matches only.
-                return _run_sag(q, True, temporary.root, temporary)
+                return search(temporary.root, temporary)
     finally:
         # A second failure while closing the local folder must not hide this warning.
         if temporary.cleanup_unconfirmed:
@@ -543,9 +552,10 @@ def _run_sag(q, content, root, temporary=None):
     if temporary is not None:
         r=temporary.run(args)
     else:
-        r=subprocess.run(_sag_command()+args,capture_output=True,encoding='utf8',errors='replace',timeout=75,cwd=root)
-    if r.returncode not in (0,1) or (r.returncode==1 and
-            (r.stderr and r.stderr.strip() or temporary is not None and r.stdout.strip())):
+        r=subprocess.run(_sag_command()+args,capture_output=True,encoding='utf8',errors='replace',
+                         timeout=min(75, runtime_agent.remaining(SELF)),cwd=root)
+    if (r.returncode not in (0,1) or (r.returncode==1 or not r.stdout.strip()) and r.stderr and r.stderr.strip()
+            or r.returncode==1 and temporary is not None and r.stdout.strip()):
         raise RuntimeError()
     return r.stdout[:12000] or ('' if content else '未找到匹配结果')
 
@@ -619,6 +629,9 @@ def dispatch(path,d,*,http=False):
         if journal_search() and intel.sag_allowed(d):
             if d.get('sagIndex') is not True or http and type(d.get('rev')) is not int:
                 raise ValueError('Journal indexing requires consent and a current revision')
+    if path=='/agent' or path=='/ask' and d.get('use'):
+        with runtime_agent.answer_budget(SELF):
+            return intel.agent(SELF,d) if path=='/agent' else respond(d)
     if path=='/ask':
         return respond(d)
     if path=='/reports':
@@ -627,8 +640,6 @@ def dispatch(path,d,*,http=False):
         return intel.wiki_revision(SELF,d)
     if path=='/project-links':
         return intel.link_suggestions(SELF,d)
-    if path=='/agent':
-        return intel.agent(SELF,d)
     if path=='/journal':
         if d.get('view') == 'timeline':
             return work_memory.timeline_view(SELF,{k:v for k,v in d.items() if k!='view'})

@@ -907,14 +907,21 @@ def external_context(session, d, query, use_model):
     if s.MODE not in ('sag-text','sag-fast','sag-deep'):
         return ''
     share = d.get('sagContext') is True and use_model
+    def retry(search):
+        from . import runtime_agent
+        def lookup(alternative):
+            session.steps.append(dict(tool='SAG agent retry', count=1))
+            return search(alternative)
+        return runtime_agent.retry_sag(s, query, lookup)
+
     try:
+        options = dict(content=True, retry=retry) if share else {}
         if str(s.opt('SAG_JOURNAL')) == '1':
-            text = s.sag(query, content=share, session=session, index=d.get('sagIndex'))
-            if not text.strip():
-                session.steps.append(dict(tool=sag_no_matches(d), count=0))
-                return ''
-        else:
-            text = s.sag(query, content=True) if share else s.sag(query)
+            options.update(session=session, index=d.get('sagIndex'))
+        text = s.sag(query, **options)
+        if not text.strip():
+            session.steps.append(dict(tool=sag_no_matches(d), count=0))
+            return ''
     except journal_sync.CleanupError:
         session.sag_cleanup_unconfirmed = True
         session.steps.append(dict(tool='SAG cleanup unconfirmed', count=0))
