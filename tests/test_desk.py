@@ -170,9 +170,10 @@ class TaskJudgment(unittest.TestCase):
             self.assertTrue(self.task([opened,msg],msg['day'])['done'])
             self.assertFalse(self.task([opened,msg])['done'])
         self.assertEqual(candidates(b,[dict(a,title='示例科技承诺周五提供复核报告')]), [])
-        with patch.object(s,'chat',return_value='{"summary":"x"}') as model:
-            s.extract(dict(b,body='x'*14001), tasks)
-            self.assertFalse(json.loads(model.call_args.args[1])['tasks'])
+        with patch.object(s,'opt',{}.get), patch.object(s,'chat') as model:
+            with self.assertRaises(s.TooLong):
+                s.extract(dict(b,body='x'*14001), tasks)
+            model.assert_not_called()
 
     def test_ambiguous_targets_and_independent_review(self):
         from backend.task_judgment import candidates, response
@@ -355,6 +356,425 @@ class TaskJudgment(unittest.TestCase):
                 self.assertTrue(self.task(result['rows'])['done'])
             s.setup()
             self.assertTrue(self.task(wait_result()['rows'])['done'])
+
+    @contextmanager
+    def backfill_worker(self, settings, chat):
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), \
+                patch.object(s,'AUTO',True), patch.object(s,'opt',settings.get), \
+                patch.object(s,'chat',side_effect=chat), extraction_worker():
+            yield
+
+    def pool(self, count):
+        return [dict(self.a,id=f'plan-{i:030}',title=f'待办：核对第{i:03}页',
+                     captureMode='semantic',knowledge={'summary':'plan'}) for i in range(count)]
+
+    def test_large_task_pool_is_opt_in_complete_and_scoped(self):
+        from backend.events import work_id
+        from workstrand import analyze
+        for count, enabled in [(80,None),(81,None),(81,False),(120,True)]:
+            settings = {} if enabled is None else dict(AUTO_LARGE_TASKS=enabled)
+            plans = self.pool(count)
+            target = plans[-1]
+            source = dict(self.b,title=f'第{count-1:03}页已核对',body='风险：纸张不足')
+            uid = work_id(target,'todo',target['title'])
+            calls = []
+            def chat(_, wire):
+                tasks = json.loads(wire)['tasks']
+                calls.append(tasks)
+                changes = [dict(workId=uid,action='completed',quote=source['title'])] if tasks else []
+                return json.dumps(dict(summary='progress',risk=[source['body']],taskUpdates=changes))
+            outside = [dict(target,id='other',p='Other'),dict(target,id='later',day='2026-12-09')]
+            with self.subTest(count=count,enabled=enabled), self.backfill_worker(settings,chat):
+                s.update(dict(rows=plans+outside+[source],rev=0))
+                result = wait_result()
+                skipped = count>80 and not enabled
+                self.assertEqual(result['failed'],0)
+                self.assertEqual(result['largeTasks'],bool(enabled))
+                self.assertEqual(result['taskLimitIds'],[source['id']] if skipped else [])
+                knowledge = result['rows'][-1]['knowledge']
+                self.assertEqual(knowledge['risk'],[source['body']])
+                self.assertNotIn('_taskLimit',knowledge)
+                self.assertEqual(len(calls),1 if skipped else 2)
+                for tasks in calls:
+                    self.assertCountEqual([t['quote'] for t in tasks],[] if skipped else [p['title'] for p in plans])
+                view = analyze(result['rows'],source['p'],source['day'])
+                self.assertEqual([t['source']['note'] for t in view['tasks'] if t['done']],
+                                 [] if skipped else [target['id']])
+                with s.db() as c:
+                    self.assertNotIn('_taskLimit',str(s.mem.snapshot(c)))
+                    self.assertEqual(s.mem.verified_state(s,c)['taskLimitIds'],result['taskLimitIds'])
+
+    def test_candidate_character_budgets_and_global_ambiguity(self):
+        with patch.object(s,'opt',dict(AUTO_LARGE_TASKS=True).get):
+            for count in (81,120):
+                plans = self.pool(count)
+                tasks = s.model_tasks(self.b,plans)
+                self.assertEqual(len(tasks),count)
+                padding = min(12000-sum(len(t['quote']) for t in tasks),22000-len(s.dump(tasks)))
+                self.assertGreater(padding,0)
+                plans[0]['title'] += '文'*padding
+                self.assertEqual(len(s.model_tasks(self.b,plans)),count)
+                plans[0]['title'] += '文'
+                self.assertEqual(s.task_batch(self.b,plans),([],True))
+            plans = self.pool(100)
+            plans[-1]['title'] = plans[0]['title']
+            visible = s.model_tasks(self.b,plans,[plans[0]['id']])
+            self.assertEqual(len(visible),98)
+            self.assertNotIn(plans[0]['title'],[t['quote'] for t in visible])
+            self.assertEqual(len(s.model_tasks(dict(self.b,parent=plans[-1]['id']),plans)),1)
+
+    def test_task_recheck_capacity_and_recovery(self):
+        from backend.events import work_id
+        plans = self.pool(80)
+        target = plans[-1]
+        source = dict(self.b,title='第079页已核对')
+        change = dict(workId=work_id(target,'todo',target['title']),action='completed',quote=source['title'])
+        calls = []
+        def chat(_,wire):
+            req = json.loads(wire)
+            calls.append(len(req['tasks']))
+            return json.dumps(dict(summary='note',taskUpdates=[change] if req['tasks'] else []))
+        with self.backfill_worker(dict(AUTO_RECHECK_TASKS=True),chat):
+            s.update(dict(rows=[source]+plans,rev=0))
+            first = wait_result()
+            before = first['rows'][0]['knowledge'].copy()
+            self.assertEqual(calls,[80,80])
+            first['rows'].append(dict(self.a,id='extra',title='待办：另做复核'))
+            calls.clear()
+            s.update(first)
+            blocked = wait_result()
+            self.assertEqual(calls,[0])
+            self.assertEqual(blocked['taskLimitIds'],[source['id']])
+            self.assertEqual(blocked['rows'][0]['knowledge'],before)
+            blocked['rows'][-1]['title']='背景资料'
+            calls.clear()
+            s.update(blocked)
+            recovered = wait_result()
+            self.assertEqual(recovered['taskLimitIds'],[])
+            self.assertEqual(calls,[0,80,80])
+            self.assertEqual(recovered['rows'][0]['knowledge'],before)
+
+    def test_update_cap_applies_to_review_union_and_retained_updates(self):
+        from backend import task_judgment as judge
+        tasks = judge.personal_tasks(self.pool(81))
+        changes = [dict(workId=t['workId'],quote=f'完成第{i:03}页',action='completed') for i,t in enumerate(tasks)]
+        record = '。'.join(c['quote'] for c in changes)
+        with self.assertRaises(ValueError):
+            judge.validate(changes,tasks,record)
+        active = judge.validate(changes[:80],tasks,record)
+        tasks[-1]['done'] = True
+        reopen = dict(changes[-1],action='reopened')
+        reply = json.dumps(dict(taskUpdates=[reopen]))
+        chat = Mock(side_effect=[reply,reply,json.dumps(dict(taskUpdates=changes[:80]))])
+        with self.assertRaises(ValueError):
+            judge.verify(chat,'{}',active,tasks,record)
+        knowledge = dict(summary='old',taskUpdates=[dict(reopen,version=1)])
+        before = s.dump(knowledge)
+        with patch.object(s,'AUTO',True),patch.object(s,'opt',dict(AUTO_RECHECK_TASKS=True).get), \
+                patch.object(s,'chat',return_value=json.dumps(dict(taskUpdates=changes[:80]))):
+            with self.assertRaises(ValueError):
+                s.recheck(dict(self.b,title=record),self.pool(80),knowledge)
+        self.assertEqual(s.dump(knowledge),before)
+
+    def test_whole_note_limits_and_corrections(self):
+        ending = '更正，暂未通过。'
+        for expanded,limit in [(False,14000),(True,56000)]:
+            calls = []
+            def chat(_, wire):
+                record = json.loads(wire)['record']
+                calls.append(record)
+                return json.dumps(dict(summary='review',decision=[] if record.endswith(ending) else ['通过']))
+            note = dict(self.b,title='通过',body='🌲'*(limit-3-len(ending))+ending)
+            over = dict(note,id='over',body=' '+note['body'])
+            with self.subTest(limit=limit), self.backfill_worker(dict(AUTO_LONG_NOTES=expanded),chat):
+                s.update(dict(rev=0,rows=[note,over]))
+                state = wait_result()
+                self.assertEqual(state['extractLimit'],limit)
+                self.assertEqual(state['tooLongIds'],['over'])
+                self.assertEqual((state['tooLong'],state['failed']),(1,0))
+                self.assertEqual(state['rows'][0]['knowledge']['decision'],[])
+                self.assertEqual(state['rows'][1],over)
+                s.update(state,retry=True)
+                self.assertEqual(wait_result()['tooLongIds'],['over'])
+                self.assertEqual(calls,[note['title']+'\n'+note['body']])
+                with s.db() as c:
+                    self.assertEqual(s.mem.verified_state(s,c)['rows'][1],over)
+
+    def test_long_note_task_evidence_is_complete_on_every_call(self):
+        calls = []
+        def chat(_, wire):
+            req = json.loads(wire)
+            if not req['tasks']:
+                return '{"summary":"note"}'
+            calls.append(req['record'])
+            return json.dumps(dict(summary='note',taskUpdates=[self.change]))
+        note = dict(self.b,title='进展',body='甲'*15000+'\n'+self.b['title'])
+        with self.backfill_worker(dict(AUTO_LONG_NOTES=True,AUTO_RECHECK_TASKS=True),chat):
+            s.update(dict(rev=0,rows=[note]))
+            first = wait_result()
+            first['rows'].append(self.a)
+            s.update(first)
+            state = wait_result()
+            self.assertTrue(self.task(state['rows'])['done'])
+            self.assertEqual(calls,[note['title']+'\n'+note['body']]*2)
+
+    def test_skipped_task_is_not_sent_via_a_later_note(self):
+        calls = []
+        def chat(_, wire):
+            calls.append(json.loads(wire))
+            return '{"summary":"note","taskUpdates":[]}'
+        plan = dict(self.a,title='TODO: keep this excerpt local',body='长'*14000,captureMode='semantic')
+        with self.backfill_worker(dict(AUTO_RECHECK_TASKS=True),chat):
+            s.update(dict(rev=0,rows=[plan,self.b]))
+            state = wait_result()
+            self.assertEqual(state['tooLongIds'],[plan['id']])
+            self.assertEqual([r['record'].strip() for r in calls],[self.b['title']])
+            self.assertEqual(calls[0]['tasks'],[])
+            state['rows'][0]['body']='shortened'
+            s.update(state)
+            self.assertEqual(wait_result()['tooLongIds'],[])
+            self.assertTrue(any(plan['title'] in r['record'] for r in calls))
+
+    def test_restart_separates_legacy_prefix_from_complete_extraction(self):
+        settings = dict(AUTO_LONG_NOTES=True)
+        note = dict(self.b,body='纪'*15000+'撤回')
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), \
+                patch.object(s,'AUTO',True), patch.object(s,'opt',settings.get), \
+                patch.object(s,'chat',return_value='{"summary":"full"}') as model:
+            with extraction_worker():
+                s.update(dict(rev=0,rows=[note,dict(note,id='old')]))
+                self.assertEqual(wait_result()['failed'],0)
+            with s.db() as c:
+                c.execute("UPDATE notes SET ai=? WHERE id='old'",(json.dumps(dict(summary='prefix')),))
+                before = s.mem.snapshot(c)
+            model.reset_mock()
+            for expanded in (False,True):
+                settings['AUTO_LONG_NOTES']=expanded
+                with extraction_worker():
+                    state = wait_result()
+                    self.assertEqual(state['tooLongIds'],['old'])
+                    self.assertNotIn('knowledge',state['rows'][1])
+                    self.assertEqual(state['rows'][0]['knowledge']['summary'],'full')
+                    with s.db() as c:
+                        self.assertEqual(s.mem.snapshot(c),before)
+            model.assert_not_called()
+
+    def test_upgrading_does_not_expand_consent_for_queued_notes(self):
+        settings = dict(AUTO_LONG_NOTES=True)
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), \
+                patch.object(s,'AUTO',True), patch.object(s,'opt',settings.get), \
+                patch.object(s,'chat') as model:
+            s.setup()
+            s.update(dict(rev=0,rows=[dict(self.a,id=key,body='x'*14500) for key in ('pending','failed')]))
+            with s.db() as c:
+                c.execute("UPDATE notes SET status=id")
+                c.execute('PRAGMA user_version=1')
+            with extraction_worker():
+                first = wait_result()
+                s.update(first,retry=True)
+                final = wait_result()
+                self.assertEqual(final['tooLongIds'],['pending','failed'])
+                self.assertEqual(final['failed'],0)
+            model.assert_not_called()
+
+    def test_oversized_competitor_revokes_a_match_without_sending(self):
+        def chat(_, wire):
+            req = json.loads(wire)
+            changes = [self.change] if req['tasks'] else []
+            return json.dumps(dict(summary='note',taskUpdates=changes))
+        for long_source in (False,True):
+            settings = dict(AUTO_LONG_NOTES=long_source,AUTO_RECHECK_TASKS=True)
+            with self.subTest(long_source=long_source), tempfile.TemporaryDirectory() as root, \
+                    patch.object(s,'DATA',Path(root)), patch.object(s,'AUTO',True), \
+                    patch.object(s,'opt',settings.get), patch.object(s,'chat',side_effect=chat) as model:
+                source = dict(self.b,body='y'*15000 if long_source else '')
+                with extraction_worker():
+                    s.update(dict(rev=0,rows=[self.a,source]))
+                    first = wait_result()
+                    self.assertTrue(self.task(first['rows'])['done'])
+                settings['AUTO_LONG_NOTES'] = False
+                model.reset_mock()
+                with extraction_worker():
+                    first['rows'].append(dict(self.a,id='duplicate',body='' if long_source else 'x'*15000))
+                    s.update(first)
+                    final = wait_result()
+                    self.assertNotIn('taskUpdates',final['rows'][1]['knowledge'])
+                    self.assertEqual(final['failed'],0)
+                    self.assertEqual(model.call_count,int(long_source))
+
+    def test_backfill_opt_in_scope_and_history(self):
+        for enabled in (None, False, True):
+            calls = []
+            def chat(_, wire):
+                req = json.loads(wire)
+                calls.append(req)
+                if req['tasks']:
+                    return json.dumps(dict(summary='replacement',taskUpdates=[self.change]))
+                return json.dumps(dict(summary='original'))
+            settings = {} if enabled is None else dict(AUTO_RECHECK_TASKS=enabled)
+            with self.subTest(enabled=enabled), self.backfill_worker(settings, chat):
+                imported = dict(self.b,id='import',title='Imported',knowledge={'summary':'keep'})
+                other = dict(self.b,id='o',p='Elm',title='Elsewhere')
+                cutoff = '2026-12-10T00:00:00.000000+00:00'
+                with patch.object(s.mem,'now',return_value=cutoff):
+                    s.update(dict(rev=0,rows=[self.b,other,imported]))
+                first = wait_result()
+                calls.clear()
+                first['rows'].append(self.a)
+                with patch.object(s.mem,'now',return_value='2026-12-11T00:00:00.000000+00:00'):
+                    s.update(first)
+                result = wait_result()
+                self.assertEqual(result['recheckTasks'],bool(enabled))
+                self.assertEqual(result['failed'],0)
+                self.assertEqual(self.task(result['rows'])['done'],bool(enabled))
+                self.assertEqual(result['rows'][0]['knowledge']['summary'],'original')
+                self.assertEqual(result['rows'][2]['knowledge'],{'summary':'keep'})
+                self.assertEqual([r['record'].strip() for r in calls],
+                                 [self.a['title']] + ([self.b['title']]*2 if enabled else []))
+                calls.clear()
+                s.update(result)
+                self.assertEqual(wait_result()['pending'],0)
+                self.assertFalse(calls)
+                with s.db() as c:
+                    old = s.mem.snapshot(c,cutoff)
+                    self.assertTrue(old['ok'])
+                    self.assertNotIn('a',{r['id'] for r in old['rows']})
+                    self.assertNotIn('taskUpdates',str(old))
+                    self.assertEqual(c.execute('SELECT count(*) FROM journal').fetchone()[0],4)
+
+    def test_backfill_extracted_task_retry_and_ambiguity(self):
+        plan = dict(self.a,captureMode='semantic')
+        fail = True
+        def chat(_, wire):
+            req = json.loads(wire)
+            if req['record'].strip()==plan['title']:
+                return json.dumps(dict(summary='plan',todo=[plan['title']],taskUpdates=[]))
+            if not req['tasks']:
+                return '{"summary":"result"}'
+            if fail:
+                raise TimeoutError()
+            return json.dumps(dict(summary='new',taskUpdates=[self.change]))
+        with self.backfill_worker(dict(AUTO_RECHECK_TASKS=True), chat):
+            s.update(dict(rev=0,rows=[self.b]))
+            first = wait_result()
+            first['rows'].append(plan)
+            s.update(first)
+            failed = wait_result()
+            self.assertEqual(failed['failed'],1)
+            self.assertFalse(self.task(failed['rows'])['done'])
+            self.assertEqual(failed['rows'][0]['knowledge']['summary'],'result')
+            fail = False
+            s.update(failed,retry=True)
+            done = wait_result()
+            self.assertEqual(done['failed'],0)
+            self.assertTrue(self.task(done['rows'])['done'])
+            self.assertEqual(done['rows'][0]['knowledge']['summary'],'result')
+            done['rows'].append(dict(plan,id='duplicate'))
+            s.update(done)
+            ambiguous = wait_result()
+            self.assertEqual(ambiguous['failed'],0)
+            self.assertNotIn('taskUpdates',ambiguous['rows'][0]['knowledge'])
+            ambiguous['rows'][2]['title']='背景资料'
+            s.update(ambiguous)
+            unique = wait_result()
+            self.assertEqual(unique['failed'],0)
+            self.assertTrue(self.task(unique['rows'])['done'])
+
+    def test_backfill_replays_a_later_reopening(self):
+        reopen = dict(self.b,id='c',title='撤回提交，报告要重做',day='2026-12-07')
+        def chat(_, wire):
+            req = json.loads(wire)
+            changes = []
+            if req['tasks']:
+                if req['record'].strip()==self.b['title']:
+                    changes = [self.change]
+                elif req['tasks'][0]['done']:
+                    changes = [dict(self.change,action='reopened',quote=reopen['title'])]
+            return json.dumps(dict(summary='note',taskUpdates=changes))
+        with self.backfill_worker(dict(AUTO_RECHECK_TASKS=True), chat):
+            s.update(dict(rev=0,rows=[self.a,reopen]))
+            result = wait_result()
+            result['rows'].append(self.b)
+            s.update(result)
+            result = wait_result()
+            self.assertEqual(result['failed'],0)
+            self.assertTrue(self.task(result['rows'],self.b['day'])['done'])
+            self.assertFalse(self.task(result['rows'])['done'])
+            self.assertEqual(result['rows'][1]['knowledge']['taskUpdates'][0]['action'],'reopened')
+
+    def test_backfill_replaces_a_match_but_respects_a_dismissal(self):
+        from backend.events import work_id
+        from workstrand import analyze
+        alternate = dict(self.a,id='c',title='明天提交另一份审图报告')
+        target = work_id(alternate,'todo',alternate['title'])
+        outcome = dict(self.b,title=self.b['title']+'，等待复核')
+        def chat(_, wire):
+            req = json.loads(wire)
+            updates = []
+            if req['record'].strip()==outcome['title']:
+                updates = ([dict(self.change,workId=target)] if len(req['tasks'])==2
+                           else [dict(self.change,quote=outcome['title'])])
+            return json.dumps(dict(summary='note',taskUpdates=updates))
+        for ignore in (False,True):
+            with self.subTest(ignore=ignore), self.backfill_worker(dict(AUTO_RECHECK_TASKS=True), chat):
+                s.update(dict(rev=0,rows=[self.a,dict(outcome)]))
+                first = wait_result()
+                self.assertTrue(self.task(first['rows'])['done'])
+                if ignore:
+                    first['rows'][1]['ignoredEvents'] = [outcome['title']]
+                first['rows'].append(dict(alternate))
+                s.update(first)
+                final = wait_result()
+                self.assertEqual(final['failed'],0)
+                tasks = analyze(final['rows'],'Pine','2026-12-15')['tasks']
+                self.assertEqual({t['workId']:t['done'] for t in tasks},
+                                 {self.uid:False,target:not ignore})
+
+    def test_editing_first_confirmation_rechecks_next_source(self):
+        again = dict(self.b,id='c',day='2026-12-07',title='最终确认已提交审图报告')
+        def chat(_, wire):
+            req = json.loads(wire)
+            text = req['record'].strip()
+            changes = []
+            if text in (self.b['title'],again['title']) and not req['tasks'][0]['done']:
+                changes = [dict(self.change,quote=text)]
+            return json.dumps(dict(summary='note',taskUpdates=changes))
+        with self.backfill_worker(dict(AUTO_RECHECK_TASKS=True), chat):
+            s.update(dict(rev=0,rows=[self.a,self.b,again]))
+            first = wait_result()
+            self.assertEqual(first['failed'],0)
+            self.assertNotIn('taskUpdates',first['rows'][2]['knowledge'])
+            first['rows'][1]['title']='当时尚未提交审图报告'
+            s.update(first)
+            final = wait_result()
+            self.assertEqual(final['failed'],0)
+            self.assertFalse(self.task(final['rows'],self.b['day'])['done'])
+            self.assertTrue(self.task(final['rows'])['done'])
+
+    def test_backfill_revokes_duplicate_before_restart_without_consent(self):
+        settings = dict(AUTO_RECHECK_TASKS=True)
+        def chat(_, wire):
+            req = json.loads(wire)
+            changes = [self.change] if req['record'].strip()==self.b['title'] else []
+            return json.dumps(dict(summary='note',taskUpdates=changes))
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), \
+                patch.object(s,'AUTO',True), patch.object(s,'opt',settings.get), \
+                patch.object(s,'chat',side_effect=chat) as model:
+            with extraction_worker():
+                s.update(dict(rev=0,rows=[self.a,self.b]))
+                first = wait_result()
+                self.assertTrue(self.task(first['rows'])['done'])
+            first['rows'].append(dict(self.a,id='another'))
+            saved = s.update(first)
+            self.assertNotIn('taskUpdates',saved['rows'][1]['knowledge'])
+            model.reset_mock()
+            settings['AUTO_RECHECK_TASKS'] = False
+            with extraction_worker():
+                result = wait_result()
+                self.assertEqual(result['failed'],0)
+                self.assertNotIn('taskUpdates',result['rows'][1]['knowledge'])
+                self.assertEqual([json.loads(c.args[1])['record'].strip() for c in model.call_args_list],
+                                 [self.a['title']])
 
     def test_upgrade_preserves_existing_only(self):
         a,b=self.a,self.b

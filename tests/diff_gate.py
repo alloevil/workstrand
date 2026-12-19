@@ -36,6 +36,7 @@ def draft_assistance(browser, app, collect):
     errors=[]
     requests=[]
     saved=[]
+    limits={}
     p.on('pageerror',lambda e: errors.append(str(e)))
     settings=dict(name='',url='',auto=False,use=False,role='research',runtime='hermes',locked=[])
     def service(route):
@@ -73,8 +74,11 @@ def draft_assistance(browser, app, collect):
             return route.fulfill(json=dict(items=items))
         if r.url==host+'save':
             saved.append(r.post_data_json['rows'])
+            if limits:
+                limits['tooLongIds']=[x['id'] for x in saved[-1]
+                                      if len(x['title']+'\n'+x['body'])>limits['extractLimit']]
             return route.fulfill(json=dict(rows=saved[-1],rev=1+len(saved),mode='sqlite',
-                                          modelReady=True,suggestDraft=True,draftMemory=True))
+                                          modelReady=True,suggestDraft=True,draftMemory=True,**limits))
         route.abort()
     p.route('**/*',service)
     p.goto(host)
@@ -348,6 +352,52 @@ def draft_assistance(browser, app, collect):
         expect(p.locator('#modal')).to_be_hidden()
     row.get_by_text('项目记忆').click()
     expect(p.locator('body')).to_have_attribute('data-page','4')
+
+    # Save a long original alongside a different note whose task review was skipped.
+    p.evaluate('nav(0)')
+    task_id=p.evaluate("data.find(x=>x.p==='改正'&&!x.wiki).id")
+    limits.update(auto=True,backend='QA',largeTasks=True,taskLimitIds=[task_id],extractLimit=14000)
+    body='附录。'*4700+'末尾说明'
+    note.fill('长文测试\n'+body)
+    note.press('Control+Enter')
+    notice='原文已保存。超长记录未自动提取，请拆分或缩短后再保存。'
+    toast=p.locator('#toast')
+    status=p.locator('#status')
+    expect(toast).to_have_text(notice)
+    expect(note).to_have_value('')
+    assert saved[-1][0]['body']==body
+    long_id=saved[-1][0]['id']
+    expect(status).to_contain_text('1 条记录因长度跳过自动提取，当前字符上限 14000')
+    expect(status).to_contain_text('允许发送超过 80 条待办摘录')
+    expect(status).to_contain_text('1 条记录因候选超限跳过待办核对，请手动检查')
+    assert p.evaluate('id=>skippedExtraction(id)',long_id)
+    assert not p.evaluate('id=>skippedExtraction(id)',task_id)
+    modal=p.locator('#modal')
+    p.evaluate('id=>trace(id)',task_id)
+    expect(modal).to_contain_text('此前待办候选超限，请手动核对')
+    expect(modal).not_to_contain_text('此前因长度跳过自动提取')
+    p.keyboard.press('Escape')
+    p.evaluate("tip('')")
+    p.locator('.entry').filter(has_text='长文测试').get_by_label('编辑记录').click()
+    expect(modal.locator('h2')).to_contain_text('此前因长度跳过自动提取')
+    expect(modal.locator('#eb')).to_have_value(body)
+    modal.locator('#et').fill('长文修订')
+    modal.locator('#ok').click()
+    expect(modal).to_be_hidden()
+    expect(toast).to_have_text(notice)
+    assert saved[-1][0]['title']=='长文修订' and saved[-1][0]['body']==body
+    p.evaluate('switchWorkspace()')
+    expect(status).to_have_text('示例 · 仅本次有效')
+    assert p.evaluate('ids=>ids.map(id=>extractionNotice(id))',[long_id,task_id])==['','']
+    assert not p.evaluate('id=>skippedExtraction(id)',long_id)
+    p.evaluate('switchWorkspace()')
+    p.evaluate('id=>edit(id)',long_id)
+    modal.locator('#eb').fill('缩短后的记录')
+    modal.locator('#ok').click()
+    expect(modal).to_be_hidden()
+    expect(status).not_to_contain_text('因长度跳过')
+    expect(status).to_contain_text('因候选超限')
+    assert p.evaluate('id=>extractionNotice(id)',long_id)==''
     assert not errors,errors
     collect(p)
     p.context.close()
