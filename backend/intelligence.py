@@ -996,23 +996,27 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
             with runtime_agent.answer_budget(s):
                 with runtime_agent.reader_budget(s):
                     raw = run_reader(session, instruction, payload, d.get('semantic') is True)
+                    candidate_sources = set(getattr(session,'external_turn_sources',set()))
+                    if session.external:
+                        # Scripted transports may invoke Reader.invoke directly. The
+                        # session's offered originals are the same unified boundary.
+                        candidate_sources.update(row['id'] for row in session.sources)
+                    candidates = []
+                    seen_candidates = set()
+                    for row in session.sources:
+                        key = row['id']
+                        if (key == 'external:sag' or key in seen_candidates
+                                or key not in candidate_sources or key not in session.allowed
+                                or session.notes[key].get('wiki')):
+                            continue
+                        seen_candidates.add(key)
+                        candidates.append(dict(
+                            ((field,session.allowed[key][field])
+                             for field in ('id','p','day','title','body')),
+                            sourceVersion=row.get('sourceVersion',1)))
                     runtime_agent.remaining(s)
                 stage = 'answer format'
                 checked = verify(raw, session.sources, lang, originals=session.allowed, rejections=rejections)
-                candidate_sources = getattr(session,'external_turn_sources',set())
-                if session.external:
-                    # Scripted transports may invoke Reader.invoke directly. The
-                    # session's offered originals are the same unified boundary.
-                    candidate_sources.update(row['id'] for row in session.sources)
-                candidate_ids = dict.fromkeys(
-                    ref['id'] for item in checked['items'] for ref in item['refs']
-                    if ref['id'] in candidate_sources)
-                source_versions = {row['id']:row.get('sourceVersion',1) for row in session.sources}
-                candidates = [dict(
-                    ((field,session.allowed[key][field]) for field in ('id','p','day','title','body')),
-                    sourceVersion=source_versions[key])
-                    for key in candidate_ids if key in source_versions and key in session.allowed
-                    and not session.notes[key].get('wiki')]
                 stage = 'evidence review'
                 result = adjudicate(s, checked, session.sources, rejections, scope, question=query,
                                     candidate_sources=candidate_sources)
@@ -1049,7 +1053,9 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
                 if kept:
                     delivery = 'partial'
                     runtime = 'Hermes Agent'
-            if not result['items']:
+            if not result['items'] and candidates:
+                delivery = 'candidates'
+            elif not result['items']:
                 session.seed(query, role, False)
     with s.db() as c:
         if 'rev' in d and c.execute('SELECT rev FROM app').fetchone()[0] != d['rev']:

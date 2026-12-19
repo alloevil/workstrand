@@ -277,7 +277,7 @@ def draft_assistance(browser, app, collect):
     thread_before_missing_revision_click=p.evaluate('activeThread.length')
     calls_before_missing_revision_click=p.evaluate('memoryCalls.length')
     p.locator('.candidateRecords article').filter(has_text='缺少版本的候选正文').get_by_role(
-        'button',name='确认此记录后回答',exact=True).click()
+        'button',name='用此记录限定问题范围',exact=True).click()
     expect(p.get_by_role('alert')).to_contain_text('记录版本已变化，请刷新后重试')
     assert p.evaluate('memoryCalls.length')==calls_before_missing_revision_click
     assert not p.evaluate('memoryCalls.some(x=>Array.isArray(x.ids))')
@@ -288,17 +288,18 @@ def draft_assistance(browser, app, collect):
     expect(p.get_by_text('候选原文正文',exact=True)).to_be_visible()
     p.evaluate('rev++')
     p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
-        'button',name='确认此记录后回答',exact=True).click()
+        'button',name='用此记录限定问题范围',exact=True).click()
     p.wait_for_function('memoryCalls.length===3')
     expect(p.get_by_role('alert')).to_contain_text('记录版本已变化，请刷新后重试')
     confirmed=p.evaluate('memoryCalls[2]')
     assert confirmed['q']==p.evaluate('memoryCalls[1].q') and confirmed['rev']==p.evaluate('memoryCalls[1].rev')
     assert confirmed['rev']!=p.evaluate('rev')
     assert confirmed['ids']==[p.evaluate("data.find(x=>x.p==='改正').id")]
+    assert confirmed['project']=='改正'
     assert confirmed['sag'] is False and confirmed['sagContext'] is False and confirmed['semantic'] is False
     assert 'sagText' not in confirmed
     p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
-        'button',name='确认此记录后回答',exact=True).click()
+        'button',name='用此记录限定问题范围',exact=True).click()
     p.wait_for_function('memoryCalls.length===4')
     assert p.evaluate('memoryCalls[3].rev')==confirmed['rev']
     p.evaluate('rev--')

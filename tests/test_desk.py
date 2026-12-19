@@ -1837,6 +1837,84 @@ class WorkMemory(unittest.TestCase):
             self.assertIn('SAG hints (local lookup only)',str(result['steps']))
             self.assertNotIn(hint,str(result['steps']+result['audit']))
 
+    def test_sag_abstention_surfaces_only_valid_reader_candidates(self):
+        first=dict(self.a,title='候选命中甲',body='离线虚构原文甲')
+        second=dict(self.b,title='候选命中乙',body='离线虚构原文乙')
+        s.update(dict(rows=[first,second],rev=0))
+        exposed=[]
+
+        def abstain_after_hit(server,instruction,payload,schemas,invoke):
+            found=invoke.__self__.respond('look_up',dict(query='候选命中'))['records']
+            exposed.extend(row['id'] for row in found)
+            self.assertEqual(set(exposed),{'a','b'})
+            return s.dump(dict(items=[],abstain=True))
+
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='候选命中'), \
+                patch('backend.runtime_agent.run_hermes',abstain_after_hit):
+            result=s.dispatch('/agent',dict(self.ask,q='未见表达',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(result['items'],[])
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertEqual([row['id'] for row in result['candidates']],exposed)
+        self.assertEqual({row['title'] for row in result['candidates']},
+                         {'候选命中甲','候选命中乙'})
+        self.assertNotIn('external:sag',{row['id'] for row in result['candidates']})
+        self.chat.assert_not_called()
+
+        def abstain_after_miss(server,instruction,payload,schemas,invoke):
+            self.assertFalse(invoke.__self__.respond(
+                'look_up',dict(query='完全不存在的离线词'))['records'])
+            return s.dump(dict(items=[],abstain=True))
+
+        self.chat.reset_mock()
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='无效提示'), \
+                patch('backend.runtime_agent.run_hermes',abstain_after_miss):
+            missed=s.dispatch('/agent',dict(self.ask,q='另一个未见表达',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(missed['items'],[])
+        self.assertEqual(missed['candidates'],[])
+        self.assertNotEqual(missed['delivery'],'candidates')
+        self.chat.assert_not_called()
+
+    def test_sag_malformed_answer_preserves_only_exposed_candidates(self):
+        candidate=dict(self.a,title='格式失败候选甲',body='离线虚构原文')
+        s.update(dict(rows=[candidate,self.b],rev=0))
+
+        def malformed_after_hit(server,instruction,payload,schemas,invoke):
+            found=invoke.__self__.respond('look_up',dict(query='格式失败候选甲'))['records']
+            self.assertEqual([row['id'] for row in found],['a'])
+            return 'not-json'
+
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='格式失败候选甲'), \
+                patch('backend.runtime_agent.run_hermes',malformed_after_hit):
+            result=s.dispatch('/agent',dict(self.ask,q='未见格式问题',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(result['items'],[])
+        self.assertEqual(result['candidates'],[dict(
+            id='a',p='星桥',day='2025-04-01',title='格式失败候选甲',
+            body='离线虚构原文',sourceVersion=1)])
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertEqual(result['failureStage'],'answer format')
+        self.assertTrue(result['fallback'])
+        self.assertNotIn('b',{row['id'] for row in result['records']})
+        self.chat.assert_not_called()
+
+        def malformed_after_miss(server,instruction,payload,schemas,invoke):
+            self.assertFalse(invoke.__self__.respond(
+                'look_up',dict(query='zzzxqvnohit'))['records'])
+            return 'not-json'
+
+        self.chat.reset_mock()
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='无效格式提示'), \
+                patch('backend.runtime_agent.run_hermes',malformed_after_miss):
+            missed=s.dispatch('/agent',dict(self.ask,q='另一个未见格式问题',project=None,rev=1,
+                                             sag=True,sagContext=True,semantic=True))
+        self.assertEqual(missed['items'],[])
+        self.assertEqual(missed['candidates'],[])
+        self.assertNotEqual(missed['delivery'],'candidates')
+        self.assertEqual(missed['failureStage'],'answer format')
+        self.chat.assert_not_called()
+
     def test_sag_original_lookup_never_authorizes_a_candidate(self):
         from backend import tools
         question = '星桥验收结果'
