@@ -50,6 +50,96 @@ const english=read([note('x','Acme promised to send drawings by 2026-12-20.'),
  note('y','Depends on: Release | Drawings'),note('z','TODO: 2026-12-16 Release')])
 assert.equal(english.top[0].type,'schedule')
 
+// A downstream reminder can point directly to an open prerequisite without
+// changing the reminder, declaring a blocker or inferring indirect dependencies.
+const calibration=note('base','待办：明天标定')
+const repeat=note('repeat','待办：今天复检')
+const link=note('link','依赖：复检 | 标定')
+const checks=(rows,key=repeat.id)=>read(rows).active.find(a=>a.source.x.id===key).insight.prerequisites
+const three=[calibration,repeat,link]
+const dependencies=checks(three)
+assert.equal(dependencies.length,1)
+assert.equal(dependencies[0].relation.x,link)
+assert.equal(dependencies[0].relation.v,link.body)
+assert.equal(dependencies[0].task.x,calibration)
+assert.equal(dependencies[0].task.v,calibration.body)
+assert.equal(dependencies[0].task.n,0)
+assert.equal(dependencies[0].task.version,1)
+assert.equal(dependencies[0].task.insight,undefined)
+const relatedFocus=read(three)
+const todayReview=relatedFocus.active.find(a=>a.source.x===repeat)
+const unlinked=read([repeat]).active[0]
+assert.equal(todayReview.id,unlinked.id)
+assert.equal(todayReview.score,unlinked.score)
+assert.deepEqual(todayReview.reasons,unlinked.reasons)
+assert.equal(todayReview.type,'today')
+assert.equal(relatedFocus.brief.blocked,0)
+assert.deepEqual(relatedFocus.active.map(a=>a.source.x.id),['base','repeat'])
+const paused={...repeat,reminders:[{id:unlinked.id,until:'dismissed'}]}
+assert.equal(read([calibration,paused,link]).hidden[0].id,unlinked.id)
+assert.equal(read([calibration,link,note('later','待办：2026-12-18 复检')]).active.length,1)
+assert.equal(checks([...three,{...link,id:'duplicate-link'}]).length,1)
+for(const other of [calibration,repeat]){
+ assert.deepEqual(checks([...three,{...other,id:'duplicate'}]),[])
+ assert.deepEqual(checks([...three,{...other,id:'closed',closed:[other.body]}]),[])
+}
+for(const extra of [{p:'Other'},{demo:true},{wiki:true},{day:'2026-12-15'},{sourceRaw:'无关原文'}]){
+ assert.deepEqual(checks([calibration,repeat,{...link,...extra}]),[])
+ assert.deepEqual(checks([{...calibration,...extra},repeat,link]),[])
+}
+// A shortened preview can hide negation, future validity or task cancellation.
+for(const sourceRaw of ['之前方案已取消，不再有依赖：复检 | 标定',link.body+' | 2026-12-15',
+ link.body+' | 2026-12-01 | 2026-12-14',link.body+'\r\n '+link.body]){
+ for(const edge of [{...link,sourceRaw},{...link,sourceRaw:link.body,organised:{raw:sourceRaw}}]){
+  const rows=[calibration,repeat,edge]
+  assert.deepEqual(checks(rows),[])
+  const prior=read(rows).active.find(a=>a.source.x===calibration)
+  assert.deepEqual(prior.insight.paths,[])
+  assert.equal(prior.insight.inversion,undefined)
+  assert.deepEqual(prior.reasons,['tomorrow'])
+ }
+}
+for(const task of [calibration,repeat]){
+ const sourceRaw='曾经提到'+task.body+'，但已取消。'
+ assert.deepEqual(checks(three.map(x=>x===task?{...x,sourceRaw}:x)),[])
+}
+// trace() highlights the first occurrence, even when a later full line exists.
+for(const task of three){
+ const rows=three.map(x=>x===task?{...x,title:'取消'+task.body}:x)
+ assert.deepEqual(checks(rows),[])
+ const prior=read(rows).active.find(a=>a.source.x.id===calibration.id&&a.source.v===calibration.body)
+ assert.equal(prior.insight.paths.length,task===link?0:1)
+ assert.equal(!!prior.insight.inversion,task!==link)
+}
+const spaced=three.map(x=>({...x,sourceRaw:'进度\r\n  '+x.body+' \t\r\n下一步'}))
+assert.equal(checks(spaced).length,1)
+assert.equal(read(spaced).top[0].insight.inversion.x,spaced[1])
+for(const body of ['依赖：复检 | 复检','依赖：复检 | 标定 | 2026-12-15',
+ '依赖：复检 | 标定 | 2026-12-01 | 2026-12-14','依赖：复检 | 标定 | 2026-02-30',
+ '依赖：复检 | 核验\n依赖：核验 | 标定','复检可能需要先标定']){
+ assert.deepEqual(checks([calibration,repeat,{...link,body}]),[])
+}
+assert.deepEqual(checks([{...calibration,closed:[calibration.body]},repeat,link]),[])
+assert.deepEqual(checks([note('plan','待办：下周标定'),repeat,note('rel','依赖：复检 | 下周标定')]),[])
+for(const body of ['标定已完成','标定已取消']){
+ assert.deepEqual(checks([...three,note('late',body,now,{time:'11:00'})]),[])
+}
+const circular=read([...three,note('reverse','依赖：标定 | 复检')])
+assert.ok(circular.active.every(a=>a.insight.prerequisites.length===1))
+assert.ok(JSON.stringify(circular.active))
+const inputs=Array.from({length:5},(_,i)=>note('q'+i,'待办：样本'+i))
+const many=note('many',inputs.map((_,i)=>'依赖：复检 | 样本'+i).join('\n'))
+const limited=read([repeat,many,...inputs]).active[0].insight
+assert.equal(limited.prerequisites.length,3)
+assert.equal(limited.morePrerequisites,true)
+const englishBase=note('drawing','TODO: Drawings')
+const englishLink=note('depends','Relation: Release | depends on | drawings | 2026-12-14')
+const englishDue=note('release','TODO: 2026-12-14 Release')
+const EnglishChecks=checks([englishDue,englishLink,englishBase],englishDue.id)
+assert.equal(EnglishChecks[0].relation.v,englishLink.body)
+assert.equal(EnglishChecks[0].task.v,englishBase.body)
+assert.equal(checks(three.map(x=>({...x,demo:true}))).length,1)
+
 // Count only applied, later deadlines. Scope by work item and respect cooldowns.
 const promise=note('first','示例科技承诺2026-12-16提供图纸','2026-12-09')
 const shift=(id,deadline,day)=>note(id,'图纸改到'+deadline,day)

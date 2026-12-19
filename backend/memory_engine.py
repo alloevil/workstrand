@@ -139,6 +139,11 @@ def tokens(text):
         en.extend(group)
     return list(dict.fromkeys(en))
 
+def visible_tokens(row):
+    """Separate visible spans without indexing the redaction marker itself."""
+    return tokens(' '.join(row[k] for k in ('p','title','body')).replace('[excluded]',' '))
+
+
 def setup(c,rows):
     c.executescript("""
     CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY,ts TEXT,id TEXT,raw TEXT,prev TEXT,hash TEXT);
@@ -200,7 +205,19 @@ def snapshot(c,until=None):
         c.execute('RELEASE journal_view')
 
 
-def _snapshot(c,until):
+def verified_state(s, c):
+    """Read app rows (including disposable extractions) and their ledger under one pin."""
+    c.execute('SAVEPOINT verified_read')
+    try:
+        state = s.state(c)
+        if not _snapshot(c, None, state['rows'] or [])['ok']:
+            raise ValueError('Journal integrity failed')
+        return state
+    finally:
+        c.execute('RELEASE verified_read')
+
+
+def _snapshot(c,until,live_rows=None):
     cutoff=datetime.fromisoformat(until.replace('Z','+00:00')).astimezone(timezone.utc).isoformat(timespec='microseconds') if until else now()
     head=''
     first=None
@@ -227,7 +244,10 @@ def _snapshot(c,until):
             if ts<=cutoff:
                 trash.pop(key,None)
                 past[key]=current[key]
-    live={k:canonical(json.loads(v)) for k,v in c.execute('SELECT id,raw FROM notes')}
+    if live_rows is None:
+        live = {k:canonical(json.loads(v)) for k,v in c.execute('SELECT id,raw FROM notes')}
+    else:
+        live = {row['id']:canonical(row) for row in live_rows}
     return dict(ok=ok and current==live,first=first,head=head,rows=list(past.values()),trash=list(trash.values()))
 
 def vector_settings(opt):
@@ -262,39 +282,42 @@ def embed(texts,opt,*,purpose='passage'):
         out.append([x/norm for x in values])
     return out
 
-def search(s,q,rows,semantic=False,limit=12,*,ranks=None,revision=None):
+def check_revision(s, c, revision):
+    if revision is not None:
+        if not c.in_transaction:
+            c.execute('BEGIN')
+        # Standalone index adapters expose state() without the desktop app table.
+        desktop=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app'").fetchone()
+        head=c.execute('SELECT rev FROM app WHERE id=1').fetchone()[0] if desktop else s.state(c)['rev']
+        if head!=revision:
+            raise ValueError('Stale index revision')
+
+
+def search(s,q,rows,semantic=False,limit=12,*,ranks=None,revision=None,scoped=False):
     terms=query_tokens(q)[:64]
     source={x['id']:x for x in rows if not x.get('demo')}
     pool={k:record(x,source) for k,x in source.items()}
     ranked=[]
     method=[]
     with s.db() as c:
-        if revision is not None:
-            if not c.in_transaction:
-                c.execute('BEGIN')
-            # Standalone index adapters expose state() without the desktop app table.
-            desktop=c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app'").fetchone()
-            head=c.execute('SELECT rev FROM app WHERE id=1').fetchone()[0] if desktop else s.state(c)['rev']
-            if head!=revision:
-                raise ValueError('Stale index revision')
-        if terms and has_fts(c):
+        check_revision(s, c, revision)
+        # Raw FTS ranks can reveal even a masked secondary term in a mixed
+        # query. Rank the projected text instead whenever a scope hides spans.
+        masked=any('[excluded]' in row[k] for row in pool.values() for k in ('title','body'))
+        use_fts=bool(terms and has_fts(c) and not masked)
+        if use_fts:
             expr=' OR '.join('"'+v+'"' for v in terms)
-            # The disposable index includes raw text. A scoped or withdrawn quote
-            # must never be the sole reason for returning a candidate.
-            def matches(key):
-                if key not in pool:
-                    return False
-                row=pool[key]
-                if row['title']==source[key]['title'] and row['body']==source[key]['body']:
-                    return True
-                return bool(set(terms).intersection(tokens(' '.join(row[k] for k in ('p','title','body')))))
-            ranked=[i for i, in c.execute('SELECT id FROM words WHERE words MATCH ? ORDER BY rank',(expr,)) if matches(i)]
+            # BM25 statistics cover the whole index, including other projects.
+            sql='SELECT id FROM words WHERE words MATCH ?'+('' if scoped else ' ORDER BY rank')
+            ranked=[i for i, in c.execute(sql,(expr,)) if i in pool]
             method.append('FTS5')
         else:
-            def score(x):
-                t=(x['title']+' '+x['body']+' '+x['p']).lower()
-                return sum(len(w) for w in terms if w in t)
-            ranked=[r['id'] for r in sorted(pool.values(),key=score,reverse=True) if score(r)]
+            ranked=list(pool)
+        if scoped or not use_fts:
+            wanted=set(terms)
+            scores={i:len(wanted.intersection(visible_tokens(pool[i]))) for i in ranked}
+            ranked=sorted((i for i,n in scores.items() if n),
+                          key=lambda i:(scores[i],pool[i]['day'],i),reverse=True)
             method.append('tokens')
     if ranks is not None:
         for n,key in enumerate(ranked,1):

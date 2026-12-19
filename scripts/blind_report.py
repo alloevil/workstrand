@@ -54,7 +54,10 @@ def build(root):
         output.append('</article>')
     output.append('<article id="search"><small>检索 · 独立出题</small><h2>检索对照</h2>')
     output.append(details('原始题面与目标文档',quiz))
-    for mode,title in [('lexical','词法与关系'),('snapshot','历史快照'),('hybrid','当前索引 · 混合检索')]:
+    labels=[('lexical','词法与关系'),('current','当前索引 · 加本地术语'),('snapshot_lexical','历史快照 · 词法与关系'),
+            ('snapshot','历史快照'),('hybrid_without_terms','混合检索 · 关闭本地术语'),('hybrid','当前索引 · 混合检索')]
+    modes=[(mode,title) for mode,title in labels if mode in report]
+    for mode,title in modes:
         output.append(details(title,report[mode]))
     records={r['id']:r['text'] for r in quiz['rows']}
     for i,q in enumerate(quiz['cases']):
@@ -64,7 +67,7 @@ def build(root):
         def show(keys):
             return escape('、'.join(k+' '+records[k] for k in keys) or '空集')
         output.append('<p>标注　'+show(q['gold'])+'</p>')
-        for mode,title in [('lexical','词法与关系'),('snapshot','历史快照'),('hybrid','混合检索')]:
+        for mode,title in modes:
             output.append('<p>'+title+'　'+show(report[mode]['details'][i]['pred'])+'</p>')
     output.append('</article>')
     n=len(list((root/'attempts').iterdir()))

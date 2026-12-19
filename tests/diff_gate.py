@@ -36,6 +36,7 @@ def draft_assistance(browser, app, collect):
     errors=[]
     requests=[]
     saved=[]
+    limits={}
     p.on('pageerror',lambda e: errors.append(str(e)))
     settings=dict(name='',url='',auto=False,use=False,role='research',runtime='hermes',locked=[])
     def service(route):
@@ -73,8 +74,11 @@ def draft_assistance(browser, app, collect):
             return route.fulfill(json=dict(items=items))
         if r.url==host+'save':
             saved.append(r.post_data_json['rows'])
+            if limits:
+                limits['tooLongIds']=[x['id'] for x in saved[-1]
+                                      if len(x['title']+'\n'+x['body'])>limits['extractLimit']]
             return route.fulfill(json=dict(rows=saved[-1],rev=1+len(saved),mode='sqlite',
-                                          modelReady=True,suggestDraft=True,draftMemory=True))
+                                          modelReady=True,suggestDraft=True,draftMemory=True,**limits))
         route.abort()
     p.route('**/*',service)
     p.goto(host)
@@ -247,7 +251,17 @@ def draft_assistance(browser, app, collect):
         if(path!=='agent')return send(path,payload)
         memoryCalls.push(payload)
         const id=data.find(x=>x.p==='改正').id
-        return Promise.resolve({...activeThread[0],historical:!!payload.validOn,
+        if(memoryCalls.length===1)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:undefined,
+          candidates:[{id,p:'改正',day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',sourceVersion:1},
+            {id:id+'-review',p:'改正',day:'2025-04-06',title:'缺少版本的可点候选',body:'缺少版本但带令牌',sourceVersion:1,candidateSelection:'R'.repeat(32)}],
+          records:[{id,day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',p:'改正'}]})
+        if(memoryCalls.length===2)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:payload.rev,
+          candidates:[{id,p:'改正',day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',sourceVersion:1,candidateSelection:'S'.repeat(32)}],
+          records:[{id,day:'2025-04-06',title:'候选原文标题',body:'候选原文正文',p:'改正'}]})
+        if(payload.ids&&memoryCalls.length===3)return Promise.resolve(null)
+        if(payload.q==='版本冲突回归')return Promise.resolve(null)
+        return Promise.resolve({...activeThread[0],historical:!!payload.validOn,sagCleanupUnconfirmed:payload.sagIndex,
+          candidates:[],
           snapshotText:payload.validOn?{[id]:{title:'快照原文',body:'当时材料的最后一步'}}:undefined,
           records:[{id:data.find(x=>x.p==='改正').id,day:'2025-04-06',title:'快照原文',body:'当时材料',p:'改正'}]})
       }
@@ -261,6 +275,43 @@ def draft_assistance(browser, app, collect):
     query.get_by_text('开始分析').click()
     expect(share).not_to_be_checked()
     assert p.evaluate('memoryCalls[0].sagContext && memoryCalls[0].semantic')
+    assert p.evaluate('memoryCalls[0].sagIndex===false')
+    expect(p.get_by_text('缺少版本的候选正文',exact=True)).to_be_visible()
+    thread_before_missing_revision_click=p.evaluate('activeThread.length')
+    calls_before_missing_revision_click=p.evaluate('memoryCalls.length')
+    stale_candidate=p.locator('.candidateRecords article').filter(has_text='缺少版本的候选正文')
+    expect(stale_candidate).to_contain_text('候选来自旧页面，请刷新后重新检索')
+    expect(stale_candidate.get_by_role(
+        'button',name='用此记录限定问题范围',exact=True)).to_be_disabled()
+    assert p.evaluate('memoryCalls.length')==calls_before_missing_revision_click
+    assert not p.evaluate('memoryCalls.some(x=>Array.isArray(x.ids))')
+    assert p.evaluate('activeThread.length')==thread_before_missing_revision_click
+    assert not p.evaluate('activeThread.at(-1).items.length')
+    p.locator('.candidateRecords article').filter(has_text='缺少版本但带令牌').get_by_role(
+        'button',name='用此记录限定问题范围',exact=True).click()
+    expect(p.get_by_role('alert')).to_contain_text('候选已过期，请刷新后重新检索')
+    assert p.evaluate('memoryCalls.length')==calls_before_missing_revision_click
+    query.get_by_text('开始分析').click()
+    p.wait_for_function('memoryCalls.length===2')
+    expect(p.get_by_text('候选原文正文',exact=True)).to_be_visible()
+    p.evaluate('rev++')
+    p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
+        'button',name='用此记录限定问题范围',exact=True).click()
+    p.wait_for_function('memoryCalls.length===3')
+    expect(p.get_by_role('alert')).to_contain_text('候选已变化或过期，请重新检索')
+    confirmed=p.evaluate('memoryCalls[2]')
+    assert confirmed['q']==p.evaluate('memoryCalls[1].q') and confirmed['rev']==p.evaluate('memoryCalls[1].rev')
+    assert confirmed['rev']!=p.evaluate('rev')
+    assert confirmed['ids']==[p.evaluate("data.find(x=>x.p==='改正').id")]
+    assert confirmed['project']=='改正'
+    assert confirmed['sag'] is False and confirmed['sagContext'] is False and confirmed['semantic'] is False
+    assert confirmed['candidateSelection']=='S'*32 and confirmed['previous']==[]
+    assert 'sagText' not in confirmed
+    p.locator('.candidateRecords article').filter(has_text='候选原文正文').get_by_role(
+        'button',name='用此记录限定问题范围',exact=True).click()
+    p.wait_for_function('memoryCalls.length===4')
+    assert p.evaluate('memoryCalls[3].rev')==confirmed['rev']
+    p.evaluate('rev--')
     p.locator('.audit.proof button.cite').first.click()
     expect(p.locator('#modal')).to_be_visible()
     p.keyboard.press('Escape')
@@ -289,8 +340,8 @@ def draft_assistance(browser, app, collect):
     expect(tail).to_be_visible()
     expect(p.locator('#modal')).to_be_hidden()
     expect(p.get_by_text('另存为 Wiki',exact=True)).to_have_count(0)
-    assert p.evaluate('memoryCalls.length')==2
-    sent=p.evaluate('memoryCalls[1]')
+    assert p.evaluate('memoryCalls.length')==5
+    sent=p.evaluate('memoryCalls[4]')
     assert sent['project']=='旧项目名'
     assert sent['start']=='2025-04-01' and sent['end']=='2025-04-08'
     assert sent['validOn']=='2025-04-06' and sent['knownAt'].endswith('Z') and not sent['sagContext'] and not sent['semantic']
@@ -301,11 +352,64 @@ def draft_assistance(browser, app, collect):
     expect(tail).to_have_count(0)
     expect(picker.locator('option[value="旧项目名"]')).to_have_count(0)
     expect(query.get_by_label('SAG',exact=True)).to_be_enabled()
+    # Journal search is separate from sharing excerpts with a model.
+    for value, expected in [('off',''), ('ready','已同步'), ('pending','待同步'),
+                            ('error','原文仍可用'), ('cleanup-error','未清除')]:
+        label=p.evaluate("state=>{runtimeState.sagMirror=state;return journalMirrorStatus()}",value)
+        assert (expected in label) if expected else not label
+    p.evaluate("()=>{runtimeState.sagJournal=true;runtimeState.sagMirror='ready';runtimeState.mode='sag-deep';goDesk(3,{use:true})}")
+    expect(query).to_contain_text('本机明文副本')
+    expect(query).to_contain_text('所有项目当前可见的日志原文')
+    expect(query).to_contain_text('桌面端共享的知识库')
+    expect(query).to_contain_text('清理失败可能留下数据')
+    expect(query).to_contain_text('深度模式')
+    journal=query.get_by_label('SAG',exact=True)
+    journal.check()
+    query.get_by_text('开始分析').click()
+    expect(journal).not_to_be_checked()
+    sent=p.evaluate('memoryCalls.at(-1)')
+    assert sent['sag'] and sent['sagJournal'] and sent['sagIndex'] and sent['sagMode']=='sag-deep' and not sent['sagContext']
+    expect(p.get_by_role('alert').filter(has_text='未能确认临时日志索引已移除')).to_be_visible()
+    query.get_by_text('开始分析').click()
+    p.wait_for_function('memoryCalls.length===7')
+    assert not p.evaluate('memoryCalls.at(-1).sag')
+    assert p.evaluate('memoryCalls.at(-1).sagIndex===false')
+    # A revision conflict on the initial request must not append a broken turn.
+    before_conflict = p.evaluate('activeThread.length')
+    query.locator('#q').fill('版本冲突回归')
+    journal.check()
+    query.get_by_text('开始分析').click()
+    expect(query.get_by_role('alert')).to_contain_text('请检查 SAG 知识库是否留有临时日志索引')
+    expect(journal).not_to_be_checked()
+    expect(query.locator('#q')).to_have_value('版本冲突回归')
+    assert p.evaluate('memoryCalls.at(-1).sagIndex===true')
+    assert p.evaluate('activeThread.length') == before_conflict
+    query.get_by_text('开始分析').click()
+    expect(query.get_by_role('alert')).to_contain_text('检查本地服务或刷新后重试')
+    assert p.evaluate('memoryCalls.at(-1).sagIndex===false')
+    assert p.evaluate('activeThread.length') == before_conflict
     p.evaluate("""()=>{
       const send=call
-      call=(path,payload)=>path==='editions'?Promise.resolve({status:'ready',pages:[{...activeThread[0],id:1,current:true,at:today}]}):send(path,payload)
+      window.wikiRefresh=[]
+      call=(path,payload)=>{
+       if(path==='retry-wiki'){
+        wikiRefresh.push(payload)
+        return wikiRefresh.length===1?Promise.reject(new Error('stale revision')):Promise.resolve({ok:true})
+       }
+       if(path==='editions')return Promise.resolve({status:wikiRefresh.length===2?'ready':'stale',
+        pages:[{...activeThread[0],id:1,current:wikiRefresh.length===2,at:today}]})
+       return send(path,payload)
+      }
       goDesk(8,{project:'改正'})
     }""")
+    expect(p.get_by_text('来源已经变化，请更新本项目的专题。')).to_be_visible()
+    assert p.evaluate('wikiRefresh.length')==0
+    p.get_by_role('button',name='仅更新本项目').click()
+    expect(p.locator('#toast')).to_contain_text('未提交更新，请刷新后重试。')
+    expect(p.get_by_text('来源已经变化，请更新本项目的专题。')).to_be_visible()
+    p.get_by_role('button',name='仅更新本项目').click()
+    expect(p.get_by_role('button',name='仅更新本项目')).to_have_count(0)
+    assert p.evaluate('wikiRefresh') == [dict(project='改正',rev=p.evaluate('rev'))]*2
     expect(p.locator('.claimStatus summary')).to_contain_text('人工确认')
     p.get_by_text('另存为手写 Wiki',exact=True).click()
     expect(p.locator('#modal')).to_be_visible()
@@ -335,6 +439,52 @@ def draft_assistance(browser, app, collect):
         expect(p.locator('#modal')).to_be_hidden()
     row.get_by_text('项目记忆').click()
     expect(p.locator('body')).to_have_attribute('data-page','4')
+
+    # Save a long original alongside a different note whose task review was skipped.
+    p.evaluate('nav(0)')
+    task_id=p.evaluate("data.find(x=>x.p==='改正'&&!x.wiki).id")
+    limits.update(auto=True,backend='QA',largeTasks=True,taskLimitIds=[task_id],extractLimit=14000)
+    body='附录。'*4700+'末尾说明'
+    note.fill('长文测试\n'+body)
+    note.press('Control+Enter')
+    notice='原文已保存。超长记录未自动提取，请拆分或缩短后再保存。'
+    toast=p.locator('#toast')
+    status=p.locator('#status')
+    expect(toast).to_have_text(notice)
+    expect(note).to_have_value('')
+    assert saved[-1][0]['body']==body
+    long_id=saved[-1][0]['id']
+    expect(status).to_contain_text('1 条记录因长度跳过自动提取，当前字符上限 14000')
+    expect(status).to_contain_text('允许发送超过 80 条待办摘录')
+    expect(status).to_contain_text('1 条记录因候选超限跳过待办核对，请手动检查')
+    assert p.evaluate('id=>skippedExtraction(id)',long_id)
+    assert not p.evaluate('id=>skippedExtraction(id)',task_id)
+    modal=p.locator('#modal')
+    p.evaluate('id=>trace(id)',task_id)
+    expect(modal).to_contain_text('此前待办候选超限，请手动核对')
+    expect(modal).not_to_contain_text('此前因长度跳过自动提取')
+    p.keyboard.press('Escape')
+    p.evaluate("tip('')")
+    p.locator('.entry').filter(has_text='长文测试').get_by_label('编辑记录').click()
+    expect(modal.locator('h2')).to_contain_text('此前因长度跳过自动提取')
+    expect(modal.locator('#eb')).to_have_value(body)
+    modal.locator('#et').fill('长文修订')
+    modal.locator('#ok').click()
+    expect(modal).to_be_hidden()
+    expect(toast).to_have_text(notice)
+    assert saved[-1][0]['title']=='长文修订' and saved[-1][0]['body']==body
+    p.evaluate('switchWorkspace()')
+    expect(status).to_have_text('示例 · 仅本次有效')
+    assert p.evaluate('ids=>ids.map(id=>extractionNotice(id))',[long_id,task_id])==['','']
+    assert not p.evaluate('id=>skippedExtraction(id)',long_id)
+    p.evaluate('switchWorkspace()')
+    p.evaluate('id=>edit(id)',long_id)
+    modal.locator('#eb').fill('缩短后的记录')
+    modal.locator('#ok').click()
+    expect(modal).to_be_hidden()
+    expect(status).not_to_contain_text('因长度跳过')
+    expect(status).to_contain_text('因候选超限')
+    assert p.evaluate('id=>extractionNotice(id)',long_id)==''
     assert not errors,errors
     collect(p)
     p.context.close()
@@ -447,12 +597,69 @@ def core_fact_editor(browser, app, collect):
         expect(area).to_contain_text('所选时间内没有已登记的事实')
         with server.db() as c:
             assert server.state(c)['rev']==4
+        # R3-06: distinguish invalidation from an empty result, even without a visible predecessor.
+        notice=dict(note='n',fact='x',predicate='owner',reason='dependency_unavailable')
+        counter=dict(id='f',subject='星桥',predicate='owner',object='林工',status='Counterevidence',
+                     evidence=dict(note='n',version=1,quote='林工不负责'),valid_from='2026-04-05')
+        p.route(host+'journal',lambda route:route.fulfill(json=dict(
+            ok=True,rows=[],facts=[counter],invalidations=[notice])),times=1)
+        click('查询')
+        expect(area).to_contain_text('必要依据不可用')
+        expect(area).to_contain_text('反证')
         assert not errors,errors
         collect(p)
         p.context.close()
 
 
+def prerequisite_evidence(browser, app, collect):
+    p=browser.new_page(locale='zh-CN',timezone_id='Asia/Shanghai')
+    p.set_default_timeout(5000)
+    p.clock.set_fixed_time('2026-12-14T02:00:00Z')
+    p.goto(app.resolve().as_uri())
+    expect(p.locator('#note')).to_be_visible()
+    assert p.evaluate("""async ()=>{
+      const note=(id,title,body='')=>({id,title,body,time:'09:00',day:today,p:'材试',taskMode:'legacy',closed:[]})
+      return await save([note('up','待办：明天标定'),note('down','待办：今天复检'),
+        note('edge','送检安排','依赖：复检 | 标定')])
+    }""")
+    card=p.locator('.attentionItem').filter(has=p.get_by_text('待办：今天复检',exact=True))
+    expect(card.locator('strong')).to_have_text('今天到期')
+    details=card.locator('.priorityProof')
+    expect(details.locator('summary')).to_contain_text('核对前置任务')
+    details.locator('summary').click()
+    quotes=details.locator('.prerequisite .priorityQuote')
+    expect(quotes).to_have_count(2)
+    for n,source in enumerate(('依赖：复检 | 标定','待办：明天标定')):
+        expect(quotes.nth(n)).to_contain_text(source)
+        quotes.nth(n).locator('.memoryEvidence').click()
+        expect(p.locator('#modal .quote').first).to_contain_text(source)
+        p.keyboard.press('Escape')
+    # A completed prerequisite must disappear without closing the downstream work.
+    upstream=p.locator('.attentionItem').filter(has=p.get_by_text('待办：明天标定',exact=True))
+    upstream.get_by_role('button',name='完成',exact=True).click()
+    expect(upstream).to_have_count(0)
+    expect(card.locator('strong')).to_have_text('今天到期')
+    expect(card.locator('.prerequisite')).to_have_count(0)
+    p.evaluate("""()=>{
+      const other=Array.from({length:4},(_,n)=>({...get('down'),id:'q'+n,title:'待办：样本'+n}))
+      data=[get('down'),...other,{...get('edge'),body:other.map((_,n)=>'依赖：复检 | 样本'+n).join('\\n')}]
+      render()
+    }""")
+    expect(details.locator('.prerequisite')).to_have_count(3)
+    expect(details).to_contain_text('仅显示前三项')
+    # Opening the first occurrence would highlight a cancellation in the title.
+    assert p.evaluate("""async ()=>{
+      const source={...get('q0'),title:'取消待办：明天标定',body:'待办：明天标定',captureMode:'semantic'}
+      return await save([get('down'),source,{...get('edge'),body:'依赖：复检 | 标定'}])
+    }""")
+    expect(card.locator('strong')).to_have_text('今天到期')
+    expect(card.locator('.prerequisite')).to_have_count(0)
+    collect(p)
+    p.context.close()
+
+
 def exercise(browser,app,collect):
+    prerequisite_evidence(browser,app,collect)
     core_fact_editor(browser,app,collect)
     draft_assistance(browser,app,collect)
     from tests.browser_qa import edit_saved_entries

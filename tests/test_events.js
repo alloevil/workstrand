@@ -176,3 +176,24 @@ assert.equal(project([manualNote],1).events[0].type,'checked')
 assert.equal(d.periodWork([manualNote],day,tuesday.day,'Pilot',tuesday.day).changes.length,1)
 assert.equal(project([manualNote,wednesday]).events[0].status,'conflict')
 console.log('Cross-week carry, stable work IDs, retraction, return, check history and caveats passed')
+
+// The candidate pool may exceed the per-source update cap. A malformed
+// reschedule must invalidate the entire batch, matching backend.events.
+{
+ const {workId}=require('../src/events')
+ const plans=Array.from({length:81},(_,i)=>row(0,'待办：核对图纸第'+i+'页',{id:'plan'+i,taskMode:'model'}))
+ const progress=row(1,'第80页已复核。第1页改期。',{taskMode:'model'})
+ const change=(i,action,quote)=>({workId:workId(plans[i],'todo',plans[i].body),version:1,action,quote})
+ const done=change(80,'completed','第80页已复核')
+ const move=change(1,'rescheduled','第1页改期')
+ const remaining=taskUpdates=>d.createIndex()([...plans,{...progress,knowledge:{taskUpdates}}],progress.day).tasks
+ const valid=remaining([done,{...move,when:'2026-12-10'}])
+ assert.equal(valid.length,80)
+ assert(!valid.some(t=>t.x.id===plans[80].id))
+ assert.equal(valid.find(t=>t.x.id===plans[1].id).when,'2026-12-10')
+ for(const when of [undefined,'','2026-02-30','tomorrow',2]){
+  const bad={...move,when}
+  assert.equal(remaining([done,bad]).length,81)
+  assert.equal(remaining([bad,done]).length,81)
+ }
+}

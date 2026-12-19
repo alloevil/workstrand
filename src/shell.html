@@ -174,9 +174,11 @@ function normalize(rows){
  return {...x,time:x.time||'00:00',closed:Array.isArray(x.closed)?x.closed:[],knowledge:k&&typeof k.summary==='string'&&['decision','todo','risk','insight','people'].every(t=>Array.isArray(k[t])&&k[t].every(v=>typeof v==='string'))?k:null}
  })
 }
-function statusText(){return practice?'示例 · 仅本次有效':local?'SQLite · '+backend+(autoAI?' · 模型判断待办（含同项目任务原文）':' · 手动更新待办')+(pending?' · '+pending+' 条整理中':'')+(aiFailed?' · '+aiFailed+' 条失败':''):'本机浏览器 · 手动更新待办'}
+function statusText(){return practice?'示例 · 仅本次有效':local?'SQLite · '+backend+(autoAI?' · 模型判断待办（含同项目任务原文）':' · 手动更新待办')+(autoAI&&runtimeState.recheckTasks?' · 补录后重发同项目后续记录核对待办':'')+(pending?' · '+pending+' 条整理中':'')+(aiFailed?' · '+aiFailed+' 条失败':'')+lengthStatus()+taskReviewStatus()+journalMirrorStatus():'本机浏览器 · 手动更新待办'}
 function readState(v){
- modelReady=!!v.modelReady;runtimeState={draftMemory:v.draftMemory,agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
+ modelReady=!!v.modelReady;runtimeState={taskLimitIds:new Set(v.taskLimitIds||[]),largeTasks:v.largeTasks,tooLongIds:new Set(v.tooLongIds||[]),extractLimit:v.extractLimit,recheckTasks:v.recheckTasks,draftMemory:v.draftMemory,agentRole:v.agentRole,agentUse:v.agentUse,suggestDraft:v.suggestDraft,mode:v.mode,runtime:v.runtime,autoWiki:v.autoWiki,semantic:v.semantic,plus:v.plus};rev=v.rev;data=normalize(v.rows??[]);autoAI=v.auto;backend=english?({'sqlite':'Local search','sag-fast':'SAG fast','sag-text':'SAG text','sag-deep':'SAG deep'}[v.mode]||'Local search'):v.backend;pending=v.pending;aiFailed=v.failed
+ runtimeState.sagJournal=v.sagJournal===true
+ runtimeState.sagMirror=v.sagMirror
 }
 async function call(path,obj){
  let r=await fetch('/'+path,obj?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)}:{cache:'no-store'})
@@ -209,7 +211,7 @@ async function save(next,removed=null,restored=null){
  finally{setSaving(false)}
 }
 async function refreshAI(){
- if([2,3,5,6,7,8,9].includes(page)||practice||!local||busy||modal.open||!pending||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('q')?.value)return
+ if([2,3,5,6,7,8,9].includes(page)||practice||!local||busy||modal.open||(!pending&&runtimeState.sagMirror!=='pending')||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)||$('q')?.value)return
  let before=rev
  try{
  let v=await call('state')
@@ -251,7 +253,7 @@ async function add(){
   if(practice){if(sampleDraft.get(key)===submitted)sampleDraft.delete(key)}
   else if(sessionStorage.getItem(key)===submitted)sessionStorage.removeItem(key)
  }catch{}
- render();tip(entries.length>1?splitMessage():'已归入「'+nameOf(entries[0].p)+'」'+(autoAI?'，正在整理':''))
+ render();tip(entries.some(x=>skippedExtraction(x.id))?longNoteMessage():entries.length>1?splitMessage():'已归入「'+nameOf(entries[0].p)+'」'+(autoAI?'，正在整理':''))
  }
 }
 /* WORKSPACE */

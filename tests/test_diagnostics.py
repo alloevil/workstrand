@@ -266,6 +266,151 @@ class Diagnostics(unittest.TestCase):
             cfg=json.loads((Path(tmp)/'config.json').read_text(encoding='utf8'))
             self.assertEqual(set(cfg),{'MODEL_URL','MODEL_NAME'})
 
+    def test_sag_journal_settings_keep_sources_separate(self):
+        import runpy,sys
+        from unittest.mock import MagicMock
+        fake=MagicMock()
+        def variable(value):
+            v=MagicMock()
+            v.get.return_value=value
+            return v
+        fake.BooleanVar.side_effect=fake.StringVar.side_effect=variable
+        with patch.dict(sys.modules,{'tkinter':fake}),patch.object(Path,'exists',return_value=False):
+            ui=runpy.run_path('configure.py')
+        fields=ui['values']
+        self.assertFalse(ui['journal'].get())
+        self.assertEqual(ui['settings']()['SAG_JOURNAL'],'0')
+        fields['SEARCH_MODE'].get.return_value='sag-text'
+        with self.assertRaises(ValueError):
+            ui['settings']()
+        ui['journal'].get.return_value=True
+        ui['refresh_source']()
+        self.assertEqual(ui['settings']()['SAG_JOURNAL'],'1')
+        ui['root_entry'].configure.assert_called_with(state='disabled')
+        with TemporaryDirectory() as tmp:
+            fields['SAG_ROOT'].get.return_value=tmp
+            ui['journal'].get.return_value=False
+            ui['refresh_source']()
+            ui['root_entry'].configure.assert_called_with(state='normal')
+            self.assertEqual(ui['settings']()['SAG_ROOT'],tmp)
+
+    def desktop_form(self, language='--en', **settings):
+        """Run the real form callbacks with independent variables and no Tk display."""
+        import os, runpy, sys
+        from unittest.mock import MagicMock
+
+        class Variable:
+            def __init__(self, value=''):
+                self.value, self.traces = value, {}
+
+            def get(self):
+                return self.value
+
+            def set(self, value):
+                self.value = value
+                if 'write' in self.traces:
+                    self.traces['write']('', '', 'write')
+
+            def trace_add(self, mode, callback):
+                self.traces[mode] = callback
+
+        tk = MagicMock()
+        tk.BooleanVar = tk.StringVar = Variable
+        tk.ttk.Checkbutton.side_effect = lambda *args, **kwargs: MagicMock()
+        config = json.dumps(dict(SEARCH_MODE='sqlite', **settings))
+        with patch.dict(sys.modules, {'tkinter':tk}), patch.object(sys,'argv',['configure.py',language]), \
+                patch.object(os,'environ',{}), patch.object(Path,'exists',return_value=True), \
+                patch.object(Path,'read_text',return_value=config):
+            ui = runpy.run_path('configure.py')
+        return ui, tk
+
+    def test_local_mirror_requires_a_separate_choice(self):
+        for language in ('--zh','--en'):
+            ui, _ = self.desktop_form(language)
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'0')
+            ui['values']['SEARCH_MODE'].set('sag-fast')
+            ui['journal'].set(True)
+            ui['refresh_source']()
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'0')
+            ui['mirror'].set(True)
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'1')
+            ui['journal'].set(False)
+            ui['refresh_source']()
+            self.assertFalse(ui['mirror'].get())
+            ui['journal'].set(True)
+            ui['refresh_source']()
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'0')
+
+    def test_desktop_extraction_consent(self):
+        """Enabling extraction alone cannot restore previous permissions."""
+        flags = {'recheck':'AUTO_RECHECK_TASKS','long_notes':'AUTO_LONG_NOTES','large_tasks':'AUTO_LARGE_TASKS'}
+        for language, words in [('--en',('queued','retries')),('--zh',('排队','重试'))]:
+            ui, tk = self.desktop_form(language)
+            large = next(c.kwargs['text'] for c in tk.ttk.Checkbutton.call_args_list
+                         if c.kwargs['variable'] is ui['large_tasks'])
+            for word in ('80', *words):
+                self.assertIn(word,large)
+            self.assertFalse(ui['auto'].get())
+            for enabled in (False,True,False,True):
+                ui['auto'].set(enabled)
+                for control in ('check','length_check','task_check'):
+                    self.assertEqual(ui[control].configure.call_args.kwargs['state'],
+                                     'normal' if enabled else 'disabled')
+                for name in flags:
+                    self.assertFalse(ui[name].get())
+                    if enabled:
+                        ui[name].set(True)
+        for auto, value, expected in [(True,True,True),(False,True,False),(True,'false',False),(True,1,False)]:
+            ui,_ = self.desktop_form(AUTO_EXTRACT=auto, **dict.fromkeys(flags.values(),value))
+            for name in flags:
+                self.assertIs(ui[name].get(),expected)
+
+    def test_desktop_extraction_save(self):
+        """Each permission must round-trip separately to disk and to the new process."""
+        from unittest.mock import MagicMock
+        options = {'recheck':'AUTO_RECHECK_TASKS','long_notes':'AUTO_LONG_NOTES','large_tasks':'AUTO_LARGE_TASKS'}
+        for selected in (*options, None):
+            ui,_ = self.desktop_form(MODEL_URL='https://example.invalid/v1', MODEL_NAME='fixture')
+            ui['auto'].set(True)
+            for name in options:
+                ui[name].set(name==selected or selected is None)
+            if selected is None:
+                ui['auto'].set(False)
+            path = MagicMock()
+            with patch.dict(ui['launch'].__globals__,path=path), patch('os.environ',{}), \
+                    patch('subprocess.Popen') as start:
+                ui['launch']()
+            temp = path.with_suffix.return_value
+            temp.replace.assert_called_once_with(path)
+            saved = json.loads(temp.write_text.call_args.args[0])
+            env = start.call_args.kwargs['env']
+            self.assertIs(saved['AUTO_EXTRACT'],selected is not None)
+            for name, key in options.items():
+                self.assertIs(saved[key],name==selected)
+                self.assertEqual(env[key],str(name==selected))
+
+    def test_desktop_invalid_extraction_settings(self):
+        ui, tk = self.desktop_form()
+        path = tk.mock_path
+        with patch.dict(ui['launch'].__globals__,path=path), patch('threading.Thread') as thread, \
+                patch('subprocess.Popen') as start, patch.object(Path,'is_dir',return_value=False):
+            ui['test']()
+            self.assertEqual(ui['result'].get(),'Enter model settings first')
+            ui['auto'].set(True)
+            for url, expected in [('', 'Enter both endpoint and model name'),
+                                  ('ftp://example.invalid','Enter a valid HTTP or HTTPS endpoint'),
+                                  ('https://example.invalid','Enter both endpoint and model name')]:
+                ui['values']['MODEL_URL'].set(url)
+                ui['launch']()
+                tk.messagebox.showerror.assert_called_with('Unable to start',expected)
+            ui['values']['MODEL_NAME'].set('fixture')
+            ui['values']['SEARCH_MODE'].set('sag-fast')
+            ui['test']()
+            self.assertEqual(ui['result'].get(),'Choose a valid SAG folder')
+            path.with_suffix.assert_not_called()
+            thread.assert_not_called()
+            start.assert_not_called()
+
     def test_replacement_edges(self):
         """A replacement chain needs reciprocal source quotes and must terminate without a cycle."""
         from backend.facts import decision_links

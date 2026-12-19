@@ -22,7 +22,7 @@ PROPOSALS = {
 TOOLS = {
     **PROPOSALS,
     'evidence.verify': ('evidence_verify', dict(id=TEXT,quote=QUOTE), 'Locate a unique verbatim span. Does not verify meaning.'),
-    'memory.search': ('look_up', 'query', 'Search this snapshot by short keywords. Retry an empty search with a synonym only if budget remains. Use the returned citation object.'),
+    'memory.search': ('look_up', 'query', 'Search scoped originals by short keywords or local technical terms. Related and glossary leads are for navigation only. Check original wording, status and date. Retry with a synonym only if budget remains. Use the returned citation object.'),
     'evidence.get': ('open_record', 'id', 'Expand one visible original by exact record ID when an excerpt is truncated. A missing or out-of-scope ID returns empty.'),
     'task.list': ('tasks', '', 'Inspect personal work and external waits. Read workStates and closed. Received does not mean accepted.'),
     'wiki.sources': ('wiki', 'query', 'Locate original journal sources for a topic. Wiki pages are leads only. Cite an original, never a generated summary.'),
@@ -35,16 +35,45 @@ TOOLS = {
 }
 NAMES = {v[0]: key for key, v in TOOLS.items()}
 SCOPE_FIELDS = {'rev','project','ids','start','end','validOn','knownAt'}
+ORIGINAL_LOOKUP = 'look_up_original'
+SAG_SEARCH = 'sag_search'
+
+
+def sag_search_schema():
+    """Private to the single retry after an empty SAG search."""
+    return dict(name=SAG_SEARCH, description='Try one alternative short search phrase.',
+                parameters=dict(type='object', properties=dict(query=dict(TEXT)),
+                                required=['query'], additionalProperties=False))
+
+
+def sag_search_query(args, original):
+    if not isinstance(args, dict) or set(args) != {'query'}:
+        raise ValueError('Expected one search phrase')
+    query = facts.required(args['query'], 160).strip()
+    if ' '.join(query.casefold().split()) == ' '.join(original.casefold().split()):
+        raise ValueError('Expected a different search phrase')
+    return query
+
+
+def original_lookup_schema():
+    """A request-local Agent capability, never part of the public core tool set."""
+    return dict(name=ORIGINAL_LOOKUP,
+                description=('Search the exact original question bound by the server. '
+                             'Use it to compare shared SAG-guided candidates with an independent '
+                             'search. Even a same-ID match remains a candidate for user selection.'),
+                parameters=dict(type='object',properties={},required=[],additionalProperties=False))
 
 
 def packet(name,value,remaining):
     """Serialize the query result only at the Hermes transport boundary."""
+    if name == SAG_SEARCH:
+        return dict(contract='ws.hint.v1', status='hint', matched=value['matched'] is True, remaining=0)
     result=dict(contract='ws.read.v1',remaining=remaining,records=[])
     if isinstance(value,dict):
         result.update(value)
         found=bool(value.get('items',value.get('verified',value)))
     else:
-        field='records' if name in ('look_up','open_record','wiki','tasks','decision_history') else 'items'
+        field='records' if name in (ORIGINAL_LOOKUP,'look_up','open_record','wiki','tasks','decision_history') else 'items'
         result[field]=value
         found=bool(value)
     # Echo only facts already exposed with their original text by session.offer.
@@ -138,12 +167,34 @@ def proposal(s, tool, args):
 
 class Reader:
     """The caller binds the scope. Model arguments can only narrow it."""
-    def __init__(self, session, semantic=False):
+    def __init__(self, session, semantic=False, *, original_query=None):
         self.session = session
         self.semantic = semantic
+        self.original_query = original_query if getattr(session,'external',None) else None
+        self.original_used = False
         self.remaining = wm.READ_LIMIT
         self.lock = threading.RLock()
         self.context_sent = False
+        if getattr(session,'external',None):
+            # Model-supplied lookup text may be derived from shared SAG data.
+            # Keep those hits visible for audit, but do not treat them as bound
+            # to the user's question. A server-held query match is diagnostic;
+            # only an explicit later ID-scoped request authorizes normal review.
+            session.sag_candidates = set()
+            session.original_matches = set()
+            session.external_turn_sources = set()
+
+    def _record_external_sources(self):
+        """Gate every local journal original exposed during a shared SAG turn."""
+        session = self.session
+        if not getattr(session,'external',None):
+            return
+        current = {key for key in session.used if not session.notes[key].get('wiki')}
+        new = current - session.external_turn_sources
+        session.external_turn_sources.update(current)
+        if new and getattr(self,'_current_call',None) is not None:
+            prior = self._current_call.get('candidateSources',[])
+            self._current_call['candidateSources'] = sorted(set(prior) | new)
 
     def _context(self, name):
         """Bounded adjacent originals in an explicitly selected project, never a wider search."""
@@ -152,12 +203,13 @@ class Reader:
                 or not 1 <= len(session.visible) <= 6):
             return []
         rows = [r for k,r in session.visible.items() if k not in session.used
-                and r.get('p') == session.scope.project and not session.notes[k].get('wiki')]
+                and r.get('p') == session.scope.project and r['day'] <= session.when
+                and not session.notes[k].get('wiki')]
         if not rows or len(mem.wire(rows)) > 6000:
             return []
         self.context_sent = True
         extras = session.offer(rows, 'Project snapshot')
-        session.audit[-1]['contextSources'] = [r['id'] for r in extras]
+        self._current_call['contextSources'] = [r['id'] for r in extras]
         return extras
 
     def respond(self, name, args):
@@ -177,11 +229,23 @@ class Reader:
             result = dict(status='unavailable',error='service_unavailable',records=[])
         else:
             result = packet(name, value, self.remaining)
-            extras = self._context(name)
+            if name in (ORIGINAL_LOOKUP,'look_up') and any('related' in r.get('ranks',{}) for r in result['records']):
+                result['caution']='Related leads are background only. Do not infer the requested event.'
+            if any(wm.navigation_only(r) for r in result['records']):
+                result['caution']=('Glossary and alias leads are for navigation only. The alias basis is not a citation. '
+                                   'Quote the complete original body '
+                                   '(title if empty) verbatim as both text and evidence. Never infer an outcome.')
+            # Adjacent records must not undo a qualified or filtered lookup.
+            restricted = name in (ORIGINAL_LOOKUP,'look_up') and any(
+                marker in self._lookup_step for marker in (wm.QUALIFIED, wm.FILTERED_GLOSSARY))
+            extras = [] if restricted else self._context(name)
             if extras:
                 result['contextRecords'] = extras
             if name == 'evidence_verify' and not value['verified']:
                 result['status'] = 'blocked'
+        if name == 'timeline_query' and result['status'] in ('ok','empty'):
+            result['invalidations'] = self.session.invalidations[:24]
+        self._record_external_sources()
         scope = self.session.scope
         return dict(result, contract='ws.read.v1', remaining=self.remaining,
                     scope=dict(rev=self.session.rev, project=scope.project,
@@ -189,17 +253,40 @@ class Reader:
 
     def invoke(self, name, args):
         with self.lock:
+            tool = 'memory.original' if name == ORIGINAL_LOOKUP else NAMES.get(name)
+            call = dict(tool=tool or 'unknown',valid=False,sources=[])
+            self.session.audit.append(call)
+            # Another reader can append to the same audit before this response is complete.
+            self._current_call = call
             if not self.remaining:
-                self.session.audit.append(dict(tool=NAMES.get(name,'unknown'),valid=False,
-                                               sources=[],denied='read_limit'))
+                call['denied'] = 'read_limit'
                 raise wm.ReadLimitError('Tool budget exhausted')
             self.remaining -= 1
-            call = dict(tool=NAMES.get(name,'unknown'),valid=False,sources=[])
-            self.session.audit.append(call)
-            result = self.run(NAMES.get(name), args)
+            if tool == 'memory.original':
+                if not self.original_query or self.original_used:
+                    call['denied'] = 'one_time'
+                    raise ValueError('Original lookup unavailable')
+                # Claim the capability before validating or searching. A failed,
+                # malformed or unavailable lookup must not resend the question.
+                self.original_used = True
+                call['queryOrigin'] = 'original'
+                if args != {}:
+                    raise ValueError('Unexpected tool arguments')
+                result, self._lookup_step = self.session.lookup_with_step(
+                    self.original_query, True, 6)
+            else:
+                result = self.run(tool, args)
             call['valid']=True
             if isinstance(result,list):
                 call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})
+                if getattr(self.session,'external',None):
+                    if tool == 'memory.search':
+                        call['queryOrigin'] = 'external_hint'
+                        call['candidateSources'] = list(call['sources'])
+                        self.session.sag_candidates.update(call['sources'])
+                    elif tool == 'memory.original':
+                        call['confirmedSources'] = list(call['sources'])
+                        self.session.original_matches.update(call['sources'])
             if name == 'state_compare':
                 for side in ('added','removed'):
                     if len(result[side])>24:
@@ -226,13 +313,14 @@ class Reader:
         import workstrand
         value = argument(tool, args)
         s = self.session
-        when = s.scope.valid_on or date.today().isoformat()
+        when = getattr(s,'when',None) or s.scope.valid_on or date.today().isoformat()
         if tool in PROPOSALS or tool == 'evidence.verify':
             result = proposal(s,tool,value) if tool in PROPOSALS else verify(s,value)
             s.steps.append(dict(tool=tool,count=int(result.get('verified',True))))
             return result
         if tool == 'memory.search':
-            return s.lookup(value, self.semantic, 6)
+            rows, self._lookup_step = s.lookup_with_step(value, self.semantic, 6)
+            return rows
         if tool == 'evidence.get':
             return s.open(value)
         if tool == 'task.list':
@@ -244,8 +332,9 @@ class Reader:
         if tool == 'state.compare':
             if facts.day(value) > when or value < s.scope.start:
                 raise ValueError('Outside effective time')
-            before = replace(s.scope, valid_on=value).read(s.server, s.rev)
-            left = {f['id']:f for f in facts.timeline(before, value)}
+            # Apply the same decision-link and quotation masks on both sides.
+            before = wm.EvidenceSession(s.server, replace(s.scope, valid_on=value), s.rev)
+            left = {f['id']:f for f in facts.timeline(before.rows, value)}
             right = {f['id']:f for f in facts.timeline(s.rows, when)}
             # Historical facts are not citation authority for today's snapshot.
             result = dict(added=[x for k,x in right.items() if k not in left],
@@ -286,4 +375,4 @@ def dispatch(server, d):
         raise ValueError('Invalid scope')
     session = wm.EvidenceSession(server, wm.Scope.parse(scope), scope.get('rev'))
     value = Reader(session, d.get('semantic',False)).run(d.get('tool'), d.get('args',{}))
-    return dict(result=value, steps=session.steps, rev=session.rev)
+    return dict(result=value, steps=session.steps, rev=session.rev, invalidations=session.invalidations)

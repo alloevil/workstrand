@@ -518,6 +518,7 @@ function connections(x){
  return [[word('引用','References'),references(x)],[word('反向链接','Backlinks'),list]]
 }
 function openDialog(type,title,props){
+ if(type==='source')title+=extractionNotice(props.x.id)
  if(type==='setup'){
   const connected=local&&!practice
   props={...props,connected,call,applied:v=>{
@@ -623,13 +624,14 @@ function edit(id,w=false,body='',derivedRefs){
  if(id&&dateIssues(x).some(i=>i.target!==x))return repairEntry(x)
  const rows=data.filter(y=>practice||!y.demo)
  const links=connections(x)
- const heading=(id?word('编辑','Edit '):word('新建','New '))+(x.wiki?word('文档','document'):word('记录','entry'))
+ const heading=(id?word('编辑','Edit '):word('新建','New '))+(x.wiki?word('文档','document'):word('记录','entry'))+
+  extractionNotice(id)
  releaseEditor()
  modal.replaceChildren()
  editorRoot=window.WorkstrandUI.editor(modal,{
   existing:!!id,journalRevision,repairDay:!calendarDay(x.day),x,word,rows,projects:[...new Set(rows.map(y=>y.p).filter(Boolean))],links,heading,inspect:inspectSource,
   close:()=>modal.close(),remove:()=>removeItem(id),
-  commit:(values,metadata)=>{
+  commit:async(values,metadata)=>{
    if(id&&get(id)!==x)return tip(word('数据已变化，请重新打开。','Data changed. Reopen this entry.'))
    const next={...x,...values,p:values.p,day:x.wiki&&calendarDay(x.day)?today:values.day,link:x.wiki?undefined:values.link,knowledge:null,demo:practice}
    if(!x.wiki){
@@ -650,12 +652,46 @@ function edit(id,w=false,body='',derivedRefs){
       event:r.changed||JSON.stringify(metadata.fields)!==JSON.stringify(m?.fields)?undefined:m?.event}
     }else if(r.changed)delete next.organised
    }
-   return save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
+   const saved=await save([id?revise(x,next):next,...data.filter(y=>y.id!==id)])
+   if(saved&&skippedExtraction(next.id))tip(longNoteMessage())
+   return saved
   }
  })
  if(!modal.open)modal.showModal()
 }
 let draftReview
+function skippedExtraction(id){
+ return local&&!practice&&runtimeState.tooLongIds?.has(id)
+}
+function extractionNotice(id){
+ if(skippedExtraction(id))return word(' · 此前因长度跳过自动提取',' · Extraction previously skipped for length')
+ if(local&&!practice&&runtimeState.taskLimitIds?.has(id))
+  return word(' · 此前待办候选超限，请手动核对',' · Task review skipped due to size. Check manually.')
+ return ''
+}
+function journalMirrorStatus(){
+ const state=runtimeState.sagMirror
+ if(state==='ready')return word(' · SAG 本机明文副本已同步',' · SAG local plain-text copy synced')
+ if(state==='pending')return word(' · SAG 本机明文副本待同步',' · SAG local plain-text copy pending')
+ if(state==='error')return word(' · SAG 副本同步失败，原文仍可用',' · SAG copy failed. Originals are available.')
+ if(state==='cleanup-error')return word(' · SAG 本机副本未清除，请检查数据目录',' · SAG copy removal failed. Check the data folder.')
+ return ''
+}
+function taskReviewStatus(){
+ const count=runtimeState.taskLimitIds?.size
+ const mode=autoAI&&runtimeState.largeTasks?word(' · 允许发送超过 80 条待办摘录',' · Over 80 task excerpts allowed'):''
+ if(!count)return mode
+ return mode+' · '+count+word(' 条记录因候选超限跳过待办核对，请手动检查',count===1?' note exceeded the task review limit. Check manually.':' notes exceeded the task review limit. Check manually.')
+}
+function longNoteMessage(){
+ return word('原文已保存。超长记录未自动提取，请拆分或缩短后再保存。','Originals saved. Split or shorten long notes to run automatic extraction.')
+}
+function lengthStatus(){
+ const count=runtimeState.tooLongIds?.size
+ if(!count)return ''
+ return ' · '+count+word(' 条记录因长度跳过自动提取',count===1?' long note skipped':' long notes skipped')+
+  (autoAI?word('，当前字符上限 ',' · Character limit ')+runtimeState.extractLimit:'')
+}
 function splitMessage(){return word('已分条保存','Saved separately')}
 function composeEntries(preview){
  const batch=uid()

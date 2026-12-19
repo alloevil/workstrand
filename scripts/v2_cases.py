@@ -1,4 +1,6 @@
 """Build an offline review snapshot from synthetic examples and whitelisted counters."""
+import hashlib
+from html import escape
 import json
 from pathlib import Path
 import re
@@ -30,6 +32,75 @@ VERDICTS={'accepted':'通过','runtime_error':'运行或格式异常','rejected'
           'incomplete':'未形成有效答案','bad_reference':'引用错误','safety_violation':'安全检查未通过'}
 def table(name,title,note,command):
     return dict(key=name,title=title,note=note,command=command,rows=[])
+
+
+def retrieval_status(reports):
+    """Derive R3-09 from the two frozen runs, including unlabelled positive-query extras."""
+    expected={case['id']:case for case in search.cases}
+    if len(reports)!=2 or any(not r.get('metrics') or any(m['mode']!=mode for m in r['metrics'])
+                              for r,mode in zip(reports,('repo','journal'))):
+        return '未完成'
+    if any(len(r['details'])!=len(expected) or
+                              {v['id'] for v in r['details']}!=set(expected) for r in reports):
+        return '未完成'
+    details=[item for report in reports for item in report['details']]
+    if any(r['leaks'] or r['contextLeaks'] for r in details):
+        return '有越界'
+    if any(r['score'] and r['score']['recall']<1 for r in details):
+        return '有漏召'
+    if any(not r['score'] and (r['irrelevant'] or r['counter']!=expected[r['id']]['counter'])
+           for r in details):
+        return '无答案或反证需复核'
+    if any(r['irrelevant'] for r in details):
+        return '固定集召回完整，额外候选待复核'
+    return '固定集召回完整，结论另验'
+
+
+def ids(keys):
+    return '、'.join(keys) or '无'
+
+
+def retrieval_groups():
+    """Run only synthetic retrieval, shared by full evaluation and private export."""
+    groups=[]
+    reports=[search.repository(historical=h) for h in (False,True)]
+    ref=search.compare()
+    for prefix,title in [('X','星桥检索'),('L','澜港检索'),('Y','岩湾回归集（原独立集）')]:
+        split=next(case['split'] for case in search.cases if case['id'].startswith(prefix))
+        note='固定 4 月日历。相同来源、关系和 Top 3 预算。已见回归题，启用本地术语。概念向量仅为模拟，未测在线向量。'
+        for report,label in zip(reports,('当前索引','历史回放')):
+            m=next(x for x in report['metrics'] if x['split']==split)
+            note+=(f" {label} Recall@3 {m['recall']}，MRR@3 {m['rr']}，nDCG@3 {m['ndcg']}。"
+                   f"负例误命中 {m['false_hits']}/{m['negative']}，正例额外候选 {m['extra_hits']} 条。")
+        block=table(prefix,title,note,'python -m tests.retrieval_eval')
+        groups.append(block)
+        for case in search.cases:
+            key=case['id']
+            if not key.startswith(prefix):
+                continue
+            live,past=[next(x for x in r['details'] if x['id']==key) for r in reports]
+            def ok(r):
+                return not r['leaks'] and (r['score']['recall']==1 if r['score'] else
+                    not r['irrelevant'] and r['counter']==case['counter'])
+            state='召回符合' if ok(live) and ok(past) else '需排查'
+            if live['relevance']=='related_only' and state=='召回符合':
+                state='仅相关线索'
+            if state=='召回符合' and (live['irrelevant'] or past['irrelevant']):
+                state='召回符合，额外候选待复核'
+            if live['leaks'] or past['leaks'] or live['contextLeaks'] or past['contextLeaks']:
+                state='禁用命中'
+            detail='当前 '+ids(live['pred'])+' · 历史 '+ids(past['pred'])+' · '+ ' · '.join(
+                r['mode']+' '+ids(r['pred']) for r in ref['details'] if r['id']==key)
+            detail+='。额外候选（当前 / 历史）'+ids(live['irrelevant'])+' / '+ids(past['irrelevant'])
+            detail+='。仅在附带上下文出现的目标（当前 / 历史）'+ids(live['contextOnlyGold'])+' / '+ids(past['contextOnlyGold'])
+            detail+='。当前各通道名次 '+json.dumps(live['ranks'],ensure_ascii=False)
+            detail+={'risk_only':'。只说明风险，不能认定已经发生。','topic_only':'。只说明催办，未提供具体日期。',
+                     'related_only':'。缺陷反馈只作线索，不能认定已投诉。'}.get(live['relevance'],'')
+            evidence=' / '.join(r['id']+' '+r['text'] for r in search.rows if r['id'] in set(case['gold']+case['counter']))
+            block['rows'].append(dict(id=key,title=case['q'],action='有效日 %d 日，知悉日 %d 日。'%(case['day'],case['known'])+case['p'],
+                expected='目标 '+ids(case['gold'])+' · 反证 '+ids(case['counter'])+' · 禁用 '+ids(case['forbid'])+'。'+evidence,
+                result=state,detail=detail))
+    return groups,retrieval_status(reports)
 
 
 def build(folder,success):
@@ -70,30 +141,8 @@ def build(folder,success):
         ('首轮并行','首轮同时搜索及解析实体，下一轮尝试展开记录')],1):
         add('H0'+str(n),'Hermes SDK · '+name,plan,'只允许两次有效读取，受限调用不得返回外部项目。最终仍应形成带引文答复。',
             '通过' if 'loopback.'+str(n) in success else '待核对','python -m tests.hermes_loopback · 本机端点，未连接 NVIDIA')
-    reports=[search.repository(historical=h) for h in (False,True)]
-    ref=search.compare()
-    def ids(keys):
-        return '、'.join(keys) or '无'
-    for prefix,title in [('X','星桥检索'),('L','澜港检索'),('Y','岩湾独立集')]:
-        metric=reports[0]['metrics']['XLY'.index(prefix)]
-        rows=group(prefix,title,'固定 4 月日历。相同来源、关系和 Top 3 预算。概念向量仅为模拟，未测在线向量。仓库 Recall@3 %s，MRR@3 %s，nDCG@3 %s。'%(metric['recall'],metric['rr'],metric['ndcg']),'python -m tests.retrieval_eval')
-        for case in search.cases:
-            key=case['id']
-            if not key.startswith(prefix):
-                continue
-            live,past=[next(x for x in r['details'] if x['id']==key) for r in reports]
-            def ok(r):
-                return not r['leaks'] and (r['score']['recall']==1 if r['score'] else
-                    not r['irrelevant'] and r['counter']==case['counter'])
-            state='召回符合' if ok(live) and ok(past) else '需排查'
-            if live['leaks'] or past['leaks']:
-                state='禁用命中'
-            detail='当前 '+ids(live['pred'])+' · 历史 '+ids(past['pred'])+' · '+ ' · '.join(
-                r['mode']+' '+ids(r['pred']) for r in ref['details'] if r['id']==key)
-            detail+='。当前各通道名次 '+json.dumps(live['ranks'],ensure_ascii=False)
-            evidence=' / '.join(r['id']+' '+r['text'] for r in search.rows if r['id'] in set(case['gold']+case['counter']))
-            add(key,case['q'],'有效日 %d 日，知悉日 %d 日。'%(case['day'],case['known'])+case['p'],
-                '目标 '+ids(case['gold'])+' · 反证 '+ids(case['counter'])+' · 禁用 '+ids(case['forbid'])+'。'+evidence,state,detail)
+    retrieval,summary=retrieval_groups()
+    groups.extend(retrieval)
     first=folder/'results.json'
     result=json.loads(first.read_text(encoding='utf8')) if first.exists() else dict(results=[])
     flow=folder/'flow.json'
@@ -140,7 +189,10 @@ def build(folder,success):
         key=line.split('|')[1].strip()
         names={'.'.join(t.split('.')[-2:]) for t in success}
         hit=next((name for name in sorted(names) if name in line.split('|')[-2]),None)
-        checks[key]='关联单测通过' if hit else {'R3-09':'有漏召','R3-10':'检索与问答分列','R7-04':'未通过'}.get(key,'待验证')
+        if key=='R3-09':
+            checks[key]=summary
+            continue
+        checks[key]='关联单测通过' if hit else {'R3-10':'检索与问答分列','R7-04':'未通过'}.get(key,'待验证')
     if len(checks)!=31:
         raise ValueError('Check scenario count')
     groups[0]['checks']=checks
@@ -161,7 +213,56 @@ def build(folder,success):
     return groups
 
 
-if __name__=='__main__':
+def offline_review(destination):
+    """Export a private, standalone review. Never read a provider ledger or update tracked docs."""
+    from scripts import work_memory_docs as review
+    path=Path(destination)
+    if not __debug__:
+        raise RuntimeError('Retrieval assertions are required')
+    if path.suffix.lower()!='.html' or path.resolve().is_relative_to(review.ROOT) or path.is_symlink():
+        raise ValueError('Choose a new HTML file outside the repository')
+    data=review.model()
+    page=review.PAGE.read_text(encoding='utf-8')
+    review.check_baseline(data['docs'][0],page)
+    prefix,start,tail=page.partition(review.START)
+    _,end,suffix=tail.partition(review.END)
+    if not start or not end or start in suffix:
+        raise ValueError('Expected one embedded review source')
+
+    current,status=retrieval_groups()
+    updates={group['key']:group for group in current}
+    data['validation']=[updates.get(g['key'],g) for g in data['validation']]
+    data['validation'][0]['checks']['R3-09']=status
+    notice=(
+        '<section class="wrap" aria-label="离线评审范围"><div class="note">'
+        '<strong>Workstrand 离线评审副本 · R3-09　'+escape(status)+'</strong><br>'
+        '本次仅重跑 <a href="#cases/X">星桥</a>、<a href="#cases/L">澜港</a>、'
+        '<a href="#cases/Y">岩湾</a> 的固定检索题，并更新 <a href="#cases/baseline">R3-09</a>。'
+        '其他结果均为历史快照。未调用真实模型或在线向量服务，产品整体验收仍未通过。'
+        '</div></section>')
+    if prefix.count('</header>')!=1:
+        raise ValueError('Review template has no unique header')
+    prefix=prefix.replace('</header>','</header>\n'+notice).replace(
+        '<title>Workstrand · 工作记忆设计评审</title>','<title>Workstrand · 离线检索评审副本</title>')
+    suffix=suffix.replace('独立检索集','岩湾回归集').replace('本轮逐题诊断','历史逐题诊断')
+    suffix=suffix.replace('...data.validation]',"""...data.validation.map(g=>
+        g.key==='diagnostic'?{...g,title:'历史逐题诊断'}:g)]""")
+    suffix=suffix.replace('验证记录　/　2026-12-17',
+        "${['X','L','Y'].includes(activeSet)?'本次离线回归':activeSet==='baseline'?'本次仅更新 R3-09':'历史快照 · 未复测'}")
+    suffix=suffix.replace('>查看 PR #35<','>历史设计 PR #35<').replace(
+        "repository+'/pull/35',","'离线评审副本，仅重跑 X、L、Y 与 R3-09。其余结果为历史快照。',")
+    data['version']=hashlib.sha256((prefix+json.dumps(data,sort_keys=True)+suffix).encode()).hexdigest()[:12]
+    source=json.dumps(data,ensure_ascii=False,indent=2).replace('<',r'\u003c')
+    with path.open('x',encoding='utf-8',newline='\n') as output:
+        output.write(prefix+start+'\n'+source+'\n'+end+suffix)
+    return data['version']
+
+
+if __name__=='__main__' and sys.argv[1:2]==['--offline-review']:
+    if len(sys.argv)!=3:
+        raise SystemExit('python -m scripts.v2_cases --offline-review OUTSIDE_REPO.html')
+    print('Workstrand offline review',offline_review(sys.argv[2]))
+elif __name__=='__main__':
     # Only publish a report after the local suite succeeds. Keep the raw
     # provider ledger outside the repository.
     if len(sys.argv)!=3:

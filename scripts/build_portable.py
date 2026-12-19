@@ -27,6 +27,10 @@ files = [
     'backend/fusion.py',
     'backend/claims.py',
     'backend/work_memory.py',
+    'backend/terminology.py',
+    'backend/alias_search.py',
+    'backend/lexicon.py',
+    'backend/work_terms.py',
     'backend/intelligence.py',
     'backend/memory_engine.py',
     'backend/facts.py',
@@ -35,6 +39,8 @@ files = [
     'backend/probe.py',
     'backend/runtime_agent.py',
     'backend/task_judgment.py',
+    'backend/journal_mirror.py',
+    'backend/journal_sync.py',
     # dist
     'dist/index.html',
     # docs

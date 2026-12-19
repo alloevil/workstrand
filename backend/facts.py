@@ -2,12 +2,32 @@
 from datetime import date
 import re
 
-from . import memory_engine as mem
+from . import memory_engine as mem, terminology
 
 SINGLE = {'owner', 'phase'}
 PREDICATES = SINGLE | {'dependsOn', 'decision', 'provides', 'alias', 'task', 'risk'}
 FIELDS = {'subject', 'predicate', 'object', 'valid_from', 'valid_to', 'quote', 'replaces', 'reason', 'transition',
-          'independent', 'supportGroups', 'identityOf', 'restoreIdentity'}
+          'independent', 'supportGroups', 'identityOf', 'restoreIdentity', 'refutes'}
+
+
+def project_day(opt, project, instant=None):
+    """An explicit business date always wins. Defaults keep the desktop calendar."""
+    from datetime import datetime, timezone
+    zones = opt('PROJECT_TIMEZONES') or {}
+    zone = zones.get(project) if isinstance(zones,dict) else None
+    if not zone:
+        return date.today().isoformat()
+    from zoneinfo import ZoneInfo
+    if instant is not None and instant.utcoffset() is None:
+        raise ValueError('Clock requires an offset')
+    try:
+        if re.fullmatch(r'[+-](?:0[0-9]|1[0-9]|2[0-3]):[0-5][0-9]',zone):
+            tz = datetime.fromisoformat('2000-01-01T00:00:00'+zone).tzinfo
+        else:
+            tz = timezone.utc if zone == 'UTC' else ZoneInfo(zone)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError('Project time zone unavailable') from exc
+    return (instant or datetime.now(timezone.utc)).astimezone(tz).date().isoformat()
 
 
 def required(value, limit=160):
@@ -110,7 +130,12 @@ def revise(note, changes, now, commit, pool):
         if change.keys() - FIELDS or ('reason' in change and not previous):
             raise ValueError('Unexpected fact fields')
         subject, predicate, obj = (required(change.get(k)) for k in ('subject','predicate','object'))
-        start, end = day(change.get('valid_from')), change.get('valid_to', '')
+        start, end = change.get('valid_from', ''), change.get('valid_to', '')
+        if start is None:
+            if end or previous or {'refutes','identityOf','supportGroups'} & change.keys():
+                raise ValueError('A dated fact is required for a relationship')
+        else:
+            day(start)
         if predicate not in PREDICATES or (end != '' and day(end) <= start):
             raise ValueError('Invalid relation or interval')
         proof = evidence(note, change.get('quote'), safe)
@@ -126,12 +151,19 @@ def revise(note, changes, now, commit, pool):
         if previous:
             if old['subject'] != subject or old['predicate'] != predicate:
                 raise ValueError('Different fact slot')
+            if old.get('refutes'):
+                raise ValueError('Withdraw counterevidence before changing it')
+            if predicate == 'task':
+                claim['entityId'] = old.get('entityId',previous)
             if transition:
-                if start <= old['valid_from'] or old['valid_to'] and start >= old['valid_to']:
+                if not old['valid_from'] or start <= old['valid_from'] or old['valid_to'] and start >= old['valid_to']:
                     raise ValueError('Invalid handover interval')
                 # A handover closes valid time. A correction replaces the earlier assertion.
-                edit(key).append(dict(old,valid_to=start,known_from=now,known_to='',status='Confirmed',
-                                      id=mem.digest([previous,now,start]),replaces=previous))
+                prior = dict(old,valid_to=start,known_from=now,known_to='',status='Confirmed',
+                             id=mem.digest([previous,now,start]),replaces=previous)
+                if predicate == 'task':
+                    prior['entityId'] = claim['entityId']
+                edit(key).append(prior)
             claim.update(replaces=previous, reason=change['reason'])
         if 'restoreIdentity' in change:
             if (change['restoreIdentity'] is not True or not previous or 'identityOf' in change
@@ -142,10 +174,17 @@ def revise(note, changes, now, commit, pool):
             if not previous or change['independent'] is not True or key==note['id'] or transition:
                 raise ValueError('Independent confirmation requires a new source and a correction')
             claim['independent']=True
-        if 'identityOf' in change or 'supportGroups' in change:
+        if {'identityOf','supportGroups','refutes'} & change.keys():
             # Only reviewed, existing evidence within the same project may be referenced.
             live={item['id']:item for row in validate_lineage(pool.values(),start)
-                  for item in visible(row,start) if item['id'] in active}
+                  for item in visible(row,start) if item['id'] in active and not item.get('refutes')}
+            if 'refutes' in change:
+                target = live.get(required(change['refutes']))
+                if (not target or previous or 'identityOf' in change or 'supportGroups' in change or
+                    target['evidence']['note'] == note['id'] or
+                    (subject,predicate,obj) != tuple(target[k] for k in ('subject','predicate','object'))):
+                    raise ValueError('Expected a distinct scoped source and the same proposition')
+                claim['refutes'] = target['id']
             if 'identityOf' in change:
                 anchor=live.get(required(change['identityOf']))
                 if not anchor or anchor['predicate']!=predicate:
@@ -239,15 +278,23 @@ def apply(s, request):
     return dict(rev=request['rev'] + int(commit), changes=changes, committed=commit)
 
 
-def validate_lineage(rows, when=None):
+def validate_lineage(rows, when=None, *, challenged=None, review_pool=None):
     """Check source versions on an unmasked snapshot before projecting valid time.
 
     A superseded statement is a historical link, never a fallback answer.
     Broken links block their descendants in this view only.
     """
     rows=list(rows)
+    if review_pool is None:
+        review_pool = {row['id']: row for row in rows if not when or row['day'] <= when}
     by_id = {}
+    projected = {}
     for row in rows:
+        # A valid source hash alone is insufficient. A longer expired quote
+        # or an unavailable decision prerequisite can hide an active span.
+        if when and row.get('factLog'):
+            dated = mask(row, visible(row, when))
+            projected[row['id']] = mem.record(dated, review_pool)
         for item in row.get('factLog', []):
             if item['id'] in by_id:
                 raise ValueError('Ambiguous fact history')
@@ -265,6 +312,9 @@ def validate_lineage(rows, when=None):
                 or proof['digest']!=source_key(row)
                 or row[proof['field']][proof['start']:proof['end']]!=proof['quote']):
             continue
+        if (when and not fact.get('known_to') and effective_on(fact, when)
+                and not mem.visible_quote(projected[row['id']][proof['field']], proof['quote'])):
+            continue
         required=set()
         parent=fact.get('replaces')
         if parent and not fact.get('independent'):
@@ -275,10 +325,18 @@ def validate_lineage(rows, when=None):
                     or old['subject']!=fact['subject'] or old['predicate']!=fact['predicate']):
                 continue
             required.add(parent)
+        if fact.get('refutes'):
+            target = by_id.get(fact['refutes'])
+            if (not target or target[0]['p'] != row['p'] or target[1].get('known_to')
+                    or target[1].get('refutes') or (when and not effective_on(target[1],when))):
+                continue
+            required.add(fact['refutes'])
         for i,group in enumerate(fact.get('supportGroups',[[]])):
             refs=set(group)
             if fact.get('identityOf'):
                 refs.add(fact['identityOf'])
+            if challenged and refs.intersection(challenged):
+                continue
             if any(ref not in by_id or by_id[ref][0]['p']!=row['p']
                    or by_id[ref][1].get('known_to') or
                    (when and not effective_on(by_id[ref][1],when)) for ref in refs):
@@ -300,6 +358,13 @@ def validate_lineage(rows, when=None):
             counts[group]-=1
             if not counts[group]:
                 ready.append(group[0])
+    if challenged is None:
+        # A counter is evidence about a proposition, not a positive premise.
+        # Re-evaluate support groups, retaining independent alternatives.
+        rejected = {by_id[k][1]['refutes'] for k in grounded if by_id[k][1].get('refutes')
+                    and not by_id[k][1].get('known_to') and (not when or effective_on(by_id[k][1],when))}
+        if rejected:
+            return validate_lineage(rows,when,challenged=rejected,review_pool=review_pool)
     result = []
     for row in rows:
         if not row.get('factLog'):
@@ -313,7 +378,7 @@ def validate_lineage(rows, when=None):
 
 
 def effective_on(fact,when):
-    return fact['valid_from']<=when and (not fact['valid_to'] or when<fact['valid_to'])
+    return fact['valid_from'] is not None and fact['valid_from']<=when and (not fact['valid_to'] or when<fact['valid_to'])
 
 
 def visible(row, when):
@@ -346,6 +411,10 @@ def mask(row, selected):
     out = dict(row, factLog=selected)
     if blocked:
         out['title'],out['body']=mem.redact(row['title'],row['body'],blocked)
+        # A blocked dependency or date range can mask a shorter active
+        # quotation after lineage validation. Remove that fact as well.
+        out['factLog'] = [f for f in selected
+                          if mem.visible_quote(out[f['evidence']['field']], f['evidence']['quote'])]
         out['closed']=[q for q in row.get('closed') or [] if any(
             mem.visible_quote(out[field],q) for field in ('title','body'))]
         for field in ('knowledge', 'organised', 'taskAction', 'sourceRaw'):
@@ -353,11 +422,31 @@ def mask(row, selected):
     return out
 
 
+def current_pool(rows,opt,*,days=None):
+    """Validate each selected project's dependencies before masking unavailable facts."""
+    pool={row['id']:row for row in rows if not row.get('demo')}
+    # A plain journal entry can substantiate a decision even without facts.
+    managed={row['p']:[] for row in pool.values() if row.get('factLog')}
+    for row in pool.values():
+        if row.get('p') in managed:
+            managed[row['p']].append(row)
+    for project,notes in managed.items():
+        today=days[project] if days is not None else project_day(opt,project)
+        for row in validate_lineage(notes,today):
+            if row.get('factLog'):
+                pool[row['id']]=mask(row,visible(row,today))
+    return pool
+
+
 def related(rows, query, when):
     """Follow at most two hops in each project's own effective graph."""
     edges = {}
+    rows = list(rows)
+    challenged = {f['refutes'] for row in rows for f in visible(row,when) if f.get('refutes')}
     for row in rows:
         for f in visible(row, when):
+            if f.get('refutes') or f['id'] in challenged:
+                continue
             a, b = f['subject'].casefold(), f['object'].casefold()
             if f['predicate'] == 'provides':
                 a, b = b, a
@@ -368,7 +457,7 @@ def related(rows, query, when):
     result = {}
     query = query.casefold()
     for graph in edges.values():
-        frontier = {name for name in graph if name in query}
+        frontier = {name for name in graph if terminology.contains(query,name)}
         for _ in range(2):
             following = set()
             for key in sorted(frontier):
@@ -390,8 +479,24 @@ def timeline(rows, when):
             value=anchors.get(f.get('entityId'),f['object'])
             values.setdefault(key, set()).add(value)
             facts.append((key, f))
-    return [dict(f, project=key[0], status='Disputed' if key[2] in SINGLE and
-                 len(values[key]) > 1 else f['status']) for key, f in facts]
+    challenged = {f['refutes'] for _,f in facts if f.get('refutes')}
+    result = []
+    for key,f in facts:
+        state = f['status']
+        if f.get('refutes'):
+            state = 'Counterevidence'
+        elif f['id'] in challenged or (key[2] in SINGLE and len(values[key]) > 1):
+            state = 'Disputed'
+        result.append(dict(f, project=key[0], status=state))
+    return result
+
+
+def invalidations(rows, when):
+    # Never publish the hidden prerequisite, a quotation, or an inaccessible project.
+    return [dict(note=row['id'], fact=f['id'], predicate=f['predicate'],
+                 reason='dependency_unavailable' if f['status']=='Blocked' else 'source_changed')
+            for row in rows for f in row.get('factLog',[])
+            if f['status'] in ('Blocked','Stale') and effective_on(f,when)]
 
 
 KINDS = {'owner':'Person','decision':'Decision','task':'Task','phase':'Phase','risk':'Risk'}
@@ -399,7 +504,8 @@ KINDS = {'owner':'Person','decision':'Decision','task':'Task','phase':'Phase','r
 
 def resolve(rows, when, query):
     """Alias edges require a reviewed quotation. Never collapse ambiguous names."""
-    active = timeline(rows, when)
+    active = [f for f in timeline(rows, when) if not f.get('refutes')
+              and (f['predicate']!='alias' or f['status']=='Confirmed')]
     names, aliases, mentions = {}, {}, {}
     for f in active:
         project, subject, obj = f['project'], f['subject'], f['object']
@@ -419,7 +525,7 @@ def resolve(rows, when, query):
     matches = []
     for (project,name,kind),f in names.items():
         other = sorted(alias for (p,alias),targets in aliases.items() if p==project and name in targets)
-        if not any(query.casefold() in text.casefold() for text in [name,*other]):
+        if query and not any(terminology.contains(text,query) for text in [name,*other]):
             continue
         identities={}
         for mention in mentions.get((project,name,kind),[f]):

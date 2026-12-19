@@ -16,7 +16,7 @@ function checkedAt(x,day){
  return closed
 }
 // Keep model results bound to source evidence. A button click is a distinct human action.
-function taskActions(x){
+function taskActions(x,dueDate){
  const changes=x.taskAction?[x.taskAction]:(x.knowledge?.taskUpdates??[])
  const kinds=x.taskAction?['followed','received','accepted','rejected','resumed']:['completed','cancelled','reopened','rescheduled']
  if(!Array.isArray(changes)||changes.length>80)return []
@@ -24,6 +24,7 @@ function taskActions(x){
  for(const c of changes){
   if(!c||!kinds.includes(c.action)||typeof c.workId!=='string'||seen.has(c.workId)||!Number.isSafeInteger(c.version)
    ||typeof c.quote!=='string'||!c.quote.trim()||!(x.title+'\n'+x.body).includes(c.quote))return []
+  if(c.action==='rescheduled'&&(typeof c.when!=='string'||!c.when||dueDate(c.when,x.day)!==c.when))return []
   seen.add(c.workId)
  }
  return changes
@@ -292,9 +293,8 @@ function makeEventEngine(spec){
    }
    for(const x of batch){
     const raw=facts.get(x)
-    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x)){
+    for(const {workId,quote:v,action:type,version,when:date} of taskActions(x,dueDate)){
      const when=type==='rescheduled'?date:''
-     if(type==='rescheduled'&&(typeof when!=='string'||!when||dueDate(when,x.day)!==when))continue
      const match=targets.get(workId)
      if(!match||!x.p||x.ignoredEvents?.includes(v))continue
      const {source:target,item,manual}=match, prior=target.x

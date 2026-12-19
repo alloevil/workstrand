@@ -5,6 +5,62 @@ from tests.coverage_map import has_assertion, validate_browser, entries, mapping
 
 
 class GuardChecks(unittest.TestCase):
+    def test_loopback_launch_without_name_lookup(self):
+        """A disposable HTTP fixture must bind a local OS-assigned port without DNS."""
+        import tempfile
+        from pathlib import Path
+        from tests.test_service import launch
+
+        prelude = """
+import socket, sys
+def unexpected_lookup(*args, **kwargs):
+    raise AssertionError('Loopback fixture attempted a name lookup')
+socket.getfqdn = unexpected_lookup
+def check_bind(event, args):
+    if event == 'socket.bind' and args[1] != ('127.0.0.1', 0):
+        raise AssertionError('Expected ephemeral loopback bind')
+sys.addaudithook(check_bind)
+"""
+        fixture = """
+import http.server, json
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps([self.path, self.server.socket.getsockname(), HOST]).encode())
+http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler).serve_forever()
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root/'portable.py').write_text(fixture, encoding='utf-8')
+            with launch(root, prelude) as call:
+                route, (address, port), host = call('/probe')
+            self.assertEqual(route, '/probe')
+            self.assertEqual(address, '127.0.0.1')
+            self.assertGreater(port, 0)
+            self.assertEqual(host, f'127.0.0.1:{port}')
+
+    def test_portable_runtime_imports_in_isolation(self):
+        """Catch missing runtime modules without fetching the Windows interpreter."""
+        import subprocess
+        import sys
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from scripts import build_portable as portable
+
+        with tempfile.TemporaryDirectory() as temp:
+            for name in portable.files:
+                if name.endswith(('.py','.json')):
+                    dst=Path(temp)/name
+                    dst.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copyfile(portable.BASE/name,dst)
+            # -I and -S prevent checkout files and installed extras masking missing modules.
+            result=subprocess.run([sys.executable,'-I','-S','-B','-c',
+                                   "import sys; sys.path.insert(0,'.'); import server, workstrand"],
+                                  cwd=temp,capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,0,result.stderr.decode('utf-8','replace'))
+
     def test_core_review_contract(self):
         from scripts import work_memory_docs as review
         design = review.read('docs/WORK_MEMORY_DESIGN.zh-CN.md')
