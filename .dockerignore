@@ -23,6 +23,8 @@ backend/*
 !backend/fusion.py
 !backend/grounding.py
 !backend/intelligence.py
+!backend/journal_mirror.py
+!backend/journal_sync.py
 !backend/langextract_adapter.py
 !backend/lexicon.py
 !backend/memory_engine.py

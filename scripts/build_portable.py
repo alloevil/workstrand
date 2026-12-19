@@ -39,6 +39,8 @@ files = [
     'backend/probe.py',
     'backend/runtime_agent.py',
     'backend/task_judgment.py',
+    'backend/journal_mirror.py',
+    'backend/journal_sync.py',
     # dist
     'dist/index.html',
     # docs

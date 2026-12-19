@@ -66,6 +66,8 @@ entries = [
     'backend/probe.py',
     'backend/runtime_agent.py',
     'backend/task_judgment.py',
+    'backend/journal_mirror.py',
+    'backend/journal_sync.py',
     # dist
     'dist/index.html',
     # docs
@@ -235,6 +237,8 @@ entries = [
     'tests/__init__.py',
     'tests/test_curation.mjs',
     'tests/test_desk.py',
+    'tests/test_journal_mirror.py',
+    'tests/test_journal_sync.py',
     'tests/task_eval.py',
     'tests/journal_eval.py',
     'tests/journal_rubric.py',

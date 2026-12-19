@@ -306,7 +306,12 @@ def draft_assistance(browser, app, collect):
     expect(picker.locator('option[value="旧项目名"]')).to_have_count(0)
     expect(query.get_by_label('SAG',exact=True)).to_be_enabled()
     # Journal search is separate from sharing excerpts with a model.
-    p.evaluate("()=>{runtimeState.sagJournal=true;runtimeState.mode='sag-deep';goDesk(3,{use:true})}")
+    for value, expected in [('off',''), ('ready','已同步'), ('pending','待同步'),
+                            ('error','原文仍可用'), ('cleanup-error','未清除')]:
+        label=p.evaluate("state=>{runtimeState.sagMirror=state;return journalMirrorStatus()}",value)
+        assert (expected in label) if expected else not label
+    p.evaluate("()=>{runtimeState.sagJournal=true;runtimeState.sagMirror='ready';runtimeState.mode='sag-deep';goDesk(3,{use:true})}")
+    expect(query).to_contain_text('本机明文副本')
     expect(query).to_contain_text('所有项目当前可见的日志原文')
     expect(query).to_contain_text('深度模式')
     journal=query.get_by_label('SAG',exact=True)

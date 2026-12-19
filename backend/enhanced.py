@@ -60,6 +60,7 @@ def create_app(s):
 
 def launch(s):
     s.setup()
+    s.JOURNAL.start()
     for fn in (s.worker,s.wiki_worker):
         threading.Thread(target=fn,daemon=True).start()
     scheduler=BackgroundScheduler()

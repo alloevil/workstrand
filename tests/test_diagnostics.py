@@ -324,6 +324,23 @@ class Diagnostics(unittest.TestCase):
             ui = runpy.run_path('configure.py')
         return ui, tk
 
+    def test_local_mirror_requires_a_separate_choice(self):
+        for language in ('--zh','--en'):
+            ui, _ = self.desktop_form(language)
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'0')
+            ui['values']['SEARCH_MODE'].set('sag-fast')
+            ui['journal'].set(True)
+            ui['refresh_source']()
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'0')
+            ui['mirror'].set(True)
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'1')
+            ui['journal'].set(False)
+            ui['refresh_source']()
+            self.assertFalse(ui['mirror'].get())
+            ui['journal'].set(True)
+            ui['refresh_source']()
+            self.assertEqual(ui['settings']()['SAG_JOURNAL_MIRROR'],'0')
+
     def test_desktop_extraction_consent(self):
         """Enabling extraction alone cannot restore previous permissions."""
         flags = {'recheck':'AUTO_RECHECK_TASKS','long_notes':'AUTO_LONG_NOTES','large_tasks':'AUTO_LARGE_TASKS'}
