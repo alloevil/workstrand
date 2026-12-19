@@ -325,9 +325,26 @@ def draft_assistance(browser, app, collect):
     assert not p.evaluate('memoryCalls.at(-1).sag')
     p.evaluate("""()=>{
       const send=call
-      call=(path,payload)=>path==='editions'?Promise.resolve({status:'ready',pages:[{...activeThread[0],id:1,current:true,at:today}]}):send(path,payload)
+      window.wikiRefresh=[]
+      call=(path,payload)=>{
+       if(path==='retry-wiki'){
+        wikiRefresh.push(payload)
+        return wikiRefresh.length===1?Promise.reject(new Error('stale revision')):Promise.resolve({ok:true})
+       }
+       if(path==='editions')return Promise.resolve({status:wikiRefresh.length===2?'ready':'stale',
+        pages:[{...activeThread[0],id:1,current:wikiRefresh.length===2,at:today}]})
+       return send(path,payload)
+      }
       goDesk(8,{project:'改正'})
     }""")
+    expect(p.get_by_text('来源已经变化，请更新本项目的专题。')).to_be_visible()
+    assert p.evaluate('wikiRefresh.length')==0
+    p.get_by_role('button',name='仅更新本项目').click()
+    expect(p.locator('#toast')).to_contain_text('未提交更新，请刷新后重试。')
+    expect(p.get_by_text('来源已经变化，请更新本项目的专题。')).to_be_visible()
+    p.get_by_role('button',name='仅更新本项目').click()
+    expect(p.get_by_role('button',name='仅更新本项目')).to_have_count(0)
+    assert p.evaluate('wikiRefresh') == [dict(project='改正',rev=p.evaluate('rev'))]*2
     expect(p.locator('.claimStatus summary')).to_contain_text('人工确认')
     p.get_by_text('另存为手写 Wiki',exact=True).click()
     expect(p.locator('#modal')).to_be_visible()
