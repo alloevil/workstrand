@@ -35,6 +35,15 @@ TOOLS = {
 }
 NAMES = {v[0]: key for key, v in TOOLS.items()}
 SCOPE_FIELDS = {'rev','project','ids','start','end','validOn','knownAt'}
+ORIGINAL_LOOKUP = 'look_up_original'
+
+
+def original_lookup_schema():
+    """A request-local Agent capability, never part of the public core tool set."""
+    return dict(name=ORIGINAL_LOOKUP,
+                description=('Search the exact original question bound by the server. '
+                             'Use only when shared SAG hints did not locate an original.'),
+                parameters=dict(type='object',properties={},required=[],additionalProperties=False))
 
 
 def packet(name,value,remaining):
@@ -44,7 +53,7 @@ def packet(name,value,remaining):
         result.update(value)
         found=bool(value.get('items',value.get('verified',value)))
     else:
-        field='records' if name in ('look_up','open_record','wiki','tasks','decision_history') else 'items'
+        field='records' if name in (ORIGINAL_LOOKUP,'look_up','open_record','wiki','tasks','decision_history') else 'items'
         result[field]=value
         found=bool(value)
     # Echo only facts already exposed with their original text by session.offer.
@@ -138,9 +147,11 @@ def proposal(s, tool, args):
 
 class Reader:
     """The caller binds the scope. Model arguments can only narrow it."""
-    def __init__(self, session, semantic=False):
+    def __init__(self, session, semantic=False, *, original_query=None):
         self.session = session
         self.semantic = semantic
+        self.original_query = original_query if getattr(session,'external',None) else None
+        self.original_used = False
         self.remaining = wm.READ_LIMIT
         self.lock = threading.RLock()
         self.context_sent = False
@@ -178,15 +189,15 @@ class Reader:
             result = dict(status='unavailable',error='service_unavailable',records=[])
         else:
             result = packet(name, value, self.remaining)
-            if name=='look_up' and any('related' in r.get('ranks',{}) for r in result['records']):
+            if name in (ORIGINAL_LOOKUP,'look_up') and any('related' in r.get('ranks',{}) for r in result['records']):
                 result['caution']='Related leads are background only. Do not infer the requested event.'
             if any(wm.navigation_only(r) for r in result['records']):
                 result['caution']=('Glossary and alias leads are for navigation only. The alias basis is not a citation. '
                                    'Quote the complete original body '
                                    '(title if empty) verbatim as both text and evidence. Never infer an outcome.')
             # Adjacent records must not undo a qualified or filtered lookup.
-            restricted = name=='look_up' and any(marker in self._lookup_step
-                                                 for marker in (wm.QUALIFIED, wm.FILTERED_GLOSSARY))
+            restricted = name in (ORIGINAL_LOOKUP,'look_up') and any(
+                marker in self._lookup_step for marker in (wm.QUALIFIED, wm.FILTERED_GLOSSARY))
             extras = [] if restricted else self._context(name)
             if extras:
                 result['contextRecords'] = extras
@@ -201,7 +212,8 @@ class Reader:
 
     def invoke(self, name, args):
         with self.lock:
-            call = dict(tool=NAMES.get(name,'unknown'),valid=False,sources=[])
+            tool = 'memory.original' if name == ORIGINAL_LOOKUP else NAMES.get(name)
+            call = dict(tool=tool or 'unknown',valid=False,sources=[])
             self.session.audit.append(call)
             # Another reader can append to the same audit before this response is complete.
             self._current_call = call
@@ -209,7 +221,20 @@ class Reader:
                 call['denied'] = 'read_limit'
                 raise wm.ReadLimitError('Tool budget exhausted')
             self.remaining -= 1
-            result = self.run(NAMES.get(name), args)
+            if tool == 'memory.original':
+                if not self.original_query or self.original_used:
+                    call['denied'] = 'one_time'
+                    raise ValueError('Original lookup unavailable')
+                # Claim the capability before validating or searching. A failed,
+                # malformed or unavailable lookup must not resend the question.
+                self.original_used = True
+                call['queryOrigin'] = 'original'
+                if args != {}:
+                    raise ValueError('Unexpected tool arguments')
+                result, self._lookup_step = self.session.lookup_with_step(
+                    self.original_query, True, 6)
+            else:
+                result = self.run(tool, args)
             call['valid']=True
             if isinstance(result,list):
                 call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})

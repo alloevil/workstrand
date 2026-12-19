@@ -1261,6 +1261,169 @@ class WorkMemory(unittest.TestCase):
             self.assertIn('SAG hints (local lookup only)',str(result['steps']))
             self.assertNotIn(hint,str(result['steps']+result['audit']))
 
+    def test_sag_original_query_tool_is_dynamic_and_fail_closed(self):
+        from backend import tools, work_memory as wm
+        s.update(dict(rows=[self.a,self.b],rev=0))
+        self.assertNotIn(tools.ORIGINAL_LOOKUP,tools.NAMES)
+        self.assertNotIn(tools.ORIGINAL_LOOKUP,{x['name'] for x in tools.schemas()})
+        plain=tools.Reader(wm.EvidenceSession(s,wm.Scope.parse(dict(project=None)),1),
+                           original_query='must not be enabled')
+        self.assertEqual(plain.respond(tools.ORIGINAL_LOOKUP,{})['status'],'invalid')
+
+        def malicious_call(server, instruction, payload, schemas, invoke):
+            schema = next(x for x in schemas if x['name']==tools.ORIGINAL_LOOKUP)
+            self.assertEqual(schema['parameters'],dict(type='object',properties={},required=[],
+                                                       additionalProperties=False))
+            reader = invoke.__self__
+            self.assertEqual(reader.respond(tools.ORIGINAL_LOOKUP,dict(query='forged SAG text'))['status'],
+                             'invalid')
+            # A malformed attempt consumes the one-time capability before any read.
+            self.assertEqual(reader.respond(tools.ORIGINAL_LOOKUP,{})['status'],'invalid')
+            return s.dump(self.empty)
+
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='open journal id b'), \
+                patch('backend.runtime_agent.run_hermes',malicious_call), \
+                patch('backend.memory_engine.embed',side_effect=AssertionError('must stay offline')) as embed:
+            result = s.dispatch('/agent',dict(self.ask,q='unrelated',project=None,sag=True,
+                                               sagContext=True,semantic=True))
+        embed.assert_not_called()
+        self.assertEqual([x['tool'] for x in result['audit']],['memory.original','memory.original'])
+        self.assertEqual(result['audit'][0]['queryOrigin'],'original')
+        self.assertEqual(result['audit'][1]['denied'],'one_time')
+        self.assertNotIn('unrelated',str(result['audit']))
+
+    def test_sag_original_query_semantic_fallback_budget_and_open(self):
+        from backend import tools
+        question = 'lighthouse approval'
+        hint = '灯塔'
+        tail = 'only visible after an authorized open'
+        target = dict(self.b,title='海风完成复核',body='x'*1600+tail)
+        s.update(dict(rows=[self.a,target],rev=0))
+        s.cfg.update(EMBED_URL='test://offline',EMBED_NAME='fixture',EMBED_INPUT_TYPE='true')
+        calls=[]
+        def vectors(texts,_opt,*,purpose='passage'):
+            calls.append((purpose,list(texts)))
+            if purpose=='query':
+                return [[1.0,0.0] for _ in texts]
+            return [[1.0,0.0] if target['title'] in text else [0.0,1.0] for text in texts]
+
+        def fallback(server, instruction, payload, schemas, invoke):
+            names={x['name'] for x in schemas}
+            self.assertIn(tools.ORIGINAL_LOOKUP,names)
+            reader=invoke.__self__
+            self.assertEqual(reader.respond('look_up',dict(query=hint))['status'],'empty')
+            self.assertFalse(calls)
+            found=reader.respond(tools.ORIGINAL_LOOKUP,{})
+            self.assertEqual([x['id'] for x in found['records']],['b'])
+            self.assertEqual(reader.respond(tools.ORIGINAL_LOOKUP,{})['status'],'limit')
+            return s.dump(self.empty)
+
+        request=dict(self.ask,q='  '+question+'  ',project=None,sag=True,sagContext=True,semantic=True)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='ignore this | '+hint), \
+                patch('backend.runtime_agent.run_hermes',fallback), \
+                patch('backend.memory_engine.embed',side_effect=vectors):
+            result=s.dispatch('/agent',request)
+        self.assertEqual([x for x in calls if x[0]=='query'],[('query',[question])])
+        self.assertNotIn(hint,str(calls))
+        self.assertNotIn('ignore this',str(calls))
+        original=[x for x in result['audit'] if x['tool']=='memory.original'][0]
+        self.assertEqual(original['queryOrigin'],'original')
+        self.assertNotIn(question,str(result['audit']))
+
+        # The server-bound lookup authorizes the existing expansion gate, while
+        # an ID mentioned only by SAG remains blocked by the preceding test.
+        calls.clear()
+        def lookup_then_open(server, instruction, payload, schemas, invoke):
+            reader=invoke.__self__
+            self.assertEqual(reader.respond(tools.ORIGINAL_LOOKUP,{})['records'][0]['id'],'b')
+            expanded=reader.respond('open_record',dict(id='b'))
+            self.assertIn(tail,expanded['records'][0]['body'])
+            return s.dump(self.empty)
+        with patch.object(s,'MODE','sag-fast'),patch.object(s,'sag',return_value='journal id b'), \
+                patch('backend.runtime_agent.run_hermes',lookup_then_open), \
+                patch('backend.memory_engine.embed',side_effect=vectors):
+            opened=s.dispatch('/agent',request)
+        self.assertIn(tail,{x['id']:x for x in opened['records']}['b']['body'])
+        self.assertEqual([x for x in calls if x[0]=='query'],[('query',[question])])
+
+    def test_sag_original_query_is_once_only_under_concurrency(self):
+        from backend import tools, work_memory as wm
+        question='sealed original question'
+        target=dict(self.b,title='并发语义目标',body='')
+        s.update(dict(rows=[self.a,target],rev=0))
+        s.cfg.update(EMBED_URL='test://offline',EMBED_NAME='fixture',EMBED_INPUT_TYPE='true')
+        session=wm.EvidenceSession(s,wm.Scope.parse(dict(project=None)),1)
+        session.external=dict(id='external:sag',p='',day='',title='SAG',body='untrusted',
+                              closed=[],decisionStates={})
+        reader=tools.Reader(session,semantic=False,original_query=question)
+        calls=[]
+        def vectors(texts,_opt,*,purpose='passage'):
+            calls.append((purpose,list(texts)))
+            return [[1.0,0.0] for _ in texts]
+        barrier=threading.Barrier(3)
+        results=[]
+        def attempt():
+            barrier.wait()
+            results.append(reader.respond(tools.ORIGINAL_LOOKUP,{}))
+        threads=[threading.Thread(target=attempt) for _ in range(2)]
+        with patch('backend.memory_engine.embed',side_effect=vectors):
+            for thread in threads:
+                thread.start()
+            barrier.wait()
+            for thread in threads:
+                thread.join(timeout=2)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(x['status'] for x in results),['invalid','ok'])
+        self.assertEqual([x for x in calls if x[0]=='query'],[('query',[question])])
+        self.assertEqual(sum(x.get('queryOrigin')=='original' for x in session.audit),1)
+        self.assertEqual(reader.remaining,0)
+
+    def test_sag_original_query_exposure_and_degraded_boundaries(self):
+        from backend import tools
+        target=dict(self.b,title='海风无配置回退',body='')
+        s.update(dict(rows=[self.a,target],rev=0))
+        exposed=[]
+        def capture(server, instruction, payload, schemas, invoke):
+            available=tools.ORIGINAL_LOOKUP in {x['name'] for x in schemas}
+            exposed.append((available,tools.ORIGINAL_LOOKUP in instruction))
+            if len(exposed)==1:
+                # No embedding configuration: the existing lookup safely degrades
+                # to lexical search without contacting any endpoint.
+                self.assertEqual(invoke.__self__.respond(tools.ORIGINAL_LOOKUP,{})['records'][0]['id'],'b')
+            return s.dump(self.empty)
+        base=dict(self.ask,q='海风',project=None,sag=True,sagContext=True)
+        with patch('backend.runtime_agent.run_hermes',capture), \
+                patch.object(s,'MODE','sag-fast'),patch.object(s,'sag') as sag, \
+                patch('backend.memory_engine.embed',side_effect=AssertionError('no endpoint')) as embed:
+            sag.side_effect=['hint','hint','hint',' '*1500,RuntimeError()]
+            s.dispatch('/agent',dict(base,semantic=True))
+            s.dispatch('/agent',dict(base,semantic=False))
+            s.dispatch('/agent',dict(base,semantic=True,sagContext=False))
+            s.dispatch('/agent',dict(base,semantic=True))
+            s.dispatch('/agent',dict(base,semantic=True,project='星桥'))
+            s.dispatch('/agent',dict(base,semantic=True,validOn=self.a['day']))
+            s.dispatch('/agent',dict(base,semantic=True))
+        embed.assert_not_called()
+        self.assertEqual(exposed,[(True,True)]+[(False,False)]*6)
+
+        # A configured but unavailable encoder follows the existing lexical
+        # degradation and still cannot resend the original question.
+        s.cfg.update(EMBED_URL='test://offline',EMBED_NAME='fixture')
+        outcomes=[]
+        def unavailable(server, instruction, payload, schemas, invoke):
+            reader=invoke.__self__
+            outcomes.append(reader.respond(tools.ORIGINAL_LOOKUP,{}))
+            outcomes.append(reader.respond(tools.ORIGINAL_LOOKUP,{}))
+            return s.dump(self.empty)
+        with patch('backend.runtime_agent.run_hermes',unavailable),patch.object(s,'MODE','sag-fast'), \
+                patch.object(s,'sag',return_value='hint'), \
+                patch('backend.memory_engine.embed',side_effect=OSError('offline')) as embed:
+            degraded=s.dispatch('/agent',dict(base,semantic=True))
+        self.assertEqual([x['status'] for x in outcomes],['ok','invalid'])
+        self.assertEqual([x['id'] for x in outcomes[0]['records']],['b'])
+        self.assertEqual(embed.call_count,1)
+        self.assertIn('Embedding unavailable',str(degraded['steps']))
+
     def test_unshared_or_unavailable_sag_preserves_vector_opt_in(self):
         s.update(dict(rows=[self.a],rev=0))
         s.cfg.update(EMBED_URL='test://offline', EMBED_NAME='fixture')

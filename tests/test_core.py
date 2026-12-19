@@ -248,6 +248,22 @@ class Core(unittest.TestCase):
                 runpy.run_path('workstrand.py',run_name='__main__')
                 self.assertEqual(json.loads(output.getvalue())['result'][0]['id'],'n')
 
+    def test_agent_original_lookup_is_not_a_core_or_reader_run_tool(self):
+        from backend import tools, work_memory
+        session=work_memory.EvidenceSession(s,work_memory.Scope.parse(self.scope),1)
+        reader=tools.Reader(session)
+        with patch.object(mem,'embed',side_effect=AssertionError('must not reach embedding')) as embed:
+            for name in (tools.ORIGINAL_LOOKUP,'memory.original'):
+                with self.subTest(name=name):
+                    with self.assertRaises(ValueError):
+                        reader.run(name,{})
+                    with self.assertRaises(ValueError):
+                        self.call(name,{})
+        embed.assert_not_called()
+        self.assertEqual(reader.remaining,work_memory.READ_LIMIT)
+        self.assertEqual(session.audit,[])
+        self.assertNotIn(tools.ORIGINAL_LOOKUP,{x['name'] for x in tools.schemas()})
+
     def test_worker_pipe_protocol(self):
         from backend import tools
         s.cfg.update(MODEL_URL='http://localhost/v1/chat/completions', MODEL_NAME='mock')
