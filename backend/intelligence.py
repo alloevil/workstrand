@@ -860,6 +860,7 @@ def external_context(session, d, query, use_model):
 
 def run_reader(session, instruction, payload, semantic):
     from . import runtime_agent, tools
+    original_query = payload['question'] if session.external and semantic else None
     if session.external:
         # Any reformulation may include private SAG text. Consent covers the
         # reader for this turn, not a separate embedding endpoint.
@@ -871,7 +872,11 @@ When relevant, first extract bilingual aliases or synonyms for the question and 
 to locate original journal records within the same two-call budget. Keep names, qualifiers,
 dates and negation intact. Check competing evidence. Never cite external:sag or infer an
 answer from it. If no reliable hint applies, search the original question."""
-    reader = tools.Reader(session, semantic=semantic)
+        if original_query:
+            instruction += """
+If shared SAG hints do not locate an original, call look_up_original with no arguments.
+It searches only the original question already bound by the server; never put SAG text in it."""
+    reader = tools.Reader(session, semantic=semantic, original_query=original_query)
     instruction += """
 最多调用两次工具，并行调用分别计数，证据足够即可作答。
 工具 evidence 是当前快照的登记事实，优先读取 value 中对应属性的值。owner 的 object 是负责人姓名，
@@ -884,6 +889,8 @@ These are adjacent original logs, not keyword hits. Read them even when status i
 Cite records or contextRecords. Never cite an entity ID, a fact ID or a tool summary. A documented unknown is evidence.
 Return only the JSON object with items, without code fences."""
     queries = [t for t in tools.schemas() if tools.NAMES[t['name']] not in tools.PROPOSALS]
+    if original_query:
+        queries.append(tools.original_lookup_schema())
     return runtime_agent.run_hermes(session.server, instruction, payload, queries, reader.invoke)
 
 
