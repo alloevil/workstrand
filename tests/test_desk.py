@@ -1345,6 +1345,29 @@ class WorkMemory(unittest.TestCase):
                 self.assertEqual(result['candidates'][0]['issues'],['query_provenance'])
                 self.assertEqual(result['audit'][0]['queryOrigin'],'repair')
 
+    def test_free_reversal_preserves_independent_proof(self):
+        from tests.test_core import stamp
+        question,body = '延期审批','星桥并未批准延期。'
+        row = dict(self.a,title=question,body=body,
+                   decisions=[dict(quote=body,state='confirmed',version=1)])
+        with patch.object(s.mem,'now',return_value=stamp(6)):
+            s.update(dict(rev=0,rows=[row]))
+        proof = dict(frame=dict(op='decision'),refs=[dict(id='a',quote=body)])
+        free = dict(text='星桥已批准延期。',refs=[dict(id='a',quote='批准延期')])
+        for scope in ({},dict(validOn='2025-04-02',knownAt=stamp(6))):
+            for timeout in (False,True):
+                with self.subTest(scope=scope,timeout=timeout):
+                    self.moves = [('look_up',dict(query=question))]
+                    self.chat.side_effect = [s.dump(dict(items=[free,proof])),
+                                             TimeoutError() if timeout else s.dump(self.supported)]
+                    result = s.dispatch('/agent',dict(self.ask,q=question,**scope))
+                    self.assertEqual(result['omitted'],1)
+                    self.assertEqual(result['fallback'],timeout)
+                    self.assertEqual(result['rejections'],{'timeout' if timeout else 'insufficient':1})
+                    item, = result['items']
+                    self.assertEqual(item['proof']['frame'],proof['frame'])
+                    self.assertEqual(item['refs'],proof['refs'])
+
     def test_answer_provenance_weak_lookup_then_cross_source_repair(self):
         from tests.test_core import stamp
         a,b = '用户反馈红松泵损坏。','红松泵已安排返修。'
