@@ -41,7 +41,7 @@ In an isolated environment with `requirements-plus.txt` installed, set `TEST_PLU
 
 Keep zh and en experiences aligned. Use paper backgrounds, strong greens for selection, amber review labels and violet AI attribution. Always pair color with text. Preserve reduced motion, keyboard operation, both themes and narrow screens. Links to evidence must show original wording and revision. Shared functions live in src/bridge.js. src/ui.tsx owns the new views.
 
-Avoid bundling real notes, runtime config, caches, credentials, virtual environments and binary dependencies in source releases. Contributions to Workstrand are under Apache-2.0. Check third-party terms and preserve notices. Use synthetic fixtures only.
+Avoid bundling real notes, runtime config, caches, credentials, virtual environments and binary dependencies in source releases. Submit only work you are authorized to license. By submitting a new original contribution you agree to license it under [MITNC-1.0](../LICENSE). Earlier Apache-2.0 material keeps its terms. Check third-party terms and preserve notices. Use synthetic fixtures only.
 
 Run the full matrix in .github/workflows/test.yml when changing the storage or capture flows. Use a separate checkout for public releases. Never publish development history or runtime directories.
 
