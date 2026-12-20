@@ -2460,6 +2460,126 @@ class WorkMemory(unittest.TestCase):
             failed=s.dispatch('/agent',dict(query,use=False))
             self.assertIn(dict(tool='SAG unavailable',count=0),failed['steps'])
 
+    def test_sag_repair_rebuilds_the_same_snapshot_and_only_finds_candidates(self):
+        from backend import tools
+        s.cfg.update(SAG_JOURNAL='1')
+        s.update(dict(rev=0, rows=[self.a, self.b]))
+        request = dict(self.ask, project=None, q='distant crest?', sag=True, sagContext=True,
+                       sagMode='sag-fast', sagJournal=True, sagIndex=True, semantic=True)
+        hints = ['unmatched', '远岚 | private second hint']
+        calls, packets, snapshots = [], [], []
+
+        def search(args, cwd, **kwargs):
+            calls.append(args[-2])
+            snapshots.append(sorted(cli.registered[Path(cwd)]))
+            return Mock(returncode=0, stdout=hints[len(calls)-1], stderr='')
+
+        def model(server, instruction, payload, schemas, invoke):
+            self.assertFalse(cli.registered)
+            self.assertIn('sag_repair', {t['name'] for t in schemas})
+            self.assertIn('searchReceipt', instruction)
+            self.assertEqual(payload['records'][0]['body'], hints[0])
+            reader = invoke.__self__
+            for name, args in [('look_up', dict(query=hints[0])),
+                               ('sag_repair', dict(query='remote skyline')),
+                               ('look_up', dict(query='远岚')),
+                               ('sag_repair', dict(query='unused')),
+                               ('check_evidence', dict(id='a'))]:
+                packets.append(reader.respond(name, args))
+                self.assertFalse(cli.registered)
+            return s.dump(dict(items=[dict(text=self.a['title'], refs=[dict(id='a', quote=self.a['title'])])]))
+
+        cli = IndexedCLI(search)
+        self.reply(self.supported)
+        with patch.object(s, 'MODE', 'sag-fast'), patch.object(s.shutil, 'which', return_value='sag'), \
+                patch.object(s.subprocess, 'run', cli), patch('backend.runtime_agent.run_hermes', model), \
+                patch('backend.memory_engine.embed', side_effect=AssertionError('no vectors')) as embed:
+            result = s.dispatch('/agent', request, http=True)
+        self.assertEqual(calls, [request['q'], 'remote skyline'])
+        self.assertEqual(snapshots[0], snapshots[1])
+        self.assertIn(self.a['title'], str(snapshots[0]))
+        self.assertEqual([op for op, _, _ in cli.commands],
+                         ['check','add','check','query','check','remove','check'] * 2)
+        self.assertEqual(len({root for _, root, _ in cli.commands}), 2)
+        self.assertFalse(any(root.exists() for _, root, _ in cli.commands))
+        self.assertEqual([p['remaining'] for p in packets], [5,4,3,2,1])
+        self.assertEqual([p['status'] for p in packets], ['empty','hint','ok','invalid','ok'])
+        self.assertTrue(packets[0]['searchReceipt']['canRepair'])
+        self.assertEqual(packets[0]['searchReceipt']['rankedOriginals'], 0)
+        self.assertEqual(packets[1]['hint'], hints[1])
+        self.assertEqual(packets[1]['records'], [])
+        self.assertFalse(packets[2]['searchReceipt']['canRepair'])
+        self.assertTrue(packets[2]['searchReceipt']['candidateOnly'])
+        self.assertEqual(packets[2]['searchReceipt']['rankedOriginals'], 1)
+        self.assertEqual(packets[2]['searchReceipt']['localRemaining'], 0)
+        self.assertEqual(result['audit'][0]['searchReceipt'], packets[0]['searchReceipt'])
+        self.assertEqual(result['audit'][1]['phase'], 'repair')
+        self.assertEqual(result['audit'][1]['sources'], [])
+        self.assertEqual(result['items'], [])
+        self.assertEqual(result['delivery'], 'candidates')
+        self.assertEqual([r['id'] for r in result['candidates']], ['a'])
+        self.assertNotIn('private second hint', str(result))
+        self.assertNotIn('remote skyline', str(result))
+        self.assertNotIn('sag_repair', {t['name'] for t in tools.schemas()})
+        embed.assert_not_called()
+
+    def test_sag_repair_only_after_a_clean_first_local_miss(self):
+        from backend import tools, work_memory as wm
+        s.update(dict(rev=0, rows=[self.a]))
+        for steps in [[], [('look_up', dict(query='远岚'))],
+                      [('look_up', dict(query='absent')), ('tasks', {})],
+                      [('timeline_query', {}), ('look_up', dict(query='absent'))],
+                      [('look_up', dict(query='absent')), ('look_up', dict(query='absent'))]]:
+            session = wm.EvidenceSession(s, wm.Scope.parse({}), 1)
+            session.external = dict(id='external:sag')
+            session.sag_repair = Mock(return_value='hint')
+            reader = tools.Reader(session, question='original phrase')
+            for name,args in steps:
+                reader.respond(name, args)
+            self.assertEqual(reader.respond('sag_repair', dict(query='alternate'))['status'], 'invalid')
+            session.sag_repair.assert_not_called()
+        for args in [dict(query='ORIGINAL  phrase？'), dict(query=' ABSENT? '), dict(query=''),
+                     dict(query='x'*161), dict(query='short', project='星桥'), {}]:
+            session = wm.EvidenceSession(s, wm.Scope.parse({}), 1)
+            session.external = dict(id='external:sag')
+            session.sag_repair = Mock(return_value='hint')
+            reader = tools.Reader(session, question='original phrase')
+            self.assertTrue(reader.respond('look_up', dict(query='absent'))['searchReceipt']['canRepair'])
+            self.assertEqual(reader.respond('sag_repair', args)['status'], 'invalid')
+            self.assertEqual(reader.respond('sag_repair', dict(query='alternate'))['status'], 'invalid')
+            session.sag_repair.assert_not_called()
+
+    def test_sag_repair_rejects_stale_snapshots_including_abstention(self):
+        s.update(dict(rev=0, rows=[self.a]))
+        request = dict(self.ask, project=None, sag=True, sagContext=True)
+        for rev, moment in enumerate(['abstain','before','during'], 1):
+            def save():
+                s.update(dict(rev=rev, rows=[dict(self.a, body=str(rev))]))
+
+            def search(query, **kwargs):
+                if query == 'new phrase':
+                    save()
+                    return 'stale hint'
+                return 'first hint'
+
+            def model(server, instruction, payload, schemas, invoke):
+                reader = invoke.__self__
+                reader.respond('look_up', dict(query='absent'))
+                if moment != 'during':
+                    save()
+                if moment != 'abstain':
+                    reader.respond('sag_repair', dict(query='new phrase'))
+                    exposed.append(True)
+                return s.dump(dict(items=[], abstain=True))
+
+            exposed = []
+            with self.subTest(moment=moment), patch.object(s, 'MODE', 'sag-fast'), \
+                    patch.object(s, 'sag', side_effect=search) as sag, \
+                    patch('backend.runtime_agent.run_hermes', model):
+                self.assertIsNone(s.dispatch('/agent', dict(request, rev=rev)))
+                self.assertEqual(sag.call_count, 2 if moment == 'during' else 1)
+                self.assertEqual(exposed, [])
+
     def test_sag_retry_reuses_one_projection_and_keeps_hits_untrusted(self):
         from backend import runtime_agent, tools
         s.cfg.update(SAG_JOURNAL='1', HERMES_TIMEOUT_SECONDS=20)
