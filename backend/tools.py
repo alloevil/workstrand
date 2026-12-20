@@ -45,6 +45,17 @@ PHASES = {'entity_resolve':'bind', ORIGINAL_LOOKUP:'bind', CHECK_EVIDENCE:'chall
           'open_record':'expand', 'revision_history':'temporal', 'state_compare':'temporal',
           'timeline_query':'temporal', 'decision_history':'temporal', 'evidence_verify':'challenge'}
 
+# Fixed server projections and direct ID expansion do not perform model-authored
+# discovery. None of them can confirm a previously discovered candidate.
+_DIRECT_READS = {'task.list','timeline.query','decision.history','state.compare',
+                 'revision.history','evidence.get','evidence.verify'}
+
+
+def _question_key(text):
+    # Ignore a single sentence terminator, preserving internal punctuation.
+    value = ' '.join(text.casefold().split())
+    return value[:-1].rstrip() if value.endswith(('?', '？', '。')) else value
+
 
 class DuplicateRead(ValueError):
     """The same scoped read has already run in this answer turn."""
@@ -221,9 +232,14 @@ class Reader:
         if self.answer_turn:
             session.answer_evidence = wm.AnswerEvidence(session,question)
             if not session.external:
-                self._question = ' '.join(question.casefold().split())
+                # The 300-character lookup limit never authorizes a prefix of
+                # a longer question, even if only the terminator was dropped.
+                self._question = _question_key(question) if len(question)<=300 else ''
                 self._question_terms = set(mem.query_tokens(question)[:64])
+                # Only the outer request can preload selected originals. A
+                # scope ID filter by itself does not grant the model this right.
                 self._preloaded_sources = set(session.used)
+                self._confirmed_ranks = {}
                 session.query_candidates = set()
                 session.query_confirmed = set()
             self.remaining = wm.ANSWER_READ_LIMIT - int(getattr(session,'sag_retried',False))
@@ -261,31 +277,41 @@ class Reader:
         ranks = row.get('ranks')
         if not ranks or _evidence_lead(row):
             return False
-        # A project name can retrieve every record through metadata alone.
-        terms = self._question_terms.difference(mem.tokens(row['p']))
+        # Check the complete masked projection even if the matching tail still
+        # needs expansion before it can be cited. Exclude project metadata.
+        visible = self.session.visible[row['id']]
+        terms = self._question_terms.difference(mem.tokens(visible['p']))
         if not terms:
             return False
         return ('terminology' in ranks or
-                ('lexical' in ranks and not terms.isdisjoint(mem.visible_tokens(dict(row,p='')))))
+                ('lexical' in ranks and not terms.isdisjoint(mem.visible_tokens(dict(visible,p='')))))
 
     def _record_lookup(self, call, query, rows):
         """Only an actual hit on the server-held question can bind a discovered source."""
         from .intelligence import _evidence_lead, _valid_ranks
-        original = ' '.join(query.casefold().split()) == self._question
+        original = bool(self._question) and _question_key(query) == self._question
         call['queryOrigin'] = 'original' if original else 'repair'
         candidates, confirmed = set(), set()
         for row in rows:
             key = row['id']
             if key in self._preloaded_sources or self.session.notes[key].get('wiki'):
                 continue
-            hits = (row,self.session.used[key])
+            if original and self._direct_hit(row):
+                confirmed.add(key)
+                self._confirmed_ranks[key] = dict(row['ranks'])
+            if key in self._confirmed_ranks:
+                # Pin only the original direct ranks. Preserve any earlier
+                # expansion and never transfer an alias basis to a direct hit.
+                with self.session.lock:
+                    retained = dict(self.session.used[key], ranks=dict(self._confirmed_ranks[key]))
+                    retained.pop('aliasBasis',None)
+                    self.session.used[key] = retained
             # Preserve the existing verbatim-only rule for original weak hits.
             # Never clear an earlier candidate just because it reappears here.
-            if original and all(_valid_ranks(r.get('ranks')) and _evidence_lead(r) for r in hits):
+            if (original and _valid_ranks(row.get('ranks')) and _evidence_lead(row)
+                    and _evidence_lead(self.session.used[key])):
                 continue
             candidates.add(key)
-            if original and all(self._direct_hit(r) for r in hits):
-                confirmed.add(key)
         self._record_candidates(call,candidates)
         self.session.query_confirmed.update(confirmed)
         call['confirmedSources'] = sorted(confirmed)
@@ -365,7 +391,15 @@ class Reader:
                     self.attempts -= 1
                     if tool != 'memory.original':
                         self._authorize(tool,args,call)
-                return self._read(name,tool,args,call)
+                if self._question is None or tool in _DIRECT_READS or tool in ('memory.search','memory.original'):
+                    return self._read(name,tool,args,call)
+                # New discovery tools default to candidate-only. An existing
+                # source checked for rivals keeps its prior binding.
+                before = set(self.session.used)
+                result = self._read(name,tool,args,call)
+                new = {k for k in self.session.used if k not in before and not self.session.notes[k].get('wiki')}
+                self._record_candidates(call,new)
+                return result
             finally:
                 if self.answer_turn:
                     if not self.attempts and self.remaining:

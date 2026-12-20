@@ -1394,6 +1394,79 @@ class WorkMemory(unittest.TestCase):
         self.assertEqual(result['items'],[item])
         self.assertNotIn('hidden',str(result))
 
+    def test_answer_provenance_unbound_repair_cannot_issue_a_cross_request_token(self):
+        quote = '确定采用桦木方案。'
+        s.update(dict(rev=0,rows=[dict(self.a,body=quote)]))
+        request = dict(self.ask,q='lighthouse review',project=None)
+        item = dict(text=quote,refs=[dict(id='a',quote=quote)])
+        self.reply(dict(tool='look_up',query='桦木'),dict(items=[item]),self.supported)
+        result = s.dispatch('/agent',request)
+        card, = result['candidates']
+        self.reply(dict(tool='open_record',id='a'),dict(items=[item]),self.supported)
+        with self.assertRaisesRegex(ValueError,'selection expired'):
+            s.dispatch('/agent',dict(request,project='星桥',ids=['a'],previous=[],
+                                     candidateSelection=card.get('candidateSelection','X'*32)))
+        self.assertNotIn('candidateSelection',card)
+        self.assertEqual(card['issues'],['unbound','query_provenance'])
+
+    def test_answer_provenance_discovery_cannot_authorize_a_new_source(self):
+        quote = 'Vendor provides Rig'
+        rows = [dict(self.a,body=quote,decisions=[dict(quote=quote,state='confirmed',version=1)]),
+                dict(self.a,id='b',body='Assembly needs Rig'),
+                dict(self.a,id='doc',wiki=True,title='供货摘要',body='',derivedRefs=[dict(id='a',quote=quote)])]
+        rows.extend(dict(self.a,id=str(i),body='普通记录') for i in range(5))
+        s.update(dict(rev=0,rows=rows))
+        for rev,(key,subject,predicate) in enumerate([('a','Vendor','provides'),('b','Assembly','dependsOn')],1):
+            change = dict(subject=subject,predicate=predicate,object='Rig',
+                          valid_from=self.a['day'],quote=rows[rev-1]['body'])
+            s.dispatch('/facts',dict(rev=rev,id=key,project='星桥',confirm=True,changes=[change]))
+        request = dict(self.ask,q='Rig',rev=3)
+        refs = [dict(id='a',quote=quote)]
+        proof = dict(frame=dict(op='decision'),refs=refs)
+        free = dict(text=quote,refs=refs)
+        for calls in [[('entity_resolve',dict(query='Vendor'))],
+                      [('relation_traverse',dict(entity='Vendor'))],
+                      [('wiki',dict(query='供货摘要'))],
+                      [('open_record',dict(id='b')),('check_evidence',dict(id='b'))]]:
+            for timeout in (False,True):
+                with self.subTest(calls=calls,timeout=timeout):
+                    self.moves = calls+[('open_record',dict(id='a'))]
+                    self.chat.side_effect = [s.dump(dict(items=[proof,free])),
+                                             TimeoutError() if timeout else s.dump(self.supported)]
+                    result = s.dispatch('/agent',request)
+                    self.assertEqual(result['items'],[])
+                    self.assertEqual(result['fallback'],timeout)
+                    self.assertEqual(json.loads(self.chat.call_args.args[1])['proven'],[])
+                    self.assertIn('a',result['audit'][len(calls)-1]['candidateSources'])
+                    self.assertNotIn('contextSources',str(result['audit']))
+                    self.assertIn('a',{c['id'] for c in result['candidates']})
+        # A fixed snapshot projection can be a source without a model-authored query.
+        self.reply(dict(tool='timeline_query'),dict(items=[proof]))
+        self.assertIn('proof',s.dispatch('/agent',request)['items'][0])
+
+    def test_answer_provenance_complete_masked_projection_and_exact_question_boundary(self):
+        tail = '冷杉测试。'
+        s.update(dict(rev=0,rows=[dict(self.a,title='',body='甲'*1600+'\n'+tail)]))
+        item = dict(text=tail,refs=[dict(id='a',quote=tail)])
+        for question,query,opened,allowed in [
+                ('冷杉测试','冷杉测试',False,False),('冷杉测试','冷杉测试',True,True),
+                ('冷杉测试？','冷杉测试',True,True),('冷杉测试?','冷杉测试',True,True),
+                ('冷杉测试。','冷杉测试',True,True),('冷杉？测试','冷杉测试',True,False),
+                ('冷杉未测试？','冷杉测试',True,False),('冷杉测试一期？','冷杉测试',True,False),
+                ('冷杉测试'+'甲'*296+'？','冷杉测试'+'甲'*296,True,False)]:
+            with self.subTest(question=question,opened=opened):
+                calls = [dict(tool='look_up',query=query)]
+                if opened:
+                    calls.append(dict(tool='open_record',id='a'))
+                self.reply(*calls,dict(items=[item]),self.supported)
+                result = s.dispatch('/agent',dict(self.ask,q=question))
+                self.assertEqual(bool(result['items']),allowed)
+                if not opened:
+                    self.assertEqual(result['rejections']['quote'],1)
+                    self.assertNotIn(tail,str(result))
+                elif not allowed:
+                    self.assertIn('query_provenance',result['candidates'][0]['issues'])
+
     def test_answer_provenance_same_id_current_and_retained_ranks(self):
         from backend import tools,work_memory as wm,intelligence
         s.update(dict(rev=0,rows=[dict(self.a,title='',body='红松泵核验。')]))
@@ -1403,8 +1476,11 @@ class WorkMemory(unittest.TestCase):
                 ('红松泵',['红松泵'],[weak],False), # Still subject to the weak-lead gate.
                 ('红松泵',['红松泵','核验'],[weak,direct],True),
                 ('红松泵',['核验','红松泵'],[direct,weak],True),
-                ('红松泵',['核验','红松泵'],[weak,direct],True),
+                ('红松泵',['核验','红松泵'],[weak,direct],False),
+                ('红松泵',['核验','红松泵'],[{'aliasLead':1},direct],False),
                 ('红松泵',['红松泵','核验'],[direct,weak],False),
+                ('红松泵',['红松泵','核验'],[direct,{'aliasLead':1}],False),
+                ('红松泵',['红松泵','核验'],[direct,{'glossary':1}],False),
                 ('pressure sensor',['pressure sensor'],[{'terminology':1}],False),
                 ('星桥 红杉',['星桥 红杉'],[direct],True),
                 ('星桥',['星桥'],[direct],True),
@@ -1413,7 +1489,8 @@ class WorkMemory(unittest.TestCase):
             with self.subTest(question=question,queries=queries,ranks=ranks):
                 session = wm.EvidenceSession(s,wm.Scope.parse(self.ask),1)
                 reader = tools.Reader(session,question=question)
-                results = [([dict(session.visible['a'],ranks=r)],['test']) for r in ranks]
+                results = [([dict(session.visible['a'],ranks=r,**({'aliasBasis':{'note':'other'}}
+                            if 'aliasLead' in r else {}))],['test']) for r in ranks]
                 with patch.object(session,'search',side_effect=results) as search:
                     for q in queries:
                         reader.invoke('look_up',dict(query=q))
@@ -1424,6 +1501,9 @@ class WorkMemory(unittest.TestCase):
                 if ranks==[weak]:
                     self.assertTrue(intelligence._evidence_lead(session.used['a']))
                     self.assertFalse(session.audit[0].get('confirmedSources'))
+                elif not pending:
+                    self.assertEqual(session.used['a']['ranks'],ranks[queries.index(question)])
+                    self.assertNotIn('aliasBasis',session.used['a'])
 
     def test_answer_repair_attempts_and_scope_stay_bounded(self):
         from backend import tools,work_memory as wm
@@ -1468,15 +1548,22 @@ class WorkMemory(unittest.TestCase):
             result=s.dispatch('/agent',dict(self.ask,q='星桥的南塔二期由谁负责？',rev=3))
             self.assertEqual(bool(result['items']),row['id']=='c')
             if row['id']=='a':
-                card,=result['candidates']
-                self.assertNotIn('candidateSelection',card)
-                self.assertIn('unbound',card['issues'])
+                # The challenge introduced c as a rival, not a direct lookup.
+                cards={card['id']:card for card in result['candidates']}
+                self.assertEqual(set(cards),{'a','c'})
+                self.assertIn('unbound',cards['a']['issues'])
+                self.assertEqual(cards['c']['issues'],['query_provenance'])
+                self.assertTrue(all('candidateSelection' not in card for card in cards.values()))
 
     def test_answer_ambiguity_includes_all_projects_before_tool_limit(self):
         ask=self.register_owners('海风')
         self.reply(dict(tool='entity_resolve',query='南塔'),dict(tool='check_evidence',id='a'),self.empty)
         result=s.dispatch('/agent',ask)
         self.assertEqual(result['delivery'],'candidates')
+        for card in result['candidates']:
+            self.assertNotIn('candidateSelection',card)
+            self.assertIn('ambiguous',card['issues'])
+            self.assertIn('query_provenance',card['issues'])
         entities=json.loads(self.requests[1])['lookups'][0]['records']['items']
         self.assertEqual([e['ambiguous'] for e in entities],[True,True])
 
