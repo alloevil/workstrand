@@ -189,11 +189,13 @@ class Core(unittest.TestCase):
         def reader(server, instruction, payload, tools, invoke):
             self.assertEqual(payload['records'], [])
             self.assertIn('open_record', [t['name'] for t in tools])
-            self.assertEqual(invoke('open_record',dict(id='other')), [])
+            # Answer-turn open can only expand originals already seen.
+            with self.assertRaises(ValueError):
+                invoke('open_record',dict(id='other'))
             row, = invoke('look_up', dict(query='林工'))
             self.assertNotIn('试用', str(row))
-            with self.assertRaises(ValueError):
-                invoke('look_up',dict(query='third'))
+            self.assertEqual(invoke('look_up',dict(query='third')),[])
+            self.assertEqual(invoke.__self__.remaining,3)
             return '{"items":[]}'
         with patch.object(runtime_agent, 'run_hermes', reader), patch.object(s,'chat',side_effect=AssertionError):
             result = s.dispatch('/agent', dict(self.scope, q='负责人是谁', use=True))

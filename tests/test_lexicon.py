@@ -3,7 +3,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import server
-from backend import intelligence, lexicon, memory_engine as mem, tools, work_memory
+from backend import intelligence, lexicon, memory_engine as mem, terminology, tools, work_memory
 from tests import test_refactor as fixtures
 from tests.test_core import note, stamp
 
@@ -27,6 +27,50 @@ def sample_lexicon():
         ],
         'attribute': [['精密', 'precision'], ['柔性', 'flexible']],
     })
+
+
+TERM_SEPARATORS = ('-', '  ', '\t', *'‐‑‒–—−')
+
+
+class TerminologySeparators(TestCase):
+    def test_all_public_multiword_surfaces(self):
+        terms = {word: group for word, group in terminology.GROUPS.items()
+                 if word.isascii() and ' ' in word}
+        self.assertTrue(terms)
+        for word, group in terms.items():
+            for separator in TERM_SEPARATORS:
+                with self.subTest(word=word, separator=separator):
+                    surface = word.replace(' ', separator)
+                    self.assertEqual(terminology.parse(surface), [group])
+                    row = dict(note(), title='', body=surface)
+                    channels, _ = terminology.candidates(group[1].split('|')[0], {'n': row})
+                    self.assertEqual(channels, {'terminology': ['n']})
+        self.assertEqual(terminology.parse('ＲＯＴＡＴＩＯＮ－ＳＰＥＥＤ drift'),
+                         terminology.parse('rotation speed drift'))
+
+    def test_registered_phrase_does_not_change_name_matching(self):
+        name = 'Delivery Date'
+        for separator in TERM_SEPARATORS:
+            query = name.replace(' ', separator)
+            ordinary = separator.isascii()
+            with self.subTest(separator=separator):
+                self.assertEqual(terminology.contains(query, name), ordinary)
+                self.assertEqual(work_memory._named_anchors(query, {name}), {name} if ordinary else set())
+
+    def test_surface_normalization_preserves_query_boundaries(self):
+        for query in ('custom delivery-date', 'delivery-date custom', 'delivery\ndate',
+                      'preDelivery-date', 'delivery-dates', 'delivery-date_X', 'delivery/date',
+                      ' -\t-- ', 'delivery-date power-loss', 'A-1', 'P0-P1', 'v2.1', 'hydraulic—pump', 'delivery' + ' ' * 69 + 'date'):
+            with self.subTest(query=query):
+                self.assertEqual(terminology.parse(query), [])
+        for barrier in ('_', '/', '.', '+', ':', '\n', '[excluded]', ',', '。'):
+            surface = 'delivery' + barrier + 'date'
+            with self.subTest(barrier=barrier):
+                self.assertEqual(terminology.parse(surface), [])
+                self.assertEqual(terminology.candidates('交期', {'n': dict(note(), body=surface)}), ({}, False))
+        self.assertFalse(terminology.contains('Alpha—Beta', 'Alpha Beta'))
+        self.assertEqual(terminology.parse('delivery' + ' ' * 68 + 'date'),
+                         [terminology.GROUPS['delivery date']])
 
 
 class Composition(TestCase):
@@ -313,6 +357,57 @@ class GlossarySearch(TestCase):
 
     def lookup(self, **bounds):
         return self.read('memory.search', dict(query=self.query), **bounds)
+
+    def test_multiword_terminology_reader_and_lexical_fallback(self):
+        body = '交期尚未确认。'
+        self.save([dict(note(), body=body), dict(note('literal'), body='delivery date'),
+                   dict(note('outside', '海桥'), body=body)])
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            for separator in TERM_SEPARATORS:
+                query = 'delivery' + separator + 'date'
+                for enabled in (True, False):
+                    with self.subTest(bounds=bounds, query=query, enabled=enabled):
+                        self.config['LOCAL_TERMS'] = enabled
+                        session = self.session(**bounds)
+                        packet = tools.Reader(session, question=query).respond('look_up', dict(query=query))
+                        rows = {row['id']: row for row in packet['records']}
+                        self.assertEqual(set(rows), {'literal', 'n'} if enabled else {'literal'})
+                        self.assertEqual(session.query_confirmed, set(rows))
+                        self.assertEqual(rows['literal']['ranks']['lexical'], 1)
+                        if enabled:
+                            self.assertEqual(rows['n']['ranks'], {'terminology': 2})
+                            self.assertEqual(rows['n']['body'], body)
+                            self.assertEqual(rows['n']['citation'], dict(id='n', line=1))
+                        else:
+                            self.assertEqual(rows['literal']['ranks'], {'lexical': 1})
+
+    def test_named_alias_is_independent_of_term_separators(self):
+        quote = '晨露简称 Delivery Date。'
+        self.save([dict(note(), body=quote), dict(note('other'), body='晨露')])
+        self.accept(dict(subject='晨露', predicate='alias', object='Delivery Date',
+                         quote=quote, valid_from='2026-04-08'))
+        for enabled in (True, False):
+            self.config['LOCAL_TERMS'] = enabled
+            for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+                with self.subTest(enabled=enabled, bounds=bounds):
+                    session = self.session(**bounds)
+                    def aliases(query):
+                        return work_memory.alias_matches(session.rows, session.visible, query, session.when)
+                    self.assertIn('other', aliases('Delivery Date'))
+                    self.assertEqual(aliases('Delivery—Date'), [])
+                    self.assertFalse(work_memory.AnswerEvidence(session, 'Delivery—Date').targets)
+
+    def test_multiword_terminology_reader_keeps_source_spelling(self):
+        for separator in TERM_SEPARATORS:
+            body = 'delivery' + separator + 'date'
+            self.save([dict(note(), body=body)])
+            for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+                with self.subTest(separator=separator, bounds=bounds):
+                    session = self.session(**bounds)
+                    packet = tools.Reader(session, question='交期').respond('look_up', dict(query='交期'))
+                    row, = packet['records']
+                    self.assertEqual((row['body'], row['ranks']), (body, {'terminology': 1}))
+                    self.assertEqual(session.query_confirmed, {'n'})
 
     def test_anchored_past_tense_in_both_directions(self):
         for english, chinese, wrong in [

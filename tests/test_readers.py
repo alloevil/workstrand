@@ -1,11 +1,120 @@
 """Integration test for the installed Hermes package with a loopback-only model."""
-import os, sys, threading, tempfile
+import json, os, sys, threading, tempfile, unittest
+from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
 from http.server import HTTPServer
 from scripts import bench_agents as fake
 import server as s
+from backend import runtime_agent, tools, work_memory
 from tests.test_upgrade import entry
+
+class ReaderTransport(unittest.TestCase):
+    """The private protocol must enforce its own limit even if a callback misreports slots."""
+
+    def test_bound_capability_controls_the_parent_pipe(self):
+        schema = next(t for t in tools.schemas() if t['name'] == 'tasks')
+        call = 'WS_CALL={"name":"tasks","args":{}}\n'
+        for answer, available, cap, expected in [
+                (False, 2, None, 2), (True, 6, None, 6), (True, 4, None, 4), (True, 6, 1, 1)]:
+            reader = tools.Reader(SimpleNamespace(external=None))
+            reader.answer_turn = answer
+            reader.remaining = available
+            reader.attempts = available + 2
+            with self.subTest(answer=answer, slots=available, cap=cap), \
+                    patch.object(runtime_agent, 'config', return_value=dict(readLimit=2)), \
+                    patch.object(runtime_agent.subprocess, 'Popen') as spawn, \
+                    patch.object(reader, 'respond', return_value=dict(status='ok', remaining=999)) as respond:
+                worker = spawn.return_value.__enter__.return_value
+                worker.stdin = StringIO()
+                worker.stdout = StringIO(call * (expected + 1) + 'WS_RESULT="done"\n')
+                result = runtime_agent.run_hermes(
+                    s, 'read', dict(readLimit=99, answer_turn=True), [schema], reader.invoke, read_limit=cap)
+                self.assertEqual(result, 'done')
+                config, *packets = map(json.loads, worker.stdin.getvalue().splitlines())
+                self.assertEqual(config['readLimit'], expected)
+                self.assertEqual(config['attemptLimit'], expected + (2 if answer else 0))
+                self.assertEqual(respond.call_count, expected)
+                self.assertEqual([p['remaining'] for p in packets[:-1]], list(reversed(range(expected))))
+                self.assertEqual(packets[-1]['error'], 'read_limit')
+
+    def test_duplicate_loop_finishes_even_with_unused_reads(self):
+        call = 'WS_CALL={"name":"look_up","args":{"query":"FAQ"}}\n'
+        with tempfile.TemporaryDirectory() as root, patch.object(s, 'DATA', Path(root)), \
+                patch.object(s, 'AUTO', False), patch.object(s, 'opt', {}.get), \
+                patch.object(runtime_agent, 'config', return_value=dict(readLimit=2)), \
+                patch.object(runtime_agent.subprocess, 'Popen') as spawn:
+            s.setup()
+            s.update(dict(rev=0, rows=[entry(1)]))
+            session = work_memory.EvidenceSession(s, work_memory.Scope.parse(dict(project='FAQ')), 1)
+            reader = tools.Reader(session, question='文章')
+            worker = spawn.return_value.__enter__.return_value
+            worker.stdin = StringIO()
+            worker.stdout = StringIO(call * 9 + 'WS_RESULT="done"\n')
+            with patch.object(reader, 'run', wraps=reader.run) as execute:
+                runtime_agent.run_hermes(s, 'read', {}, [dict(name='look_up')], reader.invoke)
+            _, *packets = map(json.loads, worker.stdin.getvalue().splitlines())
+        execute.assert_called_once()
+        self.assertEqual(len(session.audit), 9)
+        self.assertEqual(session.audit[-1]['denied'], 'read_limit')
+        self.assertEqual(session.audit[-2]['stopReason'], 'attempt_limit')
+        self.assertEqual([p['status'] for p in packets], ['ok'] + ['duplicate'] * 7 + ['limit'])
+        self.assertTrue(all(p['remaining'] == 5 for p in packets[:7]))
+        self.assertEqual(packets[7]['remaining'], 0)
+        self.assertEqual(packets[7]['stopReason'], 'attempt_limit')
+
+    def test_noncompliant_worker_cannot_loop_after_limit(self):
+        call = 'WS_CALL={"name":"tasks","args":{}}\n'
+        with patch.object(runtime_agent, 'config', return_value=dict(readLimit=2)), \
+                patch.object(runtime_agent.subprocess, 'Popen') as spawn:
+            worker = spawn.return_value.__enter__.return_value
+            worker.stdin = StringIO()
+            worker.stdout = StringIO(call * 2)
+            with self.assertRaises(runtime_agent.ReaderInterrupted):
+                runtime_agent.run_hermes(s, 'read', {}, [dict(name='tasks')], self.fail, read_limit=0)
+            _, denial = map(json.loads, worker.stdin.getvalue().splitlines())
+        self.assertEqual(denial['error'], 'read_limit')
+
+    def test_worker_limits_a_parallel_burst_before_the_final_generation(self):
+        callbacks = {}
+        options = {}
+        def register(name, handler, **kwargs):
+            callbacks[name] = handler
+
+        class Agent:
+            def __init__(self, **kwargs):
+                options.update(kwargs)
+                self.tools = [dict(function=dict(name=name)) for name in callbacks]
+
+            def run_conversation(self, text):
+                with ThreadPoolExecutor(8) as executor:
+                    replies = list(executor.map(callbacks['tasks'], [{}] * 24))
+                options['step_callback']()
+                options['final_tools'] = self.tools
+                return dict(final_response=json.dumps(replies))
+
+        modules = {'run_agent': SimpleNamespace(AIAgent=Agent),
+                   'tools.registry': SimpleNamespace(registry=SimpleNamespace(register=register)),
+                   'toolsets': SimpleNamespace(create_custom_toolset=lambda *a, **kw: None)}
+        settings = dict(readLimit=6, attemptLimit=8, tools=[dict(name='tasks')], instruction='read',
+                        message={}, baseUrl='http://127.0.0.1', model='test', key='fixture')
+        for accepted in (['ok'] * 6, ['ok', 'duplicate', 'duplicate'] + ['ok'] * 5,
+                         ['ok'] + ['duplicate'] * 7):
+            packets = ''.join(json.dumps(dict(status=status)) + '\n' for status in accepted + ['limit'])
+            with self.subTest(accepted=accepted), patch.dict(sys.modules, modules), \
+                    patch.object(sys, 'stdout', StringIO()) as channel, \
+                    patch.object(sys, 'stdin', StringIO(json.dumps(settings) + '\n' + packets)):
+                runtime_agent.hermes()
+            self.assertEqual(options['max_iterations'], 9)
+            self.assertEqual(options['final_tools'], [])
+            *requests, final = channel.getvalue().splitlines()
+            self.assertEqual(len(requests), len(accepted) + 1)  # One refusal reaches parent audit.
+            responses = json.loads(json.loads(final.split('=', 1)[1]))
+            statuses = [json.loads(reply)['status'] for reply in responses]
+            self.assertCountEqual(statuses, accepted + ['limit'] * (24 - len(accepted)))
+
 
 def run():
     mode="hermes"
@@ -16,14 +125,16 @@ def run():
         with patch.object(s,'DATA',Path(root)),patch.object(s,'AUTO',False),patch.object(s,'opt',side_effect=lambda k,d='':cfg.get(k,d)):
             s.setup()
             s.update(dict(rev=0,rows=[entry(1),{**entry(2),'p':'Outside','body':'private hidden facts'}]))
-            for fake.query,fake.quote,expected in [('FAQ','常见问题页',1),('Other','不存在',0)]:
+            # Exercise transport with a full question that actually hits the title.
+            for fake.query,fake.quote,expected in [('文章','常见问题页',1),('Other','不存在',0)]:
                 fake.calls.clear()
                 result=s.dispatch('/agent',dict(project='FAQ',q='文章',use=True))
                 assert result['runtime']=='Hermes Agent',(mode,result['runtime'])
                 assert len(result['items'])==expected
                 assert len(fake.calls)==2+expected
                 from backend.tools import NAMES, PROPOSALS
-                expected_tools = {k for k,v in NAMES.items() if v not in PROPOSALS}
+                assert 'look_up_more' not in NAMES
+                expected_tools = {k for k,v in NAMES.items() if v not in PROPOSALS} | {'check_evidence', 'look_up_more'}
                 assert {t['function']['name'] for t in fake.calls[0]['tools']} == expected_tools
                 assert 'private hidden facts' not in str(fake.calls)
                 assert result['steps'][0]['count']==expected
@@ -32,17 +143,26 @@ def run():
                     assert not result['items'] and result['records'][0]['id']=='n1'
             print(mode,'scoped tool, citations and rejection OK')
             fake.calls.clear()
-            fake.extra_reads=True
             fake.query,fake.quote='FAQ','常见问题页'
+            result=s.dispatch('/agent',dict(project='FAQ',q='文章',use=True))
+            assert not result['items'] and result['candidates'][0]['issues']==['query_provenance']
+            fake.calls.clear()
+            fake.extra_reads=True
+            fake.query='文章'
             result=s.dispatch('/agent',dict(project='FAQ',q='文章',use=True))
             assert result['runtime']=='Hermes Agent' and not result['fallback'],result
             assert result['items'][0]['refs'][0]['id']=='n1'
-            assert len(fake.calls)==4 and not fake.calls[2].get('tools')
+            assert len(fake.calls)==4 and fake.calls[2].get('tools')
             assert 'private hidden facts' not in str(fake.calls)
-            assert sum(step['valid'] for step in result['audit'])==2
-            assert result['audit'][-1].get('denied')=='read_limit'
-            assert 'read_limit' in str(fake.calls[2]['messages'])
-            print(mode,'parallel over-budget call denied, earlier evidence preserved')
+            # The extra batch includes one out-of-scope, never offered ID.
+            # Parallel workers may deliver the two calls in either order.
+            assert len(result['audit'])==3 and sum(step['valid'] for step in result['audit'])==2
+            denied, = [step for step in result['audit'] if not step['valid']]
+            assert denied['tool']=='evidence.get' and denied['denied']=='unseen'
+            replies=[m['content'] for m in fake.calls[2]['messages'] if m['role']=='tool']
+            assert 'read_limit' not in str(replies) and '"n2"' not in str(replies)
+            assert 'n2' not in {row['id'] for row in result['records']}
+            print(mode,'three calls, unseen expansion denied, scoped originals preserved')
         endpoint.shutdown()
 
 if __name__ == '__main__':

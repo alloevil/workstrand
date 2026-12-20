@@ -54,11 +54,21 @@ def normal(value):
     return unicodedata.normalize('NFKC',value).casefold()
 
 
-def literal(value):
+# Only a registered English phrase can treat a typographic dash as an internal space.
+WORD_SEPARATOR = r'[ \t‐‑‒–—−-]+'
+
+
+def literal(value, *, separator=r'[ \t-]+'):
     """Keep ASCII word boundaries even when a word is adjacent to Chinese text."""
     left = r'(?<![a-z0-9_])' if value[0].isascii() and value[0].isalnum() else ''
     right = r'(?![a-z0-9_])' if value[-1].isascii() and value[-1].isalnum() else ''
-    return left + re.escape(value).replace(r'\ ',r'[ \t-]+') + right
+    return left + re.escape(value).replace(r'\ ', separator) + right
+
+
+def _term_literal(value):
+    if re.fullmatch(r'[a-z]+(?: [a-z]+)+', value):
+        return literal(value, separator=WORD_SEPARATOR)
+    return literal(value)
 
 
 def contains(text, word):
@@ -67,7 +77,7 @@ def contains(text, word):
 
 GROUPS = {term:(domain,group) for domain,groups in TERMS.items()
           for group in groups for term in group.split('|')}
-TOKEN = re.compile('|'.join(literal(t) for t in sorted(GROUPS,key=len,reverse=True)))
+TOKEN = re.compile('|'.join(_term_literal(t) for t in sorted(GROUPS,key=len,reverse=True)))
 JOIN = r'[ \t-]*'
 GAP = re.compile(JOIN)
 # A modifier may intervene, but never another recognized object, clause or redaction.
@@ -88,7 +98,11 @@ def parse(query):
         token=TOKEN.match(text,i)
         if not token:
             return []
-        parts.append(GROUPS[token[0]])
+        surface = token[0]
+        group = GROUPS.get(surface) or GROUPS.get(re.sub(WORD_SEPARATOR, ' ', surface))
+        if not group:
+            return []
+        parts.append(group)
         i=GAP.match(text,token.end()).end()
     if len(parts)==1:
         return parts if len(text)>1 else []
@@ -108,7 +122,7 @@ def candidates(query, visible):
     parts=parse(query)
     if not parts:
         return {},False
-    phrase=re.compile(BRIDGE.join('(?:'+'|'.join(literal(t) for t in group.split('|'))+')'
+    phrase=re.compile(BRIDGE.join('(?:'+'|'.join(_term_literal(t) for t in group.split('|'))+')'
                                for _,group in parts))
     complaint=(parts[-1][1].startswith('投诉|') and
                (len(parts)==1 or parts[0][1].startswith('客户|')))

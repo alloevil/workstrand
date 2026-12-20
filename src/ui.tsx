@@ -20,7 +20,7 @@ type Review={version:number,state:string,quote:string,at:string,reason:string,op
 type Note={id:string,day:string,time:string,title:string,p:string,body:string,wiki?:boolean,decisions?:Review[],replaces?:{id:string,quote:string},parent?:string,versions?:Note[]}
 type Fact={k:string,v:string,done?:boolean}
 type Claim={conflict?:number,variants?:Claim[],text:string,refs:{id:string,quote:string}[]}
-type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number,candidateSelection?:string}
+type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number,candidateSelection?:string,issues?:string[]}
 type Result={delivery?:string,candidates?:Candidate[],revision:number,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,sagCleanupUnconfirmed?:boolean,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
 type Person={name:string,key:string,label:string,person:string,stale:boolean}
 type Host={rows:Note[],word:(zh:string,en:string)=>string,extract:(x:Note)=>{originals:string[],identities:Person[],items:Fact[],people:string[],organizations:string[]},decisionStatus:(x:Note,q:string)=>string,decisionLabel:(v:string)=>string,thread:Result[],[key:string]:any}
@@ -585,11 +585,11 @@ function workspace(w:Host){
   <button className="primary" onClick={ask} disabled={busy}>{busy?t('检索中…','Working…'):use?t('开始分析','Analyze'):t('检索原文','Search')} ↑</button></div>
   {use&&!past&&<p className="sub">{t('将发送问题、同范围最近四次提问和匹配记录片段。仅对检索样本分析，完整周期报告请用工作台。','Sends your question, last four same-scope questions and matched snippets. Use the work log for full period reports.')}</p>}
   {use&&past&&<p className="sub">{t('仅发送问题及历史范围内的片段。','Sends the question and historical excerpts only.')}</p>}
-  {!restricted&&w.config.sagJournal&&<p className="sub">{t('勾选 SAG 后，本次问题将交给 SAG。所有项目当前可见的日志原文、项目名及日期会临时加入 SAG 桌面端共享的知识库。查询后会尝试移除索引并清理临时目录，中断或清理失败可能留下数据。','Selecting SAG sends this question to SAG and temporarily indexes visible journal text, project names and dates across all projects in the knowledge base shared with SAG Desktop. Workstrand tries to remove the index and temporary folder after this search. Interruptions or cleanup failures may leave data behind.')}
+  {!restricted&&w.config.sagJournal&&<p className="sub">{t('勾选 SAG 后，本次问题将交给 SAG。所有项目当前可见的日志原文、项目名及日期会临时加入 SAG 桌面端共享的知识库。每次查询后会尝试移除索引并清理临时目录，中断或清理失败可能留下数据。若授权模型读取摘录，补查时可能重新建立临时索引。','Selecting SAG sends this question to SAG and temporarily indexes visible journal text, project names and dates across all projects in the knowledge base shared with SAG Desktop. Workstrand tries to remove each temporary index and folder. Interruptions or cleanup failures may leave data behind. If you share excerpts with the model, a follow-up search may rebuild the temporary index.')}
    {['ready','pending','error'].includes(w.config.sagMirror)&&t(' 已启用本机明文副本，关闭设置并重启后清除。',' Local plain-text copies are enabled. Turn off the setting and restart to remove them.')}
    {w.config.mode==='sag-deep'&&t(' 深度模式还可能调用 SAG 配置的服务。',' Deep mode may also use services configured by SAG.')}</p>}
   {restricted&&w.config.mode?.startsWith('sag-')&&<p className="sub">{t('已限定项目或日期，SAG 检索已禁用。','SAG is unavailable with a project or date filter.')}</p>}
-  {sag&&!restricted&&<div className="sub">{use?<label><input type="checkbox" checked={share} onChange={e=>allow(e.target.checked)}/> {t('仅本次允许模型读取 SAG 结果的前 1500 个字符','Share the first 1,500 characters of SAG results with the model once')}</label>:t('SAG 结果单列。','SAG results appear separately.')}</div>}
+  {sag&&!restricted&&<div className="sub">{use?<label><input type="checkbox" checked={share} onChange={e=>allow(e.target.checked)}/> {t('仅本次允许模型读取 SAG 摘录（合计最多 1500 个字符）。模型可改写问题并向 SAG 补查一次。','Share up to 1,500 characters of SAG excerpts in total for this turn. The model may rephrase the question and search SAG once more.')}</label>:t('SAG 结果单列。','SAG results appear separately.')}</div>}
   {semantic&&!past&&<p className="sub">{t('将向配置的向量服务发送问题及范围内未缓存的记录片段。','Sends your query and uncached excerpts in scope to the embedding service.')}</p>}
   {error&&<p role="alert">{error}</p>}</div>
   <div aria-live="polite">{thread.filter(r=>r.scope===scope).reverse().map((r,j)=><div key={thread.length-j} className="card"><small>{roles[r.role][0]} · {r.runtime}</small><h2>{r.q}</h2>
@@ -599,7 +599,7 @@ function workspace(w:Host){
   {r.delivery==='insufficient'&&<p>{t('已查阅的原文不足以回答。','The records read do not establish an answer.')}</p>}
   {r.delivery==='unread'&&<p>{t('未能读取相关证据，请核对检索范围。','No supporting records were read. Check the search scope.')}</p>}
   {r.delivery==='rejected'&&<p>{t('没有结论通过证据复核。','No claims passed evidence review.')}</p>}
-  {r.delivery==='candidates'&&<p>{t('SAG 只定位到候选原文，请确认记录后再回答。','SAG found candidate originals only. Confirm a record before answering.')}</p>}
+  {r.delivery==='candidates'&&<p>{t('目前只有候选原文。请核对项目、对象和记录日期。','Only candidate records are available. Check the project, subject and date.')}</p>}
   {r.delivery==='empty'&&<p>{t('模型未提供结论。','The model returned no conclusion.')}</p>}
   {r.delivery==='invalid'&&<p>{t('回答格式或引用无法核验。','Answer format or references could not be verified.')}</p>}
   {!!r.missing?.length&&<p>{t('尚未回答的部分','Unanswered parts')} · {r.missing.join(' / ')}</p>}
@@ -607,7 +607,7 @@ function workspace(w:Host){
   {r.fallback&&!r.items.length&&<p>{t('Hermes 未完成回答。仅展示本地检索到的原文。','Hermes could not complete the answer. Showing local sources only.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}
   {!!r.items.length&&<><Evidence items={r.items} historical={r.historical} snapshot={r.historical}/>{!r.historical&&<button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0],r.items.flatMap(i=>i.refs))}>{t('另存为 Wiki','Save to Wiki')}</button>}</>}
-  {!!r.candidates?.length&&<div className="candidateRecords">{r.candidates.map(candidate=><article key={candidate.id} className="audit"><small>{name(candidate.p)} · {candidate.day}</small><h3>{candidate.title}</h3><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{candidate.body}</p>{!candidate.candidateSelection&&<p>{t('候选来自旧页面，请刷新后重新检索。','This candidate came from an older page. Refresh and search again.')}</p>}<button className="primary" disabled={busy||!candidate.candidateSelection} onClick={()=>confirmCandidate(r,candidate)}>{t('用此记录限定问题范围','Use this record to narrow the scope')}</button></article>)}</div>}
+  {!!r.candidates?.length&&<div className="candidateRecords">{r.candidates.map(candidate=><article key={candidate.id} className="audit"><small>{name(candidate.p)} · {candidate.day}</small><h3>{candidate.title}</h3><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{candidate.body}</p>{!candidate.candidateSelection&&<p>{candidate.issues?candidate.issues.includes("conflict")?t('记录之间存在冲突，请核对时间线。','Records conflict. Check the timeline.'):t('当前范围内无法确认此记录，请查看来源并明确问题。','This record cannot be confirmed in this scope. Check the source and clarify the question.'):t('候选来自旧页面，请刷新后重新检索。','This candidate came from an older page. Refresh and search again.')}</p>}<button className="primary" disabled={busy||!candidate.candidateSelection} onClick={()=>confirmCandidate(r,candidate)}>{t('用此记录限定问题范围','Use this record to narrow the scope')}</button></article>)}</div>}
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}
   <details open={r.historical||!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
   {r.records.map(x=>{

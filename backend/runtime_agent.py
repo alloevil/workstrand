@@ -130,6 +130,18 @@ def retry_sag(s, question, search):
         return ''
 
 
+def _limit_packet():
+    return dict(contract='ws.read.v1', status='limit', error='read_limit', remaining=0,
+                instruction='Return final JSON using only earlier evidence.')
+
+
+def _slots_after(slots, reply, allow_repeats):
+    # Only a server-recognized duplicate is free. No reply can increase the budget.
+    if not allow_repeats or reply.get('status') != 'duplicate':
+        slots -= 1
+    return min(slots, reply.get('remaining', slots))
+
+
 def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
     """Transport only. The agent picks actions. Only the parent can query the database."""
     from .work_memory import ReadLimitError
@@ -139,12 +151,26 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
     if isinstance(owner, Reader) and getattr(owner.session, 'external', None):
         delivered = owner.session.delivered_originals = {}
     payload = dict(config(s, instruction, message), tools=tools)
+    # A bound question reader is the only capability with an extended budget.
+    # A question or requested limit in a message cannot opt other tools into it.
+    reader = owner if isinstance(owner, Reader) else None
+    answer_turn = getattr(reader, 'answer_turn', False) is True
+    if answer_turn:
+        from .work_memory import ANSWER_READ_LIMIT
+        payload['readLimit'] = ANSWER_READ_LIMIT
+    if reader is not None:
+        payload['readLimit'] = min(reader.remaining, payload['readLimit'])
     if read_limit is not None:
         if type(read_limit) is not int or not 0 <= read_limit <= payload['readLimit']:
             raise ValueError('Invalid read limit')
         payload['readLimit'] = read_limit
     if not tools:
         payload['readLimit'] = 0
+    slots = payload['readLimit']
+    # Duplicate requests can consume at most two extra turns before final generation.
+    attempts = min(reader.attempts, slots + 2) if answer_turn and slots else slots
+    payload['attemptLimit'] = attempts
+    overflow = False
     allowed = {tool['name'] for tool in tools}
     cmd = [s.opt('HERMES_PYTHON') or sys.executable, '-I', '-X', 'utf8', str(ROOT/'runtime_agent.py')]
     remaining(s)
@@ -182,21 +208,30 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
                     if req['name'] not in allowed:
                         raise ValueError('Tool outside task')
                     try:
-                        if read_limit is not None and payload['readLimit'] <= 0:
+                        if slots <= 0 or attempts <= 0:
+                            # At most one overrun reaches the parent, to preserve the
+                            # Reader's refusal audit when a parallel batch crosses zero.
+                            if overflow:
+                                raise ReaderInterrupted('Repeated calls after tool limit')
+                            overflow = True
+                            if reader is not None and reader.remaining == 0:
+                                reader.respond(req['name'], req['args'])
                             raise ReadLimitError('Tool budget exhausted')
-                        handler = owner.respond if isinstance(owner, Reader) else invoke
-                        answer = handler(req['name'], req['args'])
-                        if not isinstance(owner,Reader):
+                        attempts -= 1
+                        if reader is not None:
+                            answer = reader.respond(req['name'], req['args'])
+                        else:
                             from .tools import packet
-                            answer = packet(req['name'],answer,max(0,payload['readLimit']-1))
-                            payload['readLimit']=answer['remaining']
+                            answer = packet(req['name'], invoke(req['name'], req['args']), slots - 1)
+                        if not attempts and (slots > 1 or answer_turn and answer.get('status') == 'duplicate'):
+                            answer = dict(answer, remaining=0, stopReason='attempt_limit')
+                        slots = _slots_after(slots, answer, answer_turn)
+                        answer = dict(answer, remaining=slots)
                     except ReadLimitError:
-                        # The provider may submit more than one call in a single turn.
-                        # Complete the tool protocol without expanding the scope or budget.
-                        answer = dict(contract='ws.read.v1',status='limit',error='read_limit', remaining=0,
-                                      instruction='Return final JSON using only earlier evidence.')
-                    # The worker forwards this line as tool *text*, without another
-                    # JSON parse. ASCII escapes would be visible to the model.
+                        slots = 0
+                        answer = _limit_packet()
+                    # The worker forwards the literal tool text to the model.
+                    # Read its budget separately without changing evidence encoding.
                     print(json.dumps(answer,ensure_ascii=False,separators=(',',':')),file=proc.stdin,flush=True)
                     # A successful lookup alone does not prove delivery to the worker.
                     if delivered is not None:
@@ -218,20 +253,32 @@ def hermes():
     from toolsets import create_custom_toolset
 
     lock = threading.Lock()
-    remaining = p['readLimit']
+    slots = p['readLimit']
+    attempts = p.get('attemptLimit', slots)
+    allow_repeats = attempts > slots
+    overflow = False
+
     def bind(name):
         def call(args, **kwargs):
-            nonlocal remaining
+            nonlocal slots, attempts, overflow
             with lock:
-                remaining -= 1
+                if slots <= 0 or attempts <= 0:
+                    if overflow:
+                        return json.dumps(_limit_packet())
+                    overflow = True
+                attempts -= 1
                 print('WS_CALL='+json.dumps(dict(name=name,args=args)), file=channel, flush=True)
-                return sys.stdin.readline().strip()
+                reply = sys.stdin.readline().strip()
+                if not overflow:
+                    slots = _slots_after(slots, json.loads(reply), True) if allow_repeats else slots - 1
+                return reply
         return call
 
     def before_step(*_):
         # Only the parent authorizes reads. Remove the schema for the final turn too.
-        if remaining <= 0:
-            reader.tools = []
+        with lock:
+            if slots <= 0 or attempts <= 0:
+                reader.tools = []
 
     names = [schema['name'] for schema in p['tools']]
     create_custom_toolset('workstrand_reader','Workstrand scoped reader',tools=names)
@@ -242,7 +289,7 @@ def hermes():
                      api_mode='chat_completions', enabled_toolsets=['workstrand_reader'],
                      ephemeral_system_prompt=p['instruction'], step_callback=before_step,
                      skip_memory=True, skip_context_files=True, quiet_mode=True, tool_delay=0,
-                     max_iterations=p['readLimit']+1)
+                     max_iterations=attempts+1)
     if {t['function']['name'] for t in reader.tools} != set(names):
         raise ValueError('Unexpected tool set')
     message = p['message']

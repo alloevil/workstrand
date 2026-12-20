@@ -253,6 +253,8 @@ def draft_assistance(browser, app, collect):
         const id=data.find(x=>x.p==='改正').id
         if(memoryCalls.length===1)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:undefined,
           candidates:[{id,p:'改正',day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',sourceVersion:1},
+            {id:id+'-disputed',p:'改正',day:'2025-04-06',title:'待复核',body:'两位负责人',sourceVersion:1,issues:['conflict']},
+            {id:id+'-history',p:'改正',day:'2025-04-06',title:'历史范围',body:'同名对象',sourceVersion:1,issues:['ambiguous']},
             {id:id+'-review',p:'改正',day:'2025-04-06',title:'缺少版本的可点候选',body:'缺少版本但带令牌',sourceVersion:1,candidateSelection:'R'.repeat(32)}],
           records:[{id,day:'2025-04-06',title:'缺少版本的候选',body:'缺少版本的候选正文',p:'改正'}]})
         if(memoryCalls.length===2)return Promise.resolve({...activeThread[0],items:[],delivery:'candidates',revision:payload.rev,
@@ -271,6 +273,8 @@ def draft_assistance(browser, app, collect):
     query.get_by_label('向量检索').check()
     query.get_by_label('SAG',exact=True).check()
     share=query.get_by_label('仅本次允许',exact=False)
+    expect(query).to_contain_text('合计最多 1500 个字符')
+    expect(query).to_contain_text('改写问题并向 SAG 补查一次')
     share.check()
     query.get_by_text('开始分析').click()
     expect(share).not_to_be_checked()
@@ -280,6 +284,10 @@ def draft_assistance(browser, app, collect):
     thread_before_missing_revision_click=p.evaluate('activeThread.length')
     calls_before_missing_revision_click=p.evaluate('memoryCalls.length')
     stale_candidate=p.locator('.candidateRecords article').filter(has_text='缺少版本的候选正文')
+    for title,message in [('两位负责人','记录之间存在冲突，请核对时间线'),('同名对象','当前范围内无法确认此记录')]:
+        readonly=p.locator('.candidateRecords article').filter(has_text=title)
+        expect(readonly).to_contain_text(message)
+        expect(readonly.get_by_role('button')).to_be_disabled()
     expect(stale_candidate).to_contain_text('候选来自旧页面，请刷新后重新检索')
     expect(stale_candidate.get_by_role(
         'button',name='用此记录限定问题范围',exact=True)).to_be_disabled()
@@ -365,6 +373,7 @@ def draft_assistance(browser, app, collect):
     expect(query).to_contain_text('深度模式')
     journal=query.get_by_label('SAG',exact=True)
     journal.check()
+    expect(query).to_contain_text('重新建立临时索引')
     query.get_by_text('开始分析').click()
     expect(journal).not_to_be_checked()
     sent=p.evaluate('memoryCalls.at(-1)')

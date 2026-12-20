@@ -31,6 +31,7 @@ Optional event_type and stage can describe explicit events, particularly deliver
 requested, promised, received, accepted, rejected. Waiting alone is not a promise.
 Never infer acceptance. Use an empty facts array for a plain note."""
 READ_LIMIT = 2
+ANSWER_READ_LIMIT = 6
 
 
 class ReadLimitError(ValueError):
@@ -541,7 +542,7 @@ class EvidenceSession:
         with self.lock:
             return {k for k,v in self.used.items() if _protected(v)}
 
-    def search(self, query, semantic, limit):
+    def search(self, query, semantic, limit, *, supplement=True):
         # A qualified query needs the entire projected pool, before any top-k
         # cutoff. A name-only hit must not re-enter via the graph or a parent.
         local_terms = str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off')
@@ -632,7 +633,7 @@ class EvidenceSession:
                 methods.append('Glossary leads')
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         result = [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]]
-        if (local_terms and self.scope.project and 0 < len(ordered) < limit
+        if (supplement and local_terms and self.scope.project and 0 < len(ordered) < limit
                 and all(set(v) == {'lexical'} for v in ranks.values())):
             terms = set(mem.query_tokens(query)[:64])
             if not any(terms.issubset(mem.visible_tokens(row)) for row in result):
@@ -651,7 +652,7 @@ class EvidenceSession:
     def _offer(self, rows, step, expanded=False):
         """Return the actual step with its records, even when another reader runs next."""
         with self.lock:
-            if len(self.steps) >= 8:
+            if len(self.steps) >= 8 and not hasattr(self,'answer_evidence'):
                 return [], step
             # A stronger result may have arrived since search. Filter the
             # entire batch before exposing any changed glossary positions.
@@ -735,6 +736,14 @@ class EvidenceSession:
         rows, methods = self.search(query[:300], semantic, limit)
         return self._offer(rows, ' + '.join(methods))
 
+    def lookup_more(self, query, first_batch):
+        # Rank the intact snapshot before excluding earlier hits. Filtering
+        # the pool first could change alias qualification or seed weaker leads.
+        # A larger window must not create new glossary fill slots.
+        rows, methods = self.search(query, False, 12, supplement=False)
+        unseen = [r for r in rows if r['id'] not in first_batch and not self.notes[r['id']].get('wiki')]
+        return self._offer(unseen[:6], ' + '.join(methods))
+
     def open(self, key):
         # An untrusted external excerpt can contain or invent journal IDs. It may
         # guide a lookup, but it must not turn an unseen ID into a direct read.
@@ -777,6 +786,250 @@ class EvidenceSession:
     def records(self):
         # External context never enters the journal ID space or the proof checker.
         return list(self.used.values()) + ([self.external] if self.external else [])
+
+
+def _named_anchors(text, names):
+    """A name inside a longer match is not a second, independent anchor."""
+    text = terminology.normal(text)
+    spans = [(m.start(),-m.end(),name) for name in names if name
+             for m in re.finditer(terminology.literal(terminology.normal(name)),text)]
+    matched = set()
+    right = first = -1
+    for start,negative_end,name in sorted(spans):
+        end = -negative_end
+        if end>right or (start==first and end==right):
+            matched.add(name)
+            right,first = end,start
+    return matched
+
+
+def _property_question(question):
+    """Only direct, single-property questions have a deterministic answer slot."""
+    question = terminology.normal(question).strip().rstrip('?。').strip()
+    for predicate, pattern in (
+            ('owner', r'(.+?)(?:的?负责人是谁|由?谁负责)|(?:谁负责|who (?:owns |is responsible for |is the owner of ))(.+)'),
+            ('phase', r'(.+?)(?:处于|位于|在)(?:什么|哪个)阶段|(?:what is the phase of )(.+)')):
+        match = re.fullmatch(pattern,question)
+        if match:
+            subject = (match[1] or match[2]).strip()
+            if subject and not re.search(r'[,，、。;；?？]|以及|同时|\band\b',subject):
+                return predicate,subject
+    return None
+
+
+def _literal_answers(fact):
+    """Allow the value, the registered wording, or a literal rendering of the triple."""
+    subject,value = fact['subject'],fact['object']
+    yield value
+    yield fact['quote']
+    if fact['predicate']=='owner':
+        yield from (subject+'由'+value+'负责', subject+'的负责人是'+value,
+                    subject+'负责人是'+value, value+'负责'+subject,
+                    value+' owns '+subject, value+' is responsible for '+subject)
+    else:
+        yield from (subject+'处于'+value+'阶段', subject+'的阶段是'+value,
+                    subject+' is in the '+value+' phase')
+
+
+class AnswerEvidence:
+    """Evaluate the server-held question over the entire authorized projection.
+
+    This index never calls a search provider or offers an original. A tool may
+    expose a bounded subset, but its top-k and the model's queries cannot affect
+    which conflicts block delivery.
+    """
+    def __init__(self, session, question):
+        self.session = session
+        self.property = _property_question(question)
+        pool = {k:r for k,r in session.visible.items() if not session.notes[k].get('wiki')}
+        projects = {r['p'] for r in pool.values()}
+        self.projects = _named_anchors(question,projects)
+        self.matches = set()
+        identities = {}
+        entities = [e for e in session.resolve('') if e['type']!='Project'
+                    and (not self.projects or e['project'] in self.projects)]
+        words = {word for e in entities for word in [e['name'],*e['aliases']]}
+        anchors = _named_anchors(question,words | projects)
+        self.targets = set()
+        self.resources = {}
+        self.property_aliases = {}
+        for entity in entities:
+            project, name = entity['project'], entity['name']
+            for word in [name,*entity['aliases']]:
+                if entity['type']=='Resource':
+                    self.resources.setdefault(project,{}).setdefault(word,set()).add(name)
+                    if self.property and word!=name:
+                        alias = (project,terminology.normal(word))
+                        self.property_aliases.setdefault(alias,set()).add(terminology.normal(name))
+                if word in anchors:
+                    identities.setdefault(terminology.normal(word),set()).add(entity['id'])
+                    self.targets.add((project,name))
+                    self.matches.update(entity['sources'])
+        # resolve() may choose just one representative for a resource.
+        for key,values in session.effective.items():
+            if key in pool and any((pool[key]['p'],f[field]) in self.targets
+                                   for f in values for field in ('subject','object')):
+                self.matches.add(key)
+        self.ambiguous = any(len(ids)>1 for ids in identities.values())
+        self.lexical_only = False
+        if not (session.scope.project or session.scope.ids or self.projects or self.matches):
+            # An unscoped reformulation or vector match alone is not a binding.
+            hits = rank(pool.values(), question, len(pool))
+            self.matches.update(row['id'] for row in hits)
+            self.ambiguous = len({r['p'] for r in hits}) > 1
+            # Common words in an unrelated record cannot establish identity.
+            # Keep lexical leads for challenge, but require independent binding.
+            self.lexical_only = True
+        self.conflicts = {}
+        for key, values in session.effective.items():
+            for f in values:
+                if f['status']!='Confirmed':
+                    group = (session.notes[key]['p'], f['subject'], f['predicate'])
+                    self.conflicts.setdefault(group,set()).add(key)
+        self.property_slots = {}
+        if self.property:
+            # Keep identity metadata private to this check. The scoped timeline
+            # also includes registrations the reader did not open.
+            predicate = self.property[0]
+            active = [f for f in session.timeline() if f['predicate']==predicate
+                      and f['evidence']['note'] in pool]
+            anchors = {f['id']:f['object'] for f in active}
+            for f in active:
+                slot = self._property_slot(f['project'],f['subject'],predicate)
+                # Owners are people, so identical names need an explicit link.
+                # For phases use the effective anchor value as in facts.timeline.
+                identity = (f.get('entityId',f['id']) if predicate=='owner'
+                            else anchors.get(f.get('entityId'),f['object']))
+                proof = f['evidence']
+                self.property_slots.setdefault(slot,[]).append(dict(
+                    note=proof['note'],quote=proof['quote'],subject=f['subject'],predicate=predicate,
+                    object=f['object'],status=f['status'],identity=identity))
+
+    def issues(self, key):
+        s = self.session
+        row = s.used[key]
+        issues = []
+        if s.external:
+            issues.append('external')
+        if row.get('truncated'):
+            issues.append('truncated')
+        if self.projects and row['p'] not in self.projects:
+            issues.append('wrong_project')
+        if self.ambiguous:
+            issues.append('ambiguous')
+        if self.lexical_only or (self.matches and key not in self.matches):
+            issues.append('unbound')
+        if any(f['status']!='Confirmed' for f in s.effective.get(key,())):
+            issues.append('conflict')
+        return issues
+
+    def _property_slot(self, project, subject, predicate):
+        """Apply the same unique project-local alias to questions and registrations."""
+        name = terminology.normal(subject)
+        targets = self.property_aliases.get((project,name),())
+        if len(targets)==1:
+            name, = targets
+        return project,name,predicate
+
+    def _contradicts_property(self, target, slot, ref):
+        """Even a citation containing the registered quote can contradict it."""
+        project,_,predicate = target
+        quote = ref['quote']
+        row = self.session.used.get(ref['id'])
+        if row and not row.get('truncated'):
+            lines = [line for field in ('title','body') for line in row[field].splitlines()
+                     if quote in line and '[excluded]' not in line]
+            if len(lines)==1:
+                quote = lines[0]
+        values = {terminology.normal(f['object']) for f in slot}
+        patterns = ([(r'(.+?)改?由(.{1,160}?)负责',False),
+                     (r'(.+?)的?负责人(?:是|为|:)(.+)',False),
+                     (r'(.+?)(?:负责| owns | is responsible for )(.+)',True)]
+                    if predicate=='owner' else
+                    [(r'(.+?)(?:处于|进入|位于)(.{1,160}?)阶段',False),
+                     (r'(.+?)的?阶段(?:是|为|:)(.+)',False),
+                     (r'(.+?) is in the (.{1,160}?) phase',False)])
+        for clause in re.split(r'[。;,!\n]|\.(?=\s|$)',terminology.normal(quote)):
+            for pattern,reverse in patterns:
+                match = re.fullmatch(pattern,clause.strip())
+                if match:
+                    subject,value = (match[2],match[1]) if reverse else match.groups()
+                    subject = subject.strip().removeprefix(terminology.normal(project)+'的')
+                    if (self._property_slot(project,subject,predicate)==target
+                            and re.fullmatch(r'[\w·-]+(?: +[\w·-]+)*',value.strip())
+                            and value.strip() not in values):
+                        return True
+        return False
+
+    def property_mismatch(self, item):
+        """A positive review cannot reverse or substitute an explicitly registered value."""
+        if not self.property:
+            return False
+        predicate,requested = self.property
+        text = item['text'].strip().rstrip('。.')
+        citations = {}
+        for ref in item['refs']:
+            key = ref['id']
+            project = self.session.notes[key]['p']
+            # Resolve an explicit project prefix and registered aliases locally.
+            subject = requested.removeprefix(terminology.normal(project)+'的')
+            target = self._property_slot(project,subject,predicate)
+            if target not in self.property_slots:
+                # Without a registration, keep ordinary review but do not
+                # substitute a different registered subject or property.
+                if any(f['predicate'] in facts.SINGLE for f in self.session.effective.get(key,())):
+                    return True
+                continue
+            citations.setdefault(target,[]).append(ref)
+        # One registered citation must anchor the answer. Other references
+        # still undergo ordinary citation checks and evidence review.
+        for target,refs in citations.items():
+            slot = self.property_slots[target]
+            if any(f['status']!='Confirmed' for f in slot) or len({f['identity'] for f in slot})!=1:
+                return True
+            if any(self._contradicts_property(target,slot,ref) for ref in refs):
+                return True
+            if not any(f['note']==ref['id']
+                       and f['object'] in ref['quote']
+                       and (ref['quote'] in f['quote'] or f['quote'] in ref['quote'])
+                       and any(text==form.strip().rstrip('。.') for form in _literal_answers(f))
+                       for ref in refs for f in slot):
+                return True
+        return False
+
+    def different_subject(self, ref):
+        """A matching record can contain a decision about a different resource."""
+        row = self.session.used[ref['id']]
+        project = row['p']
+        names = self.resources.get(project,{})
+        wanted = {name for p,name in self.targets if p==project and name in names}
+        if not wanted:
+            return False
+        # Check the whole containing line even for a short quote that omits
+        # the subject. Never consult a hidden or clipped continuation.
+        quote = ref['quote']
+        lines = [line for field in ('title','body') for line in row[field].splitlines() if quote in line]
+        clauses = [clause for line in lines for clause in re.split(r'[。！？!?,，；;]',line)
+                   if quote in clause]
+        for line in dict.fromkeys([quote,*clauses,*lines]):
+            stated = {name for word in _named_anchors(line,names) for name in names[word]}
+            if stated and stated.isdisjoint(wanted):
+                return True
+        return False
+
+    def challenge(self, key):
+        s = self.session
+        issues = self.issues(key)
+        project = s.notes[key]['p']
+        rivals = set()
+        for f in s.effective.get(key,()):
+            rivals.update(self.conflicts.get((project,f['subject'],f['predicate']),()))
+        ids = [key, *sorted(rivals-{key}), *sorted(self.matches-rivals-{key})]
+        offered = s.offer([s.visible[k] for k in ids[:6]], 'check_evidence')
+        # Do not silently replace an earlier expansion with a fresh excerpt.
+        records = [s.used[row['id']] for row in offered]
+        return dict(issues=issues,records=records,omitted=len(ids)-len(records),
+                    validOn=s.days.get(project,s.when),knownAt=s.scope.known_at)
 
 
 def candidate_projection(session, key):
