@@ -303,10 +303,28 @@ def coverage(question, parts, decisions):
     return dict(coverage='gaps' if missing else 'reported',missing=missing)
 
 
+_RANK_CHANNELS = frozenset({'lexical', 'vector', 'terminology', 'related', 'relation',
+                            'entity', 'alias', 'aliasLead', 'glossary'})
+
+
+def _valid_ranks(ranks):
+    return isinstance(ranks, dict) and all(
+        isinstance(name, str) and name in _RANK_CHANNELS and type(position) is int and position > 0
+        for name, position in ranks.items())
+
+
+def _evidence_lead(row):
+    """An indirect match alone cannot bind the source to the question."""
+    ranks = row.get('ranks', {})
+    if not _valid_ranks(ranks):
+        return True
+    return work_memory.navigation_only(row) or (bool(ranks) and set(ranks) <= {'related', 'relation', 'entity'})
+
+
 def bound_proofs(result, records, candidate_sources, rejections=None):
     """A valid frame proves source integrity, not that the question refers to it."""
     unbound = set(candidate_sources or ())
-    unbound.update(row['id'] for row in records if work_memory.navigation_only(row))
+    unbound.update(row['id'] for row in records if _evidence_lead(row))
     kept = [item for item in result['items'] if 'proof' not in item
             or not any(ref['id'] in unbound for ref in item['refs'])]
     dropped = len(result['items']) - len(kept)
@@ -347,7 +365,7 @@ def adjudicate(s, result, records, rejections, scope, *, question=None, candidat
     # The citation syntax can be valid even if a claim reverses a denial.
     # Search leads allow only a complete verbatim original, including qualifiers.
     leads = {r['id']: None if r.get('truncated') else (r['body'].strip() or r['title'].strip())
-             for r in records if work_memory.navigation_only(r)}
+             for r in records if _evidence_lead(r)}
     candidate_sources = set(candidate_sources or ())
     for index,item in enumerate(items):
         interpreted = any(ref['id'] in leads and

@@ -112,6 +112,30 @@ def packet(name,value,remaining):
     return result
 
 
+def _lead_caution(records):
+    from .intelligence import _evidence_lead, _valid_ranks
+    indirect = glossary = secondary = False
+    for row in records:
+        ranks = row.get('ranks', {})
+        if _valid_ranks(ranks) and wm.navigation_only(row):
+            glossary = True
+        elif _evidence_lead(row):
+            indirect = True
+        elif 'related' in ranks:
+            secondary = True
+    warnings = []
+    if indirect:
+        warnings.append('Indirect leads are for navigation only.')
+    if glossary:
+        warnings.append('Glossary and alias leads are for navigation only. The alias basis is not a citation.')
+    if warnings:
+        warnings.append('Quote the complete original body (title if empty) verbatim '
+                        'as both text and evidence. Never infer an outcome.')
+    if secondary:
+        warnings.append('On a mixed hit, the related rank is secondary. Check the direct evidence.')
+    return ' '.join(warnings)
+
+
 def schemas():
     for name, param, description in TOOLS.values():
         fields = param if isinstance(param,dict) else {param: dict(type='string', minLength=1, maxLength=300)} if param else {}
@@ -257,12 +281,9 @@ class Reader:
             result = dict(status='unavailable',error='service_unavailable',records=[])
         else:
             result = packet(name, value, self.remaining)
-            if name in (ORIGINAL_LOOKUP,'look_up') and any('related' in r.get('ranks',{}) for r in result['records']):
-                result['caution']='Related leads are background only. Do not infer the requested event.'
-            if any(wm.navigation_only(r) for r in result['records']):
-                result['caution']=('Glossary and alias leads are for navigation only. The alias basis is not a citation. '
-                                   'Quote the complete original body '
-                                   '(title if empty) verbatim as both text and evidence. Never infer an outcome.')
+            caution = _lead_caution(result['records'])
+            if caution:
+                result['caution'] = caution
             # Adjacent records must not undo a qualified or filtered lookup.
             restricted = name in (ORIGINAL_LOOKUP,'look_up') and any(
                 marker in self._lookup_step for marker in (wm.QUALIFIED, wm.FILTERED_GLOSSARY))

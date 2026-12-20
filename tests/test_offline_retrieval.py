@@ -7,6 +7,172 @@ from backend import intelligence, memory_engine, work_memory
 from tests import retrieval_eval as bench
 
 
+class WeakLeadEvidence(TestCase):
+    report = '用户反馈控制板损坏。'
+    weak = ({'related': 1}, {'relation': 1}, {'entity': 1}, {'relation': 1, 'entity': 2},
+            {'related': 1, 'relation': 2, 'entity': 3})
+    unknown = ({'unknown': 1}, {'lexcial': 1}, {'related': 1, 'unknown': 2},
+               {'lexical': 1, 'unknown': 2}, {'aliasLead': 1, 'unknown': 2})
+
+    def review(self, rows, text, refs, keep):
+        model = SimpleNamespace(chat=lambda *_: '{"verdicts":[{"index":0,"verdict":"supported"}]}')
+        rejected = {}
+        item = dict(text=text, refs=refs)
+        result = intelligence.review(model, memory_engine.wire(dict(items=[item])), rows, rejections=rejected)
+        self.assertEqual(result['items'], [item] if keep else [])
+        self.assertEqual(rejected, {} if keep else {'insufficient': 1})
+
+    def test_malformed_ranks_cannot_authorize_a_claim_or_proof(self):
+        row = dict(id='a', p='苔石', day='2026-03-01', title='', body=self.report, closed=[self.report])
+        refs = [dict(id='a', quote=self.report)]
+        raw = memory_engine.wire(dict(items=[dict(frame=dict(op='closed'), refs=refs)]))
+        direct = [dict(ranks={name: 1}) for name in ('lexical', 'vector', 'terminology', 'alias')]
+        for metadata, keep in [(v, True) for v in ({}, {'ranks': {}}, *direct)] + [
+                (dict(ranks=value), False) for value in (
+                    *self.unknown, None, [], [{}], 'lexical', 1, {1: 1}, {'': 1}, {'  ': 1},
+                    {'lexical': True}, {'lexical': 0}, {'lexical': -1}, {'lexical': 1.0},
+                    {'lexical': '1'}, {'related': 1, 'lexical': None})]:
+            with self.subTest(metadata=metadata):
+                rows = [dict(row, **metadata)]
+                self.review(rows, '用户报告了损坏。', refs, keep)
+                rejected = {}
+                checked = intelligence.review(None, raw, rows, rejections=rejected)
+                self.assertEqual(bool(checked['items']), keep)
+                self.assertEqual(rejected, {} if keep else {'object_binding': 1})
+
+    def test_batch_cautions_distinguish_indirect_and_mixed_hits(self):
+        from backend import tools
+        def caution(*ranks):
+            rows = [dict(id=str(i), ranks=r) for i,r in enumerate(ranks)]
+            session = SimpleNamespace(scope=work_memory.Scope.parse({}), rev=1, audit=[], visible={},
+                                      lookup_with_step=lambda *_: (rows, 'search'))
+            return tools.Reader(session).respond('look_up', dict(query='feedback')).get('caution', '')
+
+        for rank in ('aliasLead', 'glossary'):
+            with self.subTest(rank=rank):
+                warning = caution({'entity': 1}, {rank: 1})
+                self.assertIn('Indirect leads', warning)
+                self.assertIn('Glossary and alias leads', warning)
+                self.assertIn('complete original body', warning)
+        mixed = caution({'lexical': 1, 'related': 1})
+        self.assertIn('secondary', mixed)
+        self.assertNotIn('background only', mixed)
+        self.assertNotIn('navigation only', mixed)
+        for malformed in (None, [{}], {'lexical': 0}, *self.unknown):
+            with self.subTest(ranks=malformed):
+                warning = caution(malformed)
+                self.assertIn('Indirect leads', warning)
+                self.assertNotIn('secondary', warning)
+
+    def test_only_complete_originals_can_be_quoted_from_weak_leads(self):
+        direct = dict(id='a', title='', body='安排返修。', ranks={'lexical': 1})
+        ref = dict(id='b', quote=self.report)
+        for ranks in self.weak:
+            row = dict(id='b', title='设备反馈', body=self.report, ranks=ranks)
+            for text in ('The customer filed a formal complaint.', 'The customer never filed a complaint.',
+                         '用户报告了损坏。', '由于短路导致损坏。', '昨日收到报告。'):
+                with self.subTest(ranks=ranks, text=text):
+                    self.review([row], text, [ref], False)
+            with self.subTest(ranks=ranks):
+                self.review([row], self.report, [ref], True)
+                self.review([dict(row, truncated=True)], self.report, [ref], False)
+                self.review([row], row['title'], [dict(id='b', quote=row['title'])], False)
+                self.review([dict(row, body='')], row['title'], [dict(id='b', quote=row['title'])], True)
+                self.review([row], self.report, [dict(id='b', quote='控制板损坏')], False)
+                self.review([direct, row], direct['body'], [dict(id='a', quote=direct['body']), ref], False)
+                self.review([dict(row, ranks=dict(ranks, lexical=1))], '用户报告了损坏。', [ref], True)
+
+    def test_every_structured_reference_needs_independent_binding(self):
+        from unittest.mock import Mock
+        a = dict(id='a', p='苔石', day='2026-03-01', title='', body='开始检查。')
+        b = dict(a, id='b', day='2026-03-02', body=self.report)
+        frame = dict(frame=dict(op='before'), refs=[dict(id=r['id'], quote=r['body']) for r in (a,b)])
+        raw = memory_engine.wire(dict(items=[frame]))
+        model = Mock()
+        for ranks in self.weak:
+            for mixed in (False, True):
+                with self.subTest(ranks=ranks, mixed=mixed):
+                    rejected = {}
+                    rows = [a, dict(b, ranks=dict(ranks, lexical=2) if mixed else ranks)]
+                    result = intelligence.review(model, raw, rows, rejections=rejected)
+                    self.assertEqual(bool(result['items']), mixed)
+                    self.assertEqual(result['omitted'], int(not mixed))
+                    self.assertEqual(rejected, {} if mixed else {'object_binding': 1})
+        model.chat.assert_not_called()
+
+    def test_related_top_three_and_expanded_originals(self):
+        import server
+        from backend import tools
+        from tests import test_refactor
+        from tests.test_core import note, stamp
+        fx = test_refactor.Refactor()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        fx.save([dict(note(k), body=self.report) for k in 'abcd'])
+        target = [(key, {'related': pos}) for pos, key in enumerate('dcb', 1)]
+        for bounds in ({}, dict(validOn='2026-04-08', knownAt=stamp(8))):
+            with self.subTest(bounds=bounds):
+                scope = work_memory.Scope.parse(dict(project='星桥', **bounds))
+                session = work_memory.EvidenceSession(server, scope, fx.state()['rev'])
+                reader = tools.Reader(session, question='customer complaint')
+                first = reader.respond('look_up', dict(query='customer complaint'))
+                self.assertEqual([(r['id'], r['ranks']) for r in first['records'][:3]], target)
+                self.assertEqual([session.used[k]['ranks'] for k, _ in target], [r for _, r in target])
+                self.assertNotIn('ranks', session.allowed['d'])
+                opened = reader.respond('open_record', dict(id='d'))
+                self.assertEqual(opened['records'][0]['ranks'], target[0][1])
+                self.assertEqual(opened.get('caution'), first['caution'])
+                checked = reader.respond('check_evidence', dict(id='d'))
+                self.assertEqual(checked.get('caution'), first['caution'])
+                self.review(session.sources, 'A complaint was filed.', [dict(id='d', quote=self.report)], False)
+
+    def test_expansion_keeps_the_offered_rank_without_downgrading_a_prior_hit(self):
+        import server
+        from backend import tools
+        from tests import test_refactor
+        fx = test_refactor.Refactor()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        for ranks in self.weak:
+            with self.subTest(ranks=ranks):
+                session = work_memory.EvidenceSession(server, work_memory.Scope.parse({}), fx.state()['rev'])
+                strong = dict(session.visible['n'], ranks={'lexical': 1})
+                session.offer([strong], 'direct')
+                session.offer([dict(session.visible[key], ranks=ranks) for key in ('n', 'n2')], 'indirect')
+                reader = tools.Reader(session)
+                direct = reader.respond('open_record', dict(id='n'))
+                weak = reader.respond('open_record', dict(id='n2'))
+                self.assertEqual(direct['records'][0]['ranks'], strong['ranks'])
+                self.assertNotIn('caution', direct)
+                self.assertEqual(weak['records'][0]['ranks'], ranks)
+                self.assertIn('caution', weak)
+
+    def test_review_timeout_cannot_restore_a_weak_decision(self):
+        import json
+        import server
+        from backend import runtime_agent
+        from tests import test_refactor
+        from tests.test_core import note
+        fx = test_refactor.Refactor()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        fx.config.update(MODEL_NAME='fixture', MODEL_URL='mock')
+        decision = dict(quote=self.report, version=1, state='confirmed')
+        fx.save([dict(note(), body=self.report, decisions=[decision])])
+        refs = [dict(id='n', quote=self.report)]
+        def answer(s, instruction, payload, schemas, invoke):
+            invoke('look_up', dict(query='customer complaint'))
+            return memory_engine.wire(dict(items=[dict(frame=dict(op='decision'), refs=refs),
+                                                  dict(text=self.report, refs=refs)]))
+        with patch.object(runtime_agent, 'run_hermes', answer), patch.object(server, 'chat', side_effect=TimeoutError()) as chat:
+            result = server.dispatch('/agent', dict(q='customer complaint', project='星桥', use=True))
+        self.assertTrue(result['fallback'])
+        self.assertEqual(result['items'], [])
+        self.assertEqual(result['omitted'], 2)
+        self.assertEqual(result['rejections'], {'object_binding': 1, 'timeout': 1})
+        self.assertEqual(json.loads(chat.call_args.args[1])['proven'], [])
+
+
 def replay(query, texts, historical=False, **options):
     rows=[dict(id=str(i),p='A',text=text,day=1,known=1,close=0,links=[])
           for i,text in enumerate(texts)]
