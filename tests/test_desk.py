@@ -1406,6 +1406,213 @@ class WorkMemory(unittest.TestCase):
         for q in ['Who owns Intake and Output?', '谁负责现场，以及进展如何？', '项目负责人变更原因是什么？']:
             self.assertIsNone(_property_question(q))
 
+    def test_direct_property_requires_a_registered_source_across_notes(self):
+        from tests.test_core import stamp
+        owner, phase = '星桥由陆工负责。', '星桥进入试产阶段。'
+        wrong = '星桥由桑工负责。'
+        rows = [dict(self.a,body=owner+'\n'+phase),
+                dict(self.a,id='b',body=wrong+'\n星桥进入验收阶段。',
+                     decisions=[dict(quote=wrong,state='confirmed',version=1)]),
+                dict(self.a,id='c',body=owner)]
+        with patch.object(s.mem,'now',return_value=stamp(6)):
+            s.update(dict(rev=0,rows=rows))
+        changes = [dict(subject='星桥',predicate=p,object=value,valid_from='2025-04-02',quote=q)
+                   for p,value,q in [('owner','陆工',owner),('phase','试产',phase)]]
+        with patch.object(s.mem,'now',return_value=stamp(7)):
+            s.dispatch('/facts',dict(id='a',project='星桥',rev=1,confirm=True,changes=changes))
+        request = dict(self.ask,rev=2,q='星桥的负责人是谁？')
+        for scope in ({}, dict(validOn='2025-04-02',knownAt=stamp(8))):
+            for key,question,line,value,allowed in [
+                    ('b',request['q'],1,'桑工',False), ('c',request['q'],1,'陆工',False),
+                    ('a',request['q'],1,'陆工',True), ('a','星桥处于什么阶段？',2,'试产',True),
+                    ('b','星桥处于什么阶段？',2,'验收',False)]:
+                with self.subTest(scope=scope,key=key,question=question):
+                    item = dict(text=value,refs=[dict(id=key,line=line)])
+                    self.reply(dict(tool='open_record',id=key),dict(items=[item]),self.supported)
+                    result = s.dispatch('/agent',dict(request,q=question,**scope))
+                    self.assertEqual(bool(result['items']),allowed)
+                    self.assertEqual(result['rejections'].get('fact_mismatch',0),int(not allowed))
+                    self.assertEqual([r['id'] for r in result['records']],[key])
+                    self.assertEqual(self.chat.call_count,2 if allowed else 1)
+        for q,line,value,other,allowed in [
+                (request['q'],1,'陆工',dict(id='b',line=1),False),
+                (request['q'],1,'陆工',dict(id='b',quote='桑工'),False),
+                (request['q'],1,'陆工',dict(id='c',line=1),True),
+                ('星桥处于什么阶段？',2,'试产',dict(id='b',line=2),False)]:
+            with self.subTest(question=q,other=other):
+                item = dict(text=value,refs=[dict(id='a',line=line),other])
+                self.reply(dict(tool='open_record',id='a'),dict(tool='open_record',id=other['id']),
+                           dict(items=[item]),self.supported)
+                result = s.dispatch('/agent',dict(request,q=q))
+                self.assertEqual(result['rejections'].get('fact_mismatch',0),int(not allowed))
+                self.assertEqual(bool(result['items']),allowed)
+        # A narrowed view with no effective registration still uses the ordinary reviewer.
+        for scope in (dict(ids=['b']),dict(validOn='2025-04-01'),dict(knownAt=stamp(6))):
+            with self.subTest(scope=scope):
+                item = dict(text='桑工',refs=[dict(id='b',line=1)])
+                self.reply(dict(tool='open_record',id='b'),dict(items=[item]),self.supported)
+                result = s.dispatch('/agent',dict(request,**scope))
+                self.assertEqual(result['items'][0]['text'],'桑工')
+                self.assertNotIn('陆工',str(result)+str(self.requests))
+        frame = dict(frame=dict(op='decision'),refs=[dict(id='b',quote=wrong)])
+        free = dict(text='桑工',refs=[dict(id='b',line=1)])
+        valid = dict(text='陆工',refs=[dict(id='a',line=1)])
+        for timeout in (False,True):
+            with self.subTest(timeout=timeout):
+                self.moves = [('open_record',dict(id=k)) for k in ('a','b')]
+                self.chat.side_effect = [s.dump(dict(items=[frame,free,valid])),
+                                         TimeoutError() if timeout else s.dump(self.supported)]
+                result = s.dispatch('/agent',request)
+                self.assertEqual(result['rejections'].get('fact_mismatch'),2)
+                self.assertEqual(result['fallback'],timeout)
+                self.assertEqual([i['text'] for i in result['items']],[] if timeout else ['陆工'])
+                self.assertEqual(json.loads(self.chat.call_args.args[1])['proven'],[])
+
+    def test_direct_property_rejects_a_contradiction_inside_a_single_citation(self):
+        cases = [('owner','星桥由谁负责？','陆工','星桥由陆工负责。','星桥由桑工负责。'),
+                 ('phase','星桥处于什么阶段？','试产','星桥进入试产阶段。','星桥进入验收阶段。')]
+        body = '\n'.join(line for case in cases for line in case[-2:])
+        s.update(dict(rev=0,rows=[dict(self.a,body=body)]))
+        changes = [dict(subject='星桥',predicate=p,object=value,valid_from=self.a['day'],quote=quote)
+                   for p,_,value,quote,_ in cases]
+        s.dispatch('/facts',dict(id='a',project='星桥',rev=1,confirm=True,changes=changes))
+        for _,question,value,anchor,contradiction in cases:
+            for quote in (anchor,anchor+'\n'+contradiction):
+                with self.subTest(question=question,quote=quote):
+                    item = dict(text=value,refs=[dict(id='a',quote=quote)])
+                    self.reply(dict(tool='open_record',id='a'),dict(items=[item]),self.supported)
+                    result = s.dispatch('/agent',dict(self.ask,q=question,rev=2))
+                    self.assertEqual(result['rejections'].get('fact_mismatch',0),int(quote!=anchor))
+                    self.assertEqual(bool(result['items']),quote==anchor)
+
+    def test_direct_property_allows_auxiliary_refs_beside_a_registered_anchor(self):
+        owner = '星桥由陆工负责。'
+        rows = [dict(self.a,body=owner),dict(self.a,id='b',body='星桥本周例会由陆工主持。')]
+        s.update(dict(rev=0,rows=rows))
+        change = dict(subject='星桥',predicate='owner',object='陆工',valid_from=self.a['day'],quote=owner)
+        s.dispatch('/facts',dict(id='a',project='星桥',rev=1,confirm=True,changes=[change]))
+        for ids,value,allowed in [('ab','陆工',True),('ba','陆工',True),('b','陆工',False),('ab','桑工',False)]:
+            with self.subTest(ids=ids,value=value):
+                item = dict(text=value,refs=[dict(id=k,line=1) for k in ids])
+                self.reply(dict(tool='open_record',id='a'),dict(tool='open_record',id='b'),
+                           dict(items=[item]),self.supported)
+                result = s.dispatch('/agent',dict(self.ask,q='星桥的负责人是谁？',rev=2))
+                self.assertEqual(result['rejections'].get('fact_mismatch',0),int(not allowed))
+                if allowed:
+                    self.assertEqual([r['id'] for r in result['items'][0]['refs']],list(ids))
+
+    def test_direct_property_accepts_distinct_display_names_for_one_confirmed_identity(self):
+        names = ['陆工','陆远']
+        rows = [dict(self.a,id=key,body='星桥由'+name+'负责。') for key,name in zip('ab',names)]
+        s.update(dict(rev=0,rows=rows))
+        extra = {}
+        for rev,(row,name) in enumerate(zip(rows,names),1):
+            change = dict(subject='星桥',predicate='owner',object=name,valid_from=row['day'],
+                          quote=row['body'],**extra)
+            reply = s.dispatch('/facts',dict(id=row['id'],project='星桥',rev=rev,confirm=True,changes=[change]))
+            extra = dict(identityOf=reply['changes'][0]['id'])
+        for row,name in zip(rows,names):
+            for text in (name,row['body'],next(n for n in names if n!=name)):
+                with self.subTest(id=row['id'],text=text):
+                    item = dict(text=text,refs=[dict(id=row['id'],line=1)])
+                    self.reply(dict(tool='open_record',id=row['id']),dict(items=[item]),self.supported)
+                    result = s.dispatch('/agent',dict(self.ask,q='星桥的负责人是谁？',rev=3,validOn=row['day']))
+                    self.assertEqual(bool(result['items']),text in row['body'])
+
+    def property_history(self, predicate, values):
+        from tests.test_core import stamp
+        form = '星桥进入{}阶段。' if predicate=='phase' else '星桥由{}负责。'
+        rows = [dict(self.a,id=key,title='',body=form.format(value)) for key,value in zip('ab',values)]
+        with patch.object(s.mem,'now',return_value=stamp(5)):
+            s.update(dict(rev=0,rows=rows))
+        def register(rev,row,value,**changes):
+            change = dict(subject='星桥',predicate=predicate,object=value,quote=row['body'],
+                          valid_from='2025-04-01' if row['id']=='a' else '2025-04-02',**changes)
+            with patch.object(s.mem,'now',return_value=stamp(5+rev)):
+                reply = s.dispatch('/facts',dict(rev=rev,id=row['id'],project='星桥',confirm=True,changes=[change]))
+            return reply['changes'][0]['id']
+        a = register(1,rows[0],values[0])
+        b = register(2,rows[1],values[1])
+        linked = register(3,rows[1],values[1],replaces=b,identityOf=a,reason='核对名称')
+        register(4,rows[1],values[1],replaces=linked,restoreIdentity=True,reason='撤销关联')
+        return rows
+
+    def test_direct_property_namesakes_need_identity_binding_even_with_identical_text(self):
+        from tests.test_core import stamp
+        self.property_history('owner',['林工','林工'])
+        for day,allowed in [(7,False),(8,True),(9,False)]:
+            for key in 'ab':
+                with self.subTest(day=day,key=key):
+                    item = dict(text='林工',refs=[dict(id=key,line=1)])
+                    self.reply(dict(tool='open_record',id=key),dict(items=[item]),self.supported)
+                    request = dict(self.ask,q='星桥由谁负责？',rev=5,validOn='2025-04-02',knownAt=stamp(day))
+                    result = s.dispatch('/agent',request)
+                    self.assertEqual(result['rejections'].get('fact_mismatch',0),int(not allowed))
+                    self.assertEqual(bool(result['items']),allowed)
+
+    def test_direct_property_phase_uses_only_the_scoped_identity_at_that_time(self):
+        from backend import work_memory as wm
+        from tests.test_core import stamp
+        rows = self.property_history('phase',['试用','试运行'])
+        query = '星桥处于什么阶段？'
+        scope = dict(project='星桥',validOn='2025-04-02',knownAt=stamp(8))
+        for key,value in [('a','试用'),('b','试运行')]:
+            with self.subTest(key=key):
+                item = dict(text=value,refs=[dict(id=key,line=1)])
+                self.reply(dict(tool='open_record',id=key),dict(items=[item]),self.supported)
+                result = s.dispatch('/agent',dict(scope,q=query,rev=5,use=True))
+                self.assertEqual([i['text'] for i in result['items']],[value])
+                self.assertNotIn('entityId',str(self.requests))
+                self.assertNotIn('identityOf',str(self.requests))
+        claim = dict(text='试用',refs=[dict(id='a',quote=rows[0]['body'])])
+        for filters,conflict in [(dict(knownAt=stamp(7)),True),(dict(knownAt=stamp(9)),True),
+                                 (dict(validOn='2025-04-01'),False),(dict(ids=['a']),False)]:
+            session = wm.EvidenceSession(s,wm.Scope.parse(dict(scope,**filters)),5)
+            self.assertEqual(wm.AnswerEvidence(session,query).property_mismatch(claim),conflict)
+        session = wm.EvidenceSession(s,wm.Scope.parse(dict(scope,ids=['b'])),5)
+        self.assertFalse(session.effective)
+        self.assertNotIn('试用',str(session.visible))
+
+    def test_direct_property_slot_checks_aliases_and_conflicting_registrations(self):
+        from backend import work_memory as wm
+        rows = [dict(self.a,id=key,body=body) for key,body in [
+            ('a','北站由陆工负责。'),('b','陆工负责北站。'),('c','北站简称 ZQ。'),
+            ('d','北站不由陆工负责。'),('e','北站由桑工负责。'),('f','南站由桑工负责。'),
+            ('h','ZQ由桑工负责。')]]
+        rows.append(dict(self.b,id='g',body='北站由桑工负责。'))
+        s.update(dict(rev=0,rows=rows))
+        def register(rev,key,subject,value,predicate='owner',**extra):
+            row = next(r for r in rows if r['id']==key)
+            change = dict(subject=subject,predicate=predicate,object=value,valid_from=row['day'],
+                          quote=row['body'],**extra)
+            return s.dispatch('/facts',dict(id=key,project=row['p'],rev=rev,
+                                            confirm=True,changes=[change]))['changes'][0]['id']
+        first = register(1,'a','北站','陆工')
+        register(2,'b','北站','陆工',identityOf=first)
+        register(3,'c','北站','ZQ','alias')
+        register(4,'f','南站','桑工')
+        register(5,'g','北站','桑工')
+        def check(rev,expected):
+            session = wm.EvidenceSession(s,wm.Scope.parse({}),rev)
+            binding = wm.AnswerEvidence(session,'星桥的ZQ由谁负责？')
+            for row in rows[:2]:
+                claim = dict(text='陆工',refs=[dict(id=row['id'],quote=row['body'])])
+                self.assertEqual(binding.property_mismatch(claim),not expected)
+            # Alias registration and ordinary mentions are not owner evidence.
+            self.assertTrue(binding.property_mismatch(dict(text='桑工',refs=[dict(id='e',quote=rows[4]['body'])])))
+        check(6,True)
+        register(6,'d','北站','陆工',refutes=first)
+        check(7,False)
+        register(7,'e','北站','桑工')
+        check(8,False)
+        # Two otherwise confirmed assignments can still disagree under an alias.
+        register(8,'h','ZQ','桑工')
+        session = wm.EvidenceSession(s,wm.Scope.parse(dict(ids=['a','c','h'])),9)
+        binding = wm.AnswerEvidence(session,'星桥的北站由谁负责？')
+        self.assertTrue(binding.property_mismatch(dict(text='陆工',refs=[dict(id='a',quote=rows[0]['body'])])))
+        refs = [dict(id=row['id'],quote=row['body']) for row in rows if row['id'] in ('a','h')]
+        self.assertTrue(binding.property_mismatch(dict(text='陆工',refs=refs)))
+
     def test_candidate_review_tokens_are_opaque_one_use_and_bounded(self):
         clock = [100.0]
         reviews = s.CandidateReviews(ttl=10, limit=2, now=lambda:clock[0])

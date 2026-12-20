@@ -844,11 +844,15 @@ class AnswerEvidence:
         anchors = _named_anchors(question,words | projects)
         self.targets = set()
         self.resources = {}
+        self.property_aliases = {}
         for entity in entities:
             project, name = entity['project'], entity['name']
             for word in [name,*entity['aliases']]:
                 if entity['type']=='Resource':
                     self.resources.setdefault(project,{}).setdefault(word,set()).add(name)
+                    if self.property and word!=name:
+                        alias = (project,terminology.normal(word))
+                        self.property_aliases.setdefault(alias,set()).add(terminology.normal(name))
                 if word in anchors:
                     identities.setdefault(terminology.normal(word),set()).add(entity['id'])
                     self.targets.add((project,name))
@@ -874,6 +878,24 @@ class AnswerEvidence:
                 if f['status']!='Confirmed':
                     group = (session.notes[key]['p'], f['subject'], f['predicate'])
                     self.conflicts.setdefault(group,set()).add(key)
+        self.property_slots = {}
+        if self.property:
+            # Keep identity metadata private to this check. The scoped timeline
+            # also includes registrations the reader did not open.
+            predicate = self.property[0]
+            active = [f for f in session.timeline() if f['predicate']==predicate
+                      and f['evidence']['note'] in pool]
+            anchors = {f['id']:f['object'] for f in active}
+            for f in active:
+                slot = self._property_slot(f['project'],f['subject'],predicate)
+                # Owners are people, so identical names need an explicit link.
+                # For phases use the effective anchor value as in facts.timeline.
+                identity = (f.get('entityId',f['id']) if predicate=='owner'
+                            else anchors.get(f.get('entityId'),f['object']))
+                proof = f['evidence']
+                self.property_slots.setdefault(slot,[]).append(dict(
+                    note=proof['note'],quote=proof['quote'],subject=f['subject'],predicate=predicate,
+                    object=f['object'],status=f['status'],identity=identity))
 
     def issues(self, key):
         s = self.session
@@ -893,28 +915,77 @@ class AnswerEvidence:
             issues.append('conflict')
         return issues
 
+    def _property_slot(self, project, subject, predicate):
+        """Apply the same unique project-local alias to questions and registrations."""
+        name = terminology.normal(subject)
+        targets = self.property_aliases.get((project,name),())
+        if len(targets)==1:
+            name, = targets
+        return project,name,predicate
+
+    def _contradicts_property(self, target, slot, ref):
+        """Even a citation containing the registered quote can contradict it."""
+        project,_,predicate = target
+        quote = ref['quote']
+        row = self.session.used.get(ref['id'])
+        if row and not row.get('truncated'):
+            lines = [line for field in ('title','body') for line in row[field].splitlines()
+                     if quote in line and '[excluded]' not in line]
+            if len(lines)==1:
+                quote = lines[0]
+        values = {terminology.normal(f['object']) for f in slot}
+        patterns = ([(r'(.+?)改?由(.{1,160}?)负责',False),
+                     (r'(.+?)的?负责人(?:是|为|:)(.+)',False),
+                     (r'(.+?)(?:负责| owns | is responsible for )(.+)',True)]
+                    if predicate=='owner' else
+                    [(r'(.+?)(?:处于|进入|位于)(.{1,160}?)阶段',False),
+                     (r'(.+?)的?阶段(?:是|为|:)(.+)',False),
+                     (r'(.+?) is in the (.{1,160}?) phase',False)])
+        for clause in re.split(r'[。;,!\n]|\.(?=\s|$)',terminology.normal(quote)):
+            for pattern,reverse in patterns:
+                match = re.fullmatch(pattern,clause.strip())
+                if match:
+                    subject,value = (match[2],match[1]) if reverse else match.groups()
+                    subject = subject.strip().removeprefix(terminology.normal(project)+'的')
+                    if (self._property_slot(project,subject,predicate)==target
+                            and re.fullmatch(r'[\w·-]+(?: +[\w·-]+)*',value.strip())
+                            and value.strip() not in values):
+                        return True
+        return False
+
     def property_mismatch(self, item):
         """A positive review cannot reverse or substitute an explicitly registered value."""
         if not self.property:
             return False
         predicate,requested = self.property
         text = item['text'].strip().rstrip('。.')
+        citations = {}
         for ref in item['refs']:
             key = ref['id']
             project = self.session.notes[key]['p']
-            facts_here = [f for f in self.session.effective.get(key,()) if f['predicate'] in facts.SINGLE]
-            if not facts_here:
-                continue
             # Resolve an explicit project prefix and registered aliases locally.
             subject = requested.removeprefix(terminology.normal(project)+'的')
-            names = self.resources.get(project,{})
-            targets = {name for alias in names if terminology.normal(alias)==subject for name in names[alias]}
-            if not any(f['predicate']==predicate and f['status']=='Confirmed'
-                       and (terminology.normal(f['subject'])==subject or f['subject'] in targets)
+            target = self._property_slot(project,subject,predicate)
+            if target not in self.property_slots:
+                # Without a registration, keep ordinary review but do not
+                # substitute a different registered subject or property.
+                if any(f['predicate'] in facts.SINGLE for f in self.session.effective.get(key,())):
+                    return True
+                continue
+            citations.setdefault(target,[]).append(ref)
+        # One registered citation must anchor the answer. Other references
+        # still undergo ordinary citation checks and evidence review.
+        for target,refs in citations.items():
+            slot = self.property_slots[target]
+            if any(f['status']!='Confirmed' for f in slot) or len({f['identity'] for f in slot})!=1:
+                return True
+            if any(self._contradicts_property(target,slot,ref) for ref in refs):
+                return True
+            if not any(f['note']==ref['id']
                        and f['object'] in ref['quote']
                        and (ref['quote'] in f['quote'] or f['quote'] in ref['quote'])
                        and any(text==form.strip().rstrip('。.') for form in _literal_answers(f))
-                       for f in facts_here):
+                       for ref in refs for f in slot):
                 return True
         return False
 
