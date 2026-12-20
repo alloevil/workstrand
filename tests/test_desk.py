@@ -2580,6 +2580,94 @@ class WorkMemory(unittest.TestCase):
                 self.assertEqual(sag.call_count, 2 if moment == 'during' else 1)
                 self.assertEqual(exposed, [])
 
+    def test_sag_repair_consent_budget_and_failed_search(self):
+        s.update(dict(rev=0, rows=[self.a]))
+        request = dict(self.ask, project=None, sag=True, sagContext=True)
+        for changes, first, second, expected in [
+                (dict(previous=['earlier']), 'hint', '', 'invalid'),
+                (dict(sagContext=False), 'hint', '', 'invalid'),
+                (dict(project='星桥'), 'hint', '', 'invalid'),
+                ({}, 'a'*1500, '', 'invalid'),
+                ({}, 'a'*1499, 'xy', 'hint'),
+                ({}, 'hint', ' ', 'empty'),
+                ({}, 'hint', TimeoutError('private diagnostic'), 'unavailable')]:
+            seen, packets = [], []
+            def model(server, instruction, payload, schemas, invoke):
+                reader = invoke.__self__
+                seen.append('sag_repair' in {t['name'] for t in schemas})
+                packets.append(reader.respond('look_up', dict(query='absent')))
+                packets.append(reader.respond('sag_repair', dict(query='another phrase')))
+                packets.append(reader.respond('sag_repair', dict(query='unused')))
+                return s.dump(dict(items=[], abstain=True))
+            with self.subTest(changes=changes, size=len(first), expected=expected), \
+                    patch.object(s, 'MODE', 'sag-fast'), patch.object(s, 'sag', side_effect=[first,second]) as sag, \
+                    patch('backend.runtime_agent.run_hermes', model):
+                result = s.dispatch('/agent', dict(request, **changes))
+                enabled = expected != 'invalid'
+                self.assertEqual(seen, [enabled])
+                self.assertEqual(packets[0].get('searchReceipt', {}).get('canRepair', False), enabled)
+                self.assertEqual([p['status'] for p in packets[1:]], [expected, 'invalid'])
+                self.assertEqual(sag.call_count, 0 if 'project' in changes else 1 + int(enabled))
+                if enabled:
+                    self.assertEqual(sag.call_args.kwargs, dict(content=True))
+                self.assertEqual(packets[1].get('hint', ''), 'x' if expected=='hint' else '')
+                self.assertNotIn('private diagnostic', str((result,packets)))
+                self.assertNotIn('another phrase', str(result))
+                self.assertEqual(result['items'], [])
+
+    def test_sag_repair_receipt_separates_navigation_and_excludes_wiki(self):
+        from backend import tools, work_memory as wm
+        s.update(dict(rev=0, rows=[self.a,self.b,dict(self.a,id='w',wiki=True)]))
+        session = wm.EvidenceSession(s, wm.Scope.parse({}), 1)
+        session.external = dict(id='external:sag')
+        session.sag_repair = Mock()
+        reader = tools.Reader(session, question='original', original_query='original')
+        rows = [dict(session.visible[k], ranks=r) for k,r in
+                [('a',{'relation':1}), ('b',{'lexical':1}), ('w',{'lexical':2})]]
+        with patch.object(session, 'search', return_value=(rows, ['test'])):
+            packet = reader.respond('look_up_original', {})
+        receipt = packet['searchReceipt']
+        self.assertEqual(receipt, dict(canRepair=False, candidateOnly=True, rankedOriginals=2,
+                                       navigationOnly=1, localRemaining=2))
+        self.assertEqual(reader.respond('sag_repair', dict(query='other'))['status'], 'invalid')
+        session.sag_repair.assert_not_called()
+
+    def test_sag_repair_stops_on_source_switch_or_uncertain_cleanup(self):
+        s.cfg.update(SAG_JOURNAL='1')
+        s.update(dict(rev=0,rows=[self.a]))
+        request = dict(self.ask, project=None, sag=True, sagContext=True,
+                       sagMode='sag-fast', sagJournal=True, sagIndex=True)
+        for fault in ['source','cleanup']:
+            cli = IndexedCLI(Mock(return_value=Mock(returncode=0, stdout='untrusted hint', stderr='')))
+            def failure(op, body, code):
+                if op == 'remove' and cli.search.call_count == 2:
+                    raise TimeoutError('private diagnostic')
+                return code
+            cli.on_command = failure
+            sent = []
+            def model(server, instruction, payload, schemas, invoke):
+                reader = invoke.__self__
+                reader.respond('look_up', dict(query='absent'))
+                with patch.object(s, 'MODE', 'sag-text' if fault=='source' else 'sag-fast'):
+                    sent.append(reader.respond('sag_repair', dict(query='new phrasing')))
+                return s.dump(self.empty)
+            with self.subTest(fault=fault), patch.object(s, 'MODE', 'sag-fast'), \
+                    patch.object(s.shutil, 'which', return_value='sag'), patch.object(s.subprocess, 'run', cli), \
+                    patch('backend.runtime_agent.run_hermes', model):
+                result = s.dispatch('/agent', request)
+                self.assertEqual(sent, [])
+                if fault == 'source':
+                    self.assertIsNone(result)
+                    self.assertEqual(cli.search.call_count, 1)
+                else:
+                    self.assertEqual(cli.search.call_count, 2)
+                    self.assertTrue(result['sagCleanupUnconfirmed'])
+                    self.assertEqual((result['sagText'], result['items'], result['candidates']), ('',[],[]))
+                    self.assertNotIn('untrusted hint', str(result))
+                    self.assertNotIn('private diagnostic', str(result))
+                self.assertFalse(any(root.exists() for _, root, _ in cli.commands))
+                self.chat.assert_not_called()
+
     def test_sag_retry_reuses_one_projection_and_keeps_hits_untrusted(self):
         from backend import runtime_agent, tools
         s.cfg.update(SAG_JOURNAL='1', HERMES_TIMEOUT_SECONDS=20)
@@ -2621,6 +2709,7 @@ class WorkMemory(unittest.TestCase):
         self.assertEqual(run.call_args_list[4].args[0][-3:], ['--',alternate,str(root)])
         self.assertTrue(packets[0]['matched'])
         self.assertEqual(packets[1]['records'][0]['body'], hint)
+        self.assertFalse(result['audit'][0]['searchReceipt']['canRepair'])
         self.assertEqual(result['sagText'], hint)
         self.assertEqual(result['items'], [])
         self.assertEqual(result['delivery'], 'candidates')
@@ -3095,7 +3184,7 @@ class WorkMemory(unittest.TestCase):
             embed.assert_not_called()
             self.assertEqual(self.chat.call_count,1)
             self.assertNotIn(external,str(self.chat.call_args_list))
-            self.assertIn('SAG hints (local lookup only)',str(result['steps']))
+            self.assertIn('SAG hints (no hint embeddings)',str(result['steps']))
             self.assertNotIn(hint,str(result['steps']+result['audit']))
 
     def test_sag_abstention_surfaces_only_valid_reader_candidates(self):

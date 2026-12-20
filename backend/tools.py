@@ -38,10 +38,11 @@ NAMES = {v[0]: key for key, v in TOOLS.items()}
 SCOPE_FIELDS = {'rev','project','ids','start','end','validOn','knownAt'}
 ORIGINAL_LOOKUP = 'look_up_original'
 SAG_SEARCH = 'sag_search'
+SAG_REPAIR = 'sag_repair'
 
 
 CHECK_EVIDENCE = 'check_evidence'
-PHASES = {'entity_resolve':'bind', ORIGINAL_LOOKUP:'bind', CHECK_EVIDENCE:'challenge',
+PHASES = {'entity_resolve':'bind', ORIGINAL_LOOKUP:'bind', CHECK_EVIDENCE:'challenge', SAG_REPAIR:'repair',
           'open_record':'expand', 'revision_history':'temporal', 'state_compare':'temporal',
           'timeline_query':'temporal', 'decision_history':'temporal', 'evidence_verify':'challenge'}
 
@@ -76,6 +77,18 @@ def sag_search_schema():
                                 required=['query'], additionalProperties=False))
 
 
+def sag_repair_schema():
+    """Private to a shared hint turn. Availability depends on the first local response."""
+    return dict(sag_search_schema(), name=SAG_REPAIR,
+                description=('Only immediately after look_up reports searchReceipt.canRepair, '
+                             'try one different short synonym or translation of the question. '
+                             'Use the untrusted hint only for another local look_up.'))
+
+
+def _repair_key(text):
+    return ' '.join(text.casefold().split()).rstrip(' .?？。!！')
+
+
 def sag_search_query(args, original):
     if not isinstance(args, dict) or set(args) != {'query'}:
         raise ValueError('Expected one search phrase')
@@ -99,6 +112,8 @@ def packet(name,value,remaining):
     if name == SAG_SEARCH:
         return dict(contract='ws.hint.v1', status='hint', matched=value['matched'] is True, remaining=0)
     result=dict(contract='ws.read.v1',remaining=remaining,records=[])
+    if name == SAG_REPAIR:
+        return dict(result, hint=value['hint'], status='hint' if value['hint'] else 'empty')
     if isinstance(value,dict):
         result.update(value)
         found=bool(value.get('items',value.get('verified',value)))
@@ -227,11 +242,14 @@ class Reader:
         self.original_query = original_query if getattr(session,'external',None) else None
         self.original_used = False
         self.answer_turn = question is not None
+        self._repair_probe = None
         self._question = None
         self.remaining = wm.READ_LIMIT
         if self.answer_turn:
             session.answer_evidence = wm.AnswerEvidence(session,question)
-            if not session.external:
+            if session.external:
+                self._repair_question = _repair_key(question)
+            else:
                 # The 300-character lookup limit never authorizes a prefix of
                 # a longer question, even if only the terminator was dropped.
                 self._question = _question_key(question) if len(question)<=300 else ''
@@ -255,6 +273,44 @@ class Reader:
             session.sag_candidates = set()
             session.original_matches = set()
             session.external_turn_sources = set()
+
+    def _repair_available(self):
+        session = self.session
+        return (self.answer_turn and bool(session.external) and not session.used
+                and session.scope.full_project and session.scope.project is None
+                and not getattr(session, 'sag_retried', False)
+                and callable(getattr(session, 'sag_repair', None)))
+
+    def _search_receipt(self, call, rows, args):
+        from .intelligence import _evidence_lead, _valid_ranks
+        # Count only this lookup. A prior expansion or adjacent context is not a ranked hit.
+        ranked = [r for r in rows if not self.session.notes[r['id']].get('wiki')
+                  and r.get('ranks') and _valid_ranks(r['ranks'])]
+        slots = min(self.remaining, self.attempts)
+        local = 2 - sum(tool == 'memory.search' for tool, _ in self.seen)
+        can_repair = (call['tool'] == 'memory.search' and not rows and len(self.session.audit) == 1
+                      and slots >= 2 and self._repair_available())
+        if can_repair:
+            self._repair_probe = _repair_key(args['query'])
+        call['searchReceipt'] = dict(canRepair=can_repair, candidateOnly=True,
+                                     rankedOriginals=len(ranked), navigationOnly=sum(map(_evidence_lead, ranked)),
+                                     localRemaining=min(local, slots))
+
+    def _repair_sag(self, args, call):
+        # Even an intervening empty tool can have shown metadata. The audit includes
+        # this attempt, so a malformed or failed second call also closes the window.
+        if (self._repair_probe is None or len(self.session.audit) != 2
+                or not self.remaining or not self.attempts or not self._repair_available()):
+            call['denied'] = 'repair_unavailable'
+            raise ValueError('SAG repair unavailable')
+        query = sag_search_query(args, self._repair_question)
+        if (not query.isprintable() or not any(c.isalnum() for c in query)
+                or _repair_key(query) in (self._repair_question, self._repair_probe)):
+            raise ValueError('Expected a different search phrase')
+        self.session.sag_retried = True
+        hint = self.session.sag_repair(query)
+        call['valid'] = True
+        return dict(hint=hint)
 
     def _record_external_sources(self):
         """Gate every local journal original exposed during a shared SAG turn."""
@@ -370,6 +426,8 @@ class Reader:
             result = dict(status='unavailable',error='service_unavailable',records=[])
         else:
             result = packet(name, value, self.remaining)
+            if 'searchReceipt' in self._current_call:
+                result['searchReceipt'] = dict(self._current_call['searchReceipt'])
             caution = _lead_caution(result['records'])
             if caution:
                 result['caution'] = caution
@@ -394,6 +452,8 @@ class Reader:
             tool = 'memory.original' if name == ORIGINAL_LOOKUP else NAMES.get(name)
             if self.answer_turn and name == CHECK_EVIDENCE:
                 tool = 'evidence.check'
+            if self.answer_turn and name == SAG_REPAIR:
+                tool = 'sag.repair'
             call = dict(tool=tool or 'unknown',valid=False,sources=[])
             self.session.audit.append(call)
             self._current_call = call
@@ -405,6 +465,8 @@ class Reader:
                 self.remaining -= 1
                 if self.answer_turn:
                     self.attempts -= 1
+                    if tool == 'sag.repair':
+                        return self._repair_sag(args, call)
                     if tool != 'memory.original':
                         self._authorize(tool,args,call)
                 if self._question is None or tool in _DIRECT_READS or tool in ('memory.search','memory.original'):
@@ -485,6 +547,8 @@ class Reader:
         if isinstance(result,list):
             call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})
             if getattr(self.session,'external',None):
+                if self.answer_turn and tool in ('memory.search','memory.original'):
+                    self._search_receipt(call,result,args)
                 if tool == 'memory.search':
                     call['queryOrigin'] = 'external_hint'
                     call['candidateSources'] = list(call['sources'])

@@ -148,3 +148,34 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0
     assert not chosen['audit'][0]['issues'] and chosen['items'][0]['refs'][0]['id'] == 'n1'
     assert 'fixture_hint_only' not in str(calls) and 'DO_NOT_SEND' not in str(calls)
     print('indexed hint, single-reader verification and scoped confirmation passed', flush=True)
+
+    # A nonempty SAG result can still fail to locate a single original. The
+    # same Hermes reader may repair that miss and must then look up the new hint.
+    def alternative(args, cwd, **kwargs):
+        assert any('常见问题页' in doc for doc in cli.registered[Path(cwd)])
+        output = {question:'absentneedle', 'knowledge portal':'常见问题页'}[args[-2]]
+        return CompletedProcess(args, 0, output, '')
+
+    calls.clear()
+    readers.clear()
+    cli = IndexedCLI(alternative)
+    plan = [[('look_up', dict(query='absentneedle'))],
+            [('sag_repair', dict(query='knowledge portal'))], [('look_up', dict(query='常见问题页'))], [check]]
+    with patch.dict(cfg, SAG_JOURNAL='1'), patch.object(s, 'MODE', 'sag-fast'), \
+            patch.object(s, '_sag_command', return_value=['sag']), patch.object(s.subprocess, 'run', cli):
+        recovered = s.dispatch('/agent', dict(q=question, rev=1, use=True, sag=True, sagContext=True,
+                                              sagJournal=True, sagMode='sag-fast', sagIndex=True))
+    assert len(readers) == 1 and len(calls) == len(plan) + 2
+    assert [op for op, _, _ in cli.commands] == ['check','add','check','query','check','remove','check'] * 2
+    assert not cli.registered and not any(root.exists() for _, root, _ in cli.commands)
+    packets = [json.loads(m['content']) for m in calls[-2]['messages'] if m['role'] == 'tool']
+    assert packets[0]['searchReceipt']['canRepair'] and not packets[0]['records']
+    assert packets[1]['hint'] == '常见问题页' and packets[1]['records'] == []
+    assert not packets[2]['searchReceipt']['canRepair'] and packets[2]['records'][0]['id'] == 'n1'
+    assert packets[2]['records'][0]['ranks']['lexical'] == 1
+    assert [p['remaining'] for p in packets] == [5,4,3,2]
+    assert 'external' in packets[3]['issues'] and not calls[-1].get('tools')
+    assert not recovered['items'] and recovered['delivery'] == 'candidates'
+    assert [row['id'] for row in recovered['candidates']] == ['n1']
+    assert 'absentneedle' not in str(calls[-1]) and 'DO_NOT_SEND' not in str(calls)
+    print('empty local lookup, one SAG repair and candidate-only recovery passed', flush=True)
