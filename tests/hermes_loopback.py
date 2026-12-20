@@ -38,7 +38,8 @@ class Endpoint(BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-lookup=('look_up',dict(query='FAQ'))
+# Answer evidence needs a direct title hit on the complete original question.
+lookup=('look_up',dict(query='文章'))
 resolve=('entity_resolve',dict(query='FAQ'))
 open_rec=('open_record',dict(id='n2'))
 check=('check_evidence',dict(id='n1'))
@@ -63,9 +64,9 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0
     s.update(dict(rev=0,rows=[entry(1),{**entry(2),'p':'Outside','body':'DO_NOT_SEND'}]))
     scenarios = [
         ('early', [[lookup], [check]], 2),
-        ('parallel-first', [[lookup, resolve], [open_rec]], 3),
+        ('parallel-first', [[lookup, resolve], [open_rec]], 2),
         ('four-reads', [[lookup], [resolve], [timeline], [check]], 4),
-        ('duplicate', [[lookup], [('look_up', dict(query='  faq  '))], [check]], 2),
+        ('duplicate', [[lookup], [('look_up', dict(query='  文章  '))], [check]], 2),
         ('parallel-over', [[lookup], [check], [resolve], [timeline], [expand], [tasks, revision]], 6),
     ]
     for name, plan, expected in scenarios:
@@ -88,6 +89,14 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0
             assert not final.get('tools')
             assert result['audit'][-1].get('denied') == 'read_limit'
             assert any('read_limit' in body for body in bodies)
+        elif name == 'parallel-first':
+            # Denying an unseen ID consumes a read slot without exposing an original.
+            assert len(result['audit']) == 3
+            denied = result['audit'][-1]
+            assert denied['tool'] == 'evidence.get' and denied['denied'] == 'unseen' and not denied['sources']
+            assert 'n2' not in {row['id'] for row in result['records']}
+            assert all('n2' not in body for body in bodies)
+            assert final.get('tools') and readers[0].remaining == 3
         elif name == 'duplicate':
             assert any('duplicate_read' in body for body in bodies)
             assert readers[0].remaining == 4
@@ -109,7 +118,8 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0
         return CompletedProcess(args, 0, 'fixture_hint_only FAQ', '')
 
     cli = IndexedCLI(search)
-    plan = [[lookup], [resolve], [check], [timeline], [expand]]
+    hint_lookup = ('look_up', dict(query='FAQ'))
+    plan = [[hint_lookup], [resolve], [check], [timeline], [expand]]
     calls.clear()
     readers.clear()
     with patch.dict(cfg, SAG_JOURNAL='1'), patch.object(s, 'MODE', 'sag-fast'), \
