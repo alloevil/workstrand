@@ -1341,6 +1341,170 @@ class WorkMemory(unittest.TestCase):
             s.update(dict(rev=0, rows=rows+[dict(self.b, body='Lantern dispatch')]))
         return rows
 
+    def test_answer_types_recover_ranked_originals_beyond_topic_words(self):
+        from backend import intelligence, tools, work_memory as wm
+        from tests.test_core import stamp
+        cases = [
+            ('交接最迟多久办完？', 'Submit the handover within seventy-two hours.'),
+            ('How long does a tour last?', '参观全程约九十分钟。'),
+            ('How many seats may a guest reserve?', '每位来宾可以预订三张票。'),
+            ('轮值多久一次？', 'The roster rotates twice weekly.'),
+        ]
+        rows = [dict(self.a, id='bg%d'%i, title='', body=term+' notice')
+                for i,term in enumerate(['lobby']*6+['desk']*6)]
+        for i,(_,body) in enumerate(cases):
+            rows.extend([dict(self.a, id='live%d'%i, title='', body=body),
+                         dict(self.b, id='other%d'%i, title='', body=body)])
+        with patch.object(s.mem, 'now', return_value=stamp(6)):
+            s.update(dict(rev=0, rows=rows))
+        for view in ({}, dict(validOn='2025-04-02', knownAt=stamp(6))):
+            for i,(question,_) in enumerate(cases):
+                with self.subTest(view=view, question=question):
+                    session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥', **view)), 1)
+                    reader = tools.Reader(session, question=question)
+                    first = reader.respond('look_up', dict(query='lobby'))
+                    self.assertTrue(first['searchReceipt']['canExplore'])
+                    page = reader.respond('look_up_more', dict(query='desk'))
+                    records = page['records']
+                    key = 'live%d'%i
+                    self.assertIn(key, [r['id'] for r in records[:3]])
+                    self.assertEqual(len(records), 6)
+                    self.assertTrue(all(r['p']=='星桥' for r in records))
+                    self.assertIn(key, session.query_candidates)
+                    self.assertFalse(session.query_confirmed)
+                    row = next(r for r in records if r['id']==key)
+                    self.assertEqual(set(row['ranks']), {'answerType'})
+                    self.assertTrue(intelligence._valid_ranks(row['ranks']))
+                    self.assertTrue(intelligence._evidence_lead(row))
+                    self.assertIn('answer type', page['caution'])
+                    self.assertEqual(reader.respond('check_evidence', dict(id=key))['status'], 'ok')
+                    self.assertEqual(page['remaining'], 4)
+
+    def test_answer_type_order_prefers_subject_terms_over_function_words(self):
+        from backend import tools, work_memory as wm
+        rows = [dict(self.a, id='bg%d'%i, title='', body='Port notice') for i in range(6)]
+        texts = ['Reserve three seats.', 'A clerk can hold two folders.',
+                 'A visitor can rent two kayaks.', 'A child can bring two bags.']
+        rows.extend(dict(self.a, id='item%d'%i, title='', body=t) for i,t in enumerate(texts))
+        s.update(dict(rev=0, rows=rows))
+        session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥')), 1)
+        reader = tools.Reader(session, question='How many seats can a guest reserve?')
+        reader.respond('look_up', dict(query='Port'))
+        page = reader.respond('look_up_more', dict(query='allocation'))
+        self.assertEqual(page['records'][0]['id'], 'item0')
+        self.assertEqual(len(page['records']), 3)
+        self.assertFalse(session.query_confirmed)
+
+    def test_answer_type_never_demotes_matching_original_behind_a_weaker_lead(self):
+        from backend import tools, work_memory as wm
+        rows = [dict(self.a, id='bg%d'%i, title='', body='Orientation notice') for i in range(6)]
+        for i,text in enumerate(('Seminar lasts 90 minutes.', 'Seminar reminder.',
+                                 'Seminar sign-up.', 'An unrelated tour takes two hours.')):
+            rows.append(dict(self.a, id='it%d'%i, title='', body=text))
+        s.update(dict(rev=0, rows=rows))
+        session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥')), 1)
+        reader = tools.Reader(session, question='How long is orientation?')
+        reader.respond('look_up', dict(query='orientation'))
+        page = reader.respond('look_up_more', dict(query='seminar'))
+        target = next(r for r in page['records'] if r['id']=='it0')
+        self.assertLessEqual(page['records'].index(target)+1, target['ranks']['lexical'])
+        self.assertTrue(any('answerType' in r['ranks'] for r in page['records']))
+
+    def test_answer_type_shapes_separate_clocks_counts_and_rates(self):
+        from backend import answer_types as shapes
+        for q, text, score in [
+            ('When is registration due?', 'Please apply by February 10.', 2),
+            ('何时开启？', '启动时间定在上午9点。', 1),
+            ('哪天结束？', '最长为十天。', 1),
+            ('最迟多久？', 'Finish within two working days.', 2),
+            ('How soon?', '需要四小时。', 1),
+            ('How frequently?', '每隔两个月一次。', 2),
+            ('每年几次？', 'Every other month.', 2),
+            ('How many people?', '每周三次', 0),
+            ('最多几张？', '每次五张。', 2),
+            ('How many?', 'Employee ID 612. Version 3.4.5.', 0),
+            ('How many?', '2025-11-20', 0),
+            ('How many?', 'Rejected draft: twenty entries.', 0),
+            ('How long?', 'Twice a week.', 0),
+            ('How often?', '每周三次。', 2),
+            ('多久确认一次？', '每两周一次。', 2),
+            ('How long does it take when a train is late?', '两分钟。', 2),
+            ('最晚何时提交？', '周五前提交。', 2),
+            ('How many?', 'May 2025.', 0),
+            ('How many?', '1.5% per year.', 0),
+            ('How many?', '无相关记录', 0),
+            ('How long?', '无相关记录', 0),
+            ('When?', '前台报到', 0),
+            ('When?', '后天', 1),
+            ('How often?', 'Every other Tuesday.', 2),
+            ('多久一次？', '每逢周日开放。', 2),
+            ('How long?', 'Six consecutive weeks.', 2),
+            ('需要多久？', 'Two whole months.', 2),
+            ('How many?', '教务处安排四堂公开课。', 2),
+            ('How many?', '每组十双。', 2),
+            ('Who approved it?', 'Three days.', 0),
+        ]:
+            with self.subTest(q=q, text=text):
+                self.assertEqual(shapes.score(shapes.intent(q), text), score)
+
+    def test_answer_type_candidates_remain_unbound_even_verbatim(self):
+        from backend import runtime_agent
+        rows = [dict(self.a, id='bg%d'%i, title='', body='Platform notice') for i in range(6)]
+        note = dict(self.a, id='window', title='', body='登船手续需提前两小时办理。')
+        s.update(dict(rev=0, rows=rows+[note]))
+        def answer(server, instruction, payload, schemas, invoke):
+            r = invoke.__self__
+            r.respond('look_up', dict(query='platform'))
+            packet = r.respond('look_up_more', dict(query='boarding'))
+            row, = packet['records']
+            self.assertNotIn('citation', row)
+            for name in ('open_record', 'check_evidence'):
+                more = r.respond(name, dict(id=row['id']))
+                self.assertNotIn('citation', more['records'][0])
+                self.assertIn('answerType', more['records'][0]['ranks'])
+                self.assertIn('answer type', more['caution'])
+            return s.dump(dict(items=[dict(text=row['body'], refs=[dict(id=row['id'],quote=row['body'])])]))
+        self.chat.side_effect = [s.dump(self.supported), TimeoutError()]
+        with patch.object(runtime_agent, 'run_hermes', answer):
+            for timeout in (False, True):
+                result = s.dispatch('/agent', dict(self.ask, q='How long before boarding?'))
+                self.assertEqual(result['items'], [])
+                self.assertEqual(result['fallback'], timeout)
+                card = next(c for c in result['candidates'] if c['id']=='window')
+                self.assertNotIn('candidateSelection', card)
+                self.assertIn('query_provenance', card['issues'])
+
+    def test_answer_type_scope_filters_and_protected_pages(self):
+        from backend import tools, work_memory as wm
+        rows = [dict(self.a, id='bg%d'%i, title='', body='Foyer sign') for i in range(6)]
+        rows += [dict(self.a, id='other%d'%i, title='', body='Counter holds 15 tickets') for i in range(6)]
+        rows += [dict(self.a, id='value', title='', body='运输历时九小时。'),
+                 dict(self.a, id='clipped', title='', body='x'*1600+' 115 hours.'),
+                 dict(self.b, title='', body='Nearly 40 hours.')]
+        s.update(dict(rev=0, rows=rows))
+        def page(phrase, project='星桥', question='How long?', external=False):
+            session = wm.EvidenceSession(s, wm.Scope.parse(dict(project=project)), 1)
+            if external:
+                session.external = dict(id='external:sag')
+            reader = tools.Reader(session, question=question)
+            reader.respond('look_up', dict(query='foyer'))
+            return reader.respond('look_up_more', dict(query=phrase))['records']
+        self.assertEqual([r['id'] for r in page('admission')], ['value'])
+        full = page('counter', question='How many tickets?')
+        self.assertEqual(len(full), 6)
+        self.assertTrue(all(r['id'].startswith('other') for r in full))
+        self.assertFalse(page('admission', project=None))
+        self.assertFalse(page('admission', external=True))
+        self.assertFalse(page('how many admissions', question='Who manages the site?'))
+        with patch.object(s, 'opt', {'LOCAL_TERMS':'off'}.get):
+            self.assertFalse(page('admission'))
+        session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥')), 1)
+        session.notes['value']['wiki'] = True
+        self.assertFalse(session.lookup_more('admission', set(), question='How long?')[0])
+        session.notes['value'].pop('wiki')
+        session.visible['value']['body'] += ' [excluded]'
+        self.assertFalse(session.lookup_more('admission', set(), question='How long?')[0])
+
     def test_answer_more_discovers_unseen_originals_without_authorizing_them(self):
         from backend import tools, work_memory as wm
         from tests.test_core import stamp

@@ -136,6 +136,8 @@ def packet(name,value,remaining):
     labels={'owner':'负责人','phase':'阶段','decision':'决定','task':'任务','risk':'风险'}
     evidence=[]
     for row in result['records']:
+        if isinstance(row.get('ranks'), dict) and 'answerType' in row['ranks']:
+            continue
         for fact in row.get('effectiveFacts',[]):
             key=labels.get(fact['predicate'],fact['predicate'])
             ref=row.get('citation') or dict(id=row['id'],quote=fact['quote'])
@@ -150,10 +152,12 @@ def packet(name,value,remaining):
 
 def _lead_caution(records):
     from .intelligence import _evidence_lead, _valid_ranks
-    indirect = glossary = secondary = False
+    indirect = glossary = secondary = typed = False
     for row in records:
         ranks = row.get('ranks', {})
-        if _valid_ranks(ranks) and wm.navigation_only(row):
+        if _valid_ranks(ranks) and 'answerType' in ranks:
+            typed = True
+        elif _valid_ranks(ranks) and wm.navigation_only(row):
             glossary = True
         elif _evidence_lead(row):
             indirect = True
@@ -167,6 +171,9 @@ def _lead_caution(records):
     if warnings:
         warnings.append('Quote the complete original body (title if empty) verbatim '
                         'as both text and evidence. Never infer an outcome.')
+    if typed:
+        warnings.append('An answer type match only suggests a possible value. Check the subject and '
+                        'competing originals. Never cite answerType records, even verbatim.')
     if secondary:
         warnings.append('On a mixed hit, the related rank is secondary. Check the direct evidence.')
     return ' '.join(warnings)
@@ -572,7 +579,11 @@ class Reader:
             result, self._lookup_step = self.session.lookup_with_step(
                 self.original_query, True, 6)
         elif call.get('explore'):
-            result, self._lookup_step = self.session.lookup_more(args['query'].strip(), self._first_batch)
+            # A rewrite can suggest search words, never the kind of answer to look for.
+            restricted = any(marker in self._lookup_step for marker in (wm.QUALIFIED, wm.FILTERED_GLOSSARY))
+            question = None if restricted else self._question
+            result, self._lookup_step = self.session.lookup_more(
+                args['query'].strip(), self._first_batch, question=question)
             self.session.explored_sources = [row['id'] for row in result]
         else:
             result = self.run(tool, args)

@@ -1,12 +1,13 @@
 """Scoped evidence, journal projections and draft validation for Hermes."""
 from dataclasses import dataclass
 from datetime import date, datetime
+from heapq import nlargest
 import json
 import re
 import threading
 from typing import FrozenSet, Optional
 
-from . import alias_search, memory_engine as mem, facts, lexicon, terminology
+from . import alias_search, answer_types, memory_engine as mem, facts, lexicon, terminology
 from .task_judgment import response
 
 
@@ -700,6 +701,11 @@ class EvidenceSession:
                 # to a prior unranked open without shortening its original text.
                 if 'aliasBasis' in match:
                     short['aliasBasis'] = match['aliasBasis']
+                # A check, expansion or metadata tool cannot turn a unit hint into a citation.
+                if previous and 'answerType' in previous.get('ranks', {}):
+                    short['ranks'] = previous['ranks']
+                if 'answerType' in short.get('ranks', {}):
+                    short.pop('citation', None)
                 if previous and 'ranks' in previous and 'ranks' not in short and (expanded or navigation_only(previous)):
                     short['ranks'] = previous['ranks']
                     if 'aliasBasis' in previous:
@@ -736,13 +742,63 @@ class EvidenceSession:
         rows, methods = self.search(query[:300], semantic, limit)
         return self._offer(rows, ' + '.join(methods))
 
-    def lookup_more(self, query, first_batch):
+    def _with_answer_types(self, question, page, first_batch):
+        """Diversify a follow-up without changing who can see or confirm an original."""
+        if not question or not self.scope.project or self.external:
+            return page
+        if str(getattr(self.server, 'opt', {}.get)('LOCAL_TERMS')).casefold() in ('0', 'false', 'off'):
+            return page
+        kind = answer_types.intent(question)
+        if not kind:
+            return page
+
+        def strength(row):
+            if self.notes[row['id']].get('wiki') or row['day'] > self.when:
+                return 0
+            shown = excerpt(row)
+            text = shown['title'] + '\n' + shown['body']
+            if shown.get('truncated') or '[excluded]' in text:
+                return 0
+            return answer_types.score(kind, text)
+
+        # Retain the best ordinary result and all value-bearing hits in order.
+        # A unit alone is not evidence about the subject of the question.
+        reserved = {r['id'] for i,r in enumerate(page) if i == 0 or strength(r)}
+        limit = min(3, 6 - len(reserved))
+        if not limit:
+            return page
+        skip = first_batch | set(self.used) | {r['id'] for r in page}
+        terms = set(mem.query_tokens(question)) - set(mem.tokens(self.scope.project)) - answer_types.FUNCTION_WORDS
+
+        def matches():
+            for key, row in self.visible.items():
+                if key in skip:
+                    continue
+                weight = strength(row)
+                if weight:
+                    common = len(terms.intersection(mem.visible_tokens(dict(row, p=''))))
+                    yield weight, common, row['day'], key
+
+        leads = [dict(self.visible[item[-1]], ranks={'answerType': pos})
+                 for pos, item in enumerate(nlargest(limit, matches()), 1)]
+        if not leads:
+            return page
+        priority = [r for r in page if r['id'] in reserved]
+        other = [r for r in page if r['id'] not in reserved]
+        return (priority + leads + other)[:6]
+
+    def lookup_more(self, query, first_batch, *, question=None):
         # Rank the intact snapshot before excluding earlier hits. Filtering
         # the pool first could change alias qualification or seed weaker leads.
         # A larger window must not create new glossary fill slots.
         rows, methods = self.search(query, False, 12, supplement=False)
         unseen = [r for r in rows if r['id'] not in first_batch and not self.notes[r['id']].get('wiki')]
-        return self._offer(unseen[:6], ' + '.join(methods))
+        page = unseen[:6]
+        if QUALIFIED not in methods and FILTERED_GLOSSARY not in methods:
+            page = self._with_answer_types(question, page, first_batch)
+            if any('answerType' in row['ranks'] for row in page):
+                methods.append('Answer type candidates')
+        return self._offer(page, ' + '.join(methods))
 
     def open(self, key):
         # An untrusted external excerpt can contain or invent journal IDs. It may

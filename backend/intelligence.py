@@ -488,7 +488,7 @@ def coverage(question, parts, decisions):
 
 
 _RANK_CHANNELS = frozenset({'lexical', 'vector', 'terminology', 'related', 'relation',
-                            'entity', 'alias', 'aliasLead', 'glossary'})
+                            'entity', 'alias', 'aliasLead', 'glossary', 'answerType'})
 
 
 def _valid_ranks(ranks):
@@ -502,7 +502,8 @@ def _evidence_lead(row):
     ranks = row.get('ranks', {})
     if not _valid_ranks(ranks):
         return True
-    return work_memory.navigation_only(row) or (bool(ranks) and set(ranks) <= {'related', 'relation', 'entity'})
+    return ('answerType' in ranks or work_memory.navigation_only(row)
+            or (bool(ranks) and set(ranks) <= {'related', 'relation', 'entity'}))
 
 
 def bound_proofs(result, records, candidate_sources, rejections=None):
@@ -551,6 +552,9 @@ def adjudicate(s, result, records, rejections, scope, *, question=None, candidat
     leads = {r['id']: None if r.get('truncated') else (r['body'].strip() or r['title'].strip())
              for r in records if _evidence_lead(r)}
     candidate_sources = set(candidate_sources or ())
+    # A number and unit are never independent subject evidence, even in standalone review.
+    candidate_sources.update(r['id'] for r in records if _valid_ranks(r.get('ranks'))
+                             and 'answerType' in r['ranks'])
     for index,item in enumerate(items):
         interpreted = any(ref['id'] in leads and
                           not (item['text'].strip() == ref['quote'].strip() == leads[ref['id']])
@@ -1240,7 +1244,9 @@ If the first batch lacks the requested subject, status, date or condition and se
 is true, consider look_up_more instead of another look_up. Keep the original project and subject,
 shorten or translate the core terms, and preserve qualifiers and negation. Reserve a call for
 check_evidence to examine competing records. New discoveries are candidates only, even with the
-original query. If the original evidence is insufficient, abstain.
+original query. An answerType rank matches only the expected form of the answer, not the subject.
+Use check_evidence on plausible answerType matches to inspect competing records. Never cite them or convert
+values from them. If the original evidence is insufficient, abstain.
 In a small scoped project, look_up, tasks and timeline_query can include contextRecords.
 Treat contextRecords, reformulations, entity, relation and Wiki discoveries, and additional records
 from check_evidence as navigation only. To cite them, use look_up with the full original question
