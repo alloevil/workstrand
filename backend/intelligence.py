@@ -1112,6 +1112,11 @@ def agent(s, d):
     failure = ''
     delivery = 'sources'
     if use_model and (session.rows or session.external):
+        def seed_fallback():
+            # An unsuccessful guessed ID must not be returned by a recent-record fallback.
+            if not any(call['tool']=='evidence.get' and call.get('denied')=='unseen' for call in session.audit):
+                session.seed(query,role,False)
+
         instruction = prompt(role, lang, interactive=True) + claims.RULES + """
 journalFields 的 activity 表示记录的工作，waiting 表示外部等待，不能当作我的待办。
 effectiveFacts 是本次快照内生效的事实。若状态为 Disputed，需分别列出冲突依据，不能自行选择一方。
@@ -1170,7 +1175,7 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
             if not result['items']:
                 read = bool(session.sources and any(a.get('valid') for a in session.audit))
                 if not session.sources:
-                    session.seed(query,role,False)
+                    seed_fallback()
                 if candidates:
                     failure = ''
                     delivery = 'candidates'
@@ -1201,7 +1206,7 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
             if not result['items'] and candidates:
                 delivery = 'candidates'
             elif not result['items']:
-                session.seed(query, role, False)
+                seed_fallback()
     if session.external or 'candidateSelection' in d or (candidates and not scope.historical):
         # Token creation or review may straddle a save or project midnight.
         try:

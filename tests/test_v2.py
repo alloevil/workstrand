@@ -254,6 +254,8 @@ class CoreV2(unittest.TestCase):
         seen=[]
         def respond(server,instruction,payload,schemas,invoke):
             seen.append(instruction)
+            # The answer reader must see n before expansion.
+            invoke('look_up',dict(query=payload['question']))
             row=invoke('open_record',dict(id='n'))[0]
             return fixtures.json.dumps(dict(items=[dict(text='测试',refs=[dict(row['citation'],quote='伪造')])]))
         with patch.object(fixtures.runtime_agent,'run_hermes',side_effect=respond):

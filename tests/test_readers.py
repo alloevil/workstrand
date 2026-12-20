@@ -153,10 +153,15 @@ def run():
             assert result['items'][0]['refs'][0]['id']=='n1'
             assert len(fake.calls)==4 and fake.calls[2].get('tools')
             assert 'private hidden facts' not in str(fake.calls)
-            assert sum(step['valid'] for step in result['audit'])==3
-            assert 'read_limit' not in str([m for m in fake.calls[2]['messages'] if m['role']=='tool'])
+            # The extra batch includes one out-of-scope, never offered ID.
+            # Parallel workers may deliver the two calls in either order.
+            assert len(result['audit'])==3 and sum(step['valid'] for step in result['audit'])==2
+            denied, = [step for step in result['audit'] if not step['valid']]
+            assert denied['tool']=='evidence.get' and denied['denied']=='unseen'
+            replies=[m['content'] for m in fake.calls[2]['messages'] if m['role']=='tool']
+            assert 'read_limit' not in str(replies) and '"n2"' not in str(replies)
             assert 'n2' not in {row['id'] for row in result['records']}
-            print(mode,'three reads allowed, scoped originals preserved')
+            print(mode,'three calls, unseen expansion denied, scoped originals preserved')
         endpoint.shutdown()
 
 if __name__ == '__main__':

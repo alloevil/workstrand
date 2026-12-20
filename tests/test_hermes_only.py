@@ -56,7 +56,9 @@ class HermesOnly(unittest.TestCase):
         question=dict(self.question,validOn='2025-02-01',knownAt='2099-01-01T00:00:00Z')
         def read(server,instruction,payload,schemas,invoke):
             self.assertFalse(payload['records'])
-            self.assertEqual(invoke('open_record',dict(id='b')),[])
+            # Answer-turn open can only expand originals already seen.
+            with self.assertRaises(ValueError):
+                invoke('open_record',dict(id='b'))
             rows=invoke('look_up',dict(query='计划'))
             self.assertEqual(rows[0]['citation'],dict(id='a',line=1))
             return json.dumps(dict(items=[dict(text='待定',refs=[rows[0]['citation']])]))
@@ -73,6 +75,7 @@ class HermesOnly(unittest.TestCase):
     def test_explain_rejection_without_logging_answers(self):
         def attempt(raw,vote='{}'):
             def read(server,instruction,payload,schemas,invoke):
+                invoke('look_up',dict(query=payload['question']))
                 invoke('open_record',dict(id='a'))
                 return raw
             with patch.object(runtime,'run_hermes',side_effect=read),patch.object(s,'chat',return_value=vote):

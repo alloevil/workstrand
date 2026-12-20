@@ -23,7 +23,9 @@ class Delivery(unittest.TestCase):
                     invoke('open_record',dict(id=key))
             return json.dumps(dict(items=items,**fields))
         with patch.object(runtime_agent,'run_hermes',answer),patch.object(s,'chat',side_effect=reply):
-            return s.dispatch('/agent',dict(self.question,rev=2,q='我做什么，为什么？'))
+            # Answer-turn expansion requires prior selection. Keep abstentions unread.
+            selection = dict(ids=['a','c']) if read else {}
+            return s.dispatch('/agent',dict(self.question,rev=2,q='我做什么，为什么？',**selection))
 
     def test_mixed_review_failure(self):
         for failure in (TimeoutError(),lambda *_:'{"verdicts":[]}'):

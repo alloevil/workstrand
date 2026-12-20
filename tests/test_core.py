@@ -189,7 +189,9 @@ class Core(unittest.TestCase):
         def reader(server, instruction, payload, tools, invoke):
             self.assertEqual(payload['records'], [])
             self.assertIn('open_record', [t['name'] for t in tools])
-            self.assertEqual(invoke('open_record',dict(id='other')), [])
+            # Answer-turn open can only expand originals already seen.
+            with self.assertRaises(ValueError):
+                invoke('open_record',dict(id='other'))
             row, = invoke('look_up', dict(query='林工'))
             self.assertNotIn('试用', str(row))
             self.assertEqual(invoke('look_up',dict(query='third')),[])

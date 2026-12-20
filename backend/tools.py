@@ -272,6 +272,20 @@ class Reader:
         self.session.query_candidates.update(ids)
         call['candidateSources'] = sorted(set(call.get('candidateSources',())) | set(ids))
 
+    def _navigation_sources(self, value):
+        """Count visible journal references in returned metadata, without opening them."""
+        def references(item, field=''):
+            if isinstance(item, dict):
+                for name,child in item.items():
+                    yield from references(child,name)
+            elif isinstance(item,list):
+                for child in item:
+                    yield from references(child,field)
+            elif field in ('id','note','source','sources') and isinstance(item,str):
+                yield item
+        return {k for k in references(value) if k in self.session.visible
+                and k not in self._preloaded_sources and not self.session.notes[k].get('wiki')}
+
     def _direct_hit(self, row):
         from .intelligence import _evidence_lead
         ranks = row.get('ranks')
@@ -293,6 +307,8 @@ class Reader:
         call['queryOrigin'] = 'original' if original else 'repair'
         candidates, confirmed = set(), set()
         for row in rows:
+            # A definition is a navigation pointer, never a direct hit by association.
+            candidates.update(self._navigation_sources(row.get('aliasBasis')))
             key = row['id']
             if key in self._preloaded_sources or self.session.notes[key].get('wiki'):
                 continue
@@ -398,6 +414,7 @@ class Reader:
                 before = set(self.session.used)
                 result = self._read(name,tool,args,call)
                 new = {k for k in self.session.used if k not in before and not self.session.notes[k].get('wiki')}
+                new.update(self._navigation_sources(result) - before)
                 self._record_candidates(call,new)
                 return result
             finally:
@@ -418,7 +435,8 @@ class Reader:
         else:
             value = argument(tool,args)
         key = value['id'] if tool=='evidence.verify' else value
-        if (tool=='evidence.check' or (self.session.external and tool in ('revision.history','evidence.verify'))):
+        if (tool=='evidence.check' or (tool=='evidence.get' and not self.session.external)
+                or (self.session.external and tool in ('revision.history','evidence.verify'))):
             if key not in self.session.used or self.session.notes[key].get('wiki'):
                 call['denied'] = 'unseen'
                 raise ValueError('Expected a visible original')

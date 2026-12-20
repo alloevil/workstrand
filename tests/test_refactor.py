@@ -227,6 +227,8 @@ class Refactor(unittest.TestCase):
         self.config.update(MODEL_URL='https://invalid/chat/completions',MODEL_NAME='test')
         def query(raw,verdict='{}'):
             def answer(server,instruction,payload,schemas,invoke):
+                # Expand only an original returned by a prior answer-turn read.
+                invoke('look_up',dict(query=payload['question']))
                 invoke('open_record',dict(id='n'))
                 return raw
             with patch.object(runtime_agent,'run_hermes',answer),patch.object(s,'chat',return_value=verdict):
@@ -354,6 +356,7 @@ class Refactor(unittest.TestCase):
     def test_agent_reports_rejection_categories_without_logging_responses(self):
         self.config.update(AGENT_RUNTIME='hermes',MODEL_NAME='test',MODEL_URL='http://invalid/chat/completions')
         def reader(server,instruction,payload,schemas,invoke):
+            invoke('look_up',dict(query=payload['question']))
             invoke('open_record',dict(id='n'))
             return json.dumps(dict(items=[
                 dict(text='无效',refs=[dict(id='out',quote='PRIVATE')]),
