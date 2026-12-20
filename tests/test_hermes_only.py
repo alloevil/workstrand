@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import server as s
 from backend import work_memory as wm, runtime_agent as runtime
+from tests.test_readers import ReaderTransport
 
 
 class HermesOnly(unittest.TestCase):

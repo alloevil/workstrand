@@ -6,7 +6,7 @@ from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
 from unittest.mock import patch
 import server as s
 from tests.test_upgrade import entry
-from backend import runtime_agent, intelligence as intel, memory_engine as mem
+from backend import runtime_agent, memory_engine as mem
 calls=[]
 class Endpoint(BaseHTTPRequestHandler):
     def log_message(self,*a):pass
@@ -41,12 +41,17 @@ class Endpoint(BaseHTTPRequestHandler):
 lookup=('look_up',dict(query='FAQ'))
 resolve=('entity_resolve',dict(query='FAQ'))
 open_rec=('open_record',dict(id='n2'))
+check=('check_evidence',dict(id='n1'))
+timeline=('timeline_query',{})
+revision=('revision_history',dict(id='n1'))
+tasks=('tasks',{})
+expand=('open_record',dict(id='n1'))
 orig=runtime_agent.run_hermes
-def detect(*args):
-    try:return orig(*args)
-    except Exception as err:
-        print('Failed',type(err).__name__,str(err)[:100],flush=True)
-        raise
+readers=[]
+def detect(*args,**kwargs):
+    if args[3]:
+        readers.append(args[4].__self__)
+    return orig(*args,**kwargs)
 with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0),Endpoint) as http,ExitStack() as stack:
     threading.Thread(target=http.serve_forever,daemon=True).start()
     stack.callback(http.shutdown)
@@ -56,14 +61,36 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0
     stack.enter_context(patch.object(runtime_agent,'run_hermes',detect))
     s.setup()
     s.update(dict(rev=0,rows=[entry(1),{**entry(2),'p':'Outside','body':'DO_NOT_SEND'}]))
-    for name,plan in [('two-turn',[[lookup],[resolve]]),('parallel-over',[[lookup],[resolve,open_rec]]),('parallel-first',[[lookup,resolve],[open_rec]])]:
+    scenarios = [
+        ('early', [[lookup], [check]], 2),
+        ('parallel-first', [[lookup, resolve], [open_rec]], 3),
+        ('four-reads', [[lookup], [resolve], [timeline], [check]], 4),
+        ('duplicate', [[lookup], [('look_up', dict(query='  faq  '))], [check]], 2),
+        ('parallel-over', [[lookup], [check], [resolve], [timeline], [expand], [tasks, revision]], 6),
+    ]
+    for name, plan, expected in scenarios:
         calls.clear()
-        result=s.dispatch('/agent',dict(project='FAQ',q='文章',use=True))
+        readers.clear()
+        result = s.dispatch('/agent', dict(project='FAQ', q='文章', use=True))
         assert 'DO_NOT_SEND' not in str(calls)
-        bodies=[m['content'] for request in calls for m in request['messages'] if m['role']=='tool']
-        assert any('常见问题页' in body for body in bodies), 'Provider did not receive literal Chinese: '+str(bodies)[:460]
-        print(name,len(calls),result['runtime'],result.get('failureStage'),result.get('audit'),result.get('rejections'),flush=True)
-        assert result['runtime']=='Hermes Agent' and len(calls)>=3 and result['items'],name
-        assert all(a['valid'] or a.get('denied')=='read_limit' for a in result['audit'])
-        assert sum(a['valid'] for a in result['audit'])==2
-        print(name,'requests',len(calls),'schema count',[len(c.get('tools',[])) for c in calls],'runtime',result['runtime'],'items',len(result['items']),'audit',result['audit'],flush=True)
+        assert len(readers) == 1 and readers[0].answer_turn, name
+        assert result['runtime'] == 'Hermes Agent' and not result['fallback'] and result['items'], name
+        assert result['items'][0]['refs'][0]['id'] == 'n1'
+        assert len(calls) == len(plan) + 2, (name, len(calls))
+        # The last two requests are the final generation and isolated no-tool review.
+        final, review = calls[-2:]
+        assert not review.get('tools')
+        assert all(request.get('tools') for request in calls[:len(plan)])
+        bodies = [m['content'] for m in final['messages'] if m['role'] == 'tool']
+        assert any('常见问题页' in body for body in bodies), name
+        assert sum(a['valid'] for a in result['audit']) == expected, (name, result['audit'])
+        if name == 'parallel-over':
+            assert not final.get('tools')
+            assert result['audit'][-1].get('denied') == 'read_limit'
+            assert any('read_limit' in body for body in bodies)
+        elif name == 'duplicate':
+            assert any('duplicate_read' in body for body in bodies)
+            assert readers[0].remaining == 4
+        else:
+            assert final.get('tools') and readers[0].remaining == 6 - expected
+        print(name, 'reads', expected, 'requests', len(calls), flush=True)

@@ -2,6 +2,7 @@
 from dataclasses import replace
 from datetime import date
 import threading
+import time
 
 from . import facts, work_memory as wm, memory_engine as mem
 
@@ -37,6 +38,24 @@ NAMES = {v[0]: key for key, v in TOOLS.items()}
 SCOPE_FIELDS = {'rev','project','ids','start','end','validOn','knownAt'}
 ORIGINAL_LOOKUP = 'look_up_original'
 SAG_SEARCH = 'sag_search'
+
+
+CHECK_EVIDENCE = 'check_evidence'
+PHASES = {'entity_resolve':'bind', ORIGINAL_LOOKUP:'bind', CHECK_EVIDENCE:'challenge',
+          'open_record':'expand', 'revision_history':'temporal', 'state_compare':'temporal',
+          'timeline_query':'temporal', 'decision_history':'temporal', 'evidence_verify':'challenge'}
+
+
+class DuplicateRead(ValueError):
+    """The same scoped read has already run in this answer turn."""
+
+
+def check_evidence_schema():
+    return dict(name=CHECK_EVIDENCE,
+                description=('Check an already read journal ID against the original question, competing '
+                             'objects and disputed facts. Read issues and omitted. Expand clipped originals '
+                             'with open_record. Do not choose a winner among conflicting records.'),
+                parameters=dict(type='object',properties=dict(id=TEXT),required=['id'],additionalProperties=False))
 
 
 def sag_search_schema():
@@ -167,12 +186,18 @@ def proposal(s, tool, args):
 
 class Reader:
     """The caller binds the scope. Model arguments can only narrow it."""
-    def __init__(self, session, semantic=False, *, original_query=None):
+    def __init__(self, session, semantic=False, *, original_query=None, question=None):
         self.session = session
         self.semantic = semantic
         self.original_query = original_query if getattr(session,'external',None) else None
         self.original_used = False
+        self.answer_turn = question is not None
         self.remaining = wm.READ_LIMIT
+        if self.answer_turn:
+            session.answer_evidence = wm.AnswerEvidence(session,question)
+            self.remaining = wm.ANSWER_READ_LIMIT - int(getattr(session,'sag_retried',False))
+            self.attempts = self.remaining + 2
+            self.seen = set()
         self.lock = threading.RLock()
         self.context_sent = False
         if getattr(session,'external',None):
@@ -223,6 +248,9 @@ class Reader:
         except wm.ReadLimitError:
             result = dict(status='limit', error='read_limit', records=[],
                           instruction='Return final JSON using only earlier evidence.')
+        except DuplicateRead:
+            result = dict(status='duplicate',error='duplicate_read',records=[],
+                          instruction='Use the previous result or check a different dimension.')
         except ValueError:
             result = dict(status='invalid', error='invalid_arguments',records=[])
         except (OSError,TimeoutError):
@@ -254,60 +282,117 @@ class Reader:
     def invoke(self, name, args):
         with self.lock:
             tool = 'memory.original' if name == ORIGINAL_LOOKUP else NAMES.get(name)
+            if self.answer_turn and name == CHECK_EVIDENCE:
+                tool = 'evidence.check'
             call = dict(tool=tool or 'unknown',valid=False,sources=[])
             self.session.audit.append(call)
-            # Another reader can append to the same audit before this response is complete.
             self._current_call = call
-            if not self.remaining:
-                call['denied'] = 'read_limit'
-                raise wm.ReadLimitError('Tool budget exhausted')
-            self.remaining -= 1
-            if tool == 'memory.original':
-                if not self.original_query or self.original_used:
-                    call['denied'] = 'one_time'
-                    raise ValueError('Original lookup unavailable')
-                # Claim the capability before validating or searching. A failed,
-                # malformed or unavailable lookup must not resend the question.
-                self.original_used = True
-                call['queryOrigin'] = 'original'
-                if args != {}:
-                    raise ValueError('Unexpected tool arguments')
-                result, self._lookup_step = self.session.lookup_with_step(
-                    self.original_query, True, 6)
+            start = time.monotonic()
+            try:
+                if not self.remaining:
+                    call['denied'] = 'read_limit'
+                    raise wm.ReadLimitError('Tool budget exhausted')
+                self.remaining -= 1
+                if self.answer_turn:
+                    self.attempts -= 1
+                    if tool != 'memory.original':
+                        self._authorize(tool,args,call)
+                return self._read(name,tool,args,call)
+            finally:
+                if self.answer_turn:
+                    if not self.attempts and self.remaining:
+                        self.remaining = 0
+                        call['stopReason'] = 'attempt_limit'
+                    call.setdefault('phase',PHASES.get(name,'discover'))
+                    call.update(ordinal=len(self.session.audit),
+                                remaining=self.remaining,elapsedMs=int((time.monotonic()-start)*1000))
+
+    def _authorize(self, tool, args, call):
+        # Normalize validated search arguments only. Keep quotes and IDs exact.
+        if tool == 'evidence.check':
+            if not isinstance(args,dict) or set(args)!={'id'}:
+                raise ValueError('Expected a record ID')
+            value = facts.required(args['id'])
+        else:
+            value = argument(tool,args)
+        key = value['id'] if tool=='evidence.verify' else value
+        if (tool=='evidence.check' or (self.session.external and tool in ('revision.history','evidence.verify'))):
+            if key not in self.session.used or self.session.notes[key].get('wiki'):
+                call['denied'] = 'unseen'
+                raise ValueError('Expected a visible original')
+        if tool in ('memory.search','entity.resolve','wiki.sources'):
+            value = ' '.join(value.casefold().split())
+        # A denied open is not an expansion. A subsequent lookup can grant
+        # access to the ID, and opening it changes what can be challenged.
+        if tool == 'evidence.get' and self.session.external:
+            value = (key,key in self.session.used)
+        if tool == 'evidence.check':
+            value = (key,self.session.used[key].get('truncated',False))
+        signature = (tool,mem.wire(value))
+        if signature in self.seen:
+            self.remaining += 1
+            call['denied'] = 'duplicate'
+            raise DuplicateRead('Duplicate read')
+        if tool == 'memory.search':
+            searches = sum(previous==tool for previous,_ in self.seen)
+            if searches:
+                call['phase'] = 'repair'
+            if searches>=2:
+                call['denied'] = 'repair_limit'
+                raise ValueError('Already tried a second search')
+        self.seen.add(signature)
+
+    def _read(self, name, tool, args, call):
+        if tool == 'evidence.check':
+            result = self.session.answer_evidence.challenge(args['id'])
+            call['sources'] = sorted(r['id'] for r in result['records'])
+            call['issues'] = result['issues']
+        elif tool == 'memory.original':
+            if not self.original_query or self.original_used:
+                call['denied'] = 'one_time'
+                raise ValueError('Original lookup unavailable')
+            # Claim the capability before validating or searching. A failed,
+            # malformed or unavailable lookup must not resend the question.
+            self.original_used = True
+            call['queryOrigin'] = 'original'
+            if args != {}:
+                raise ValueError('Unexpected tool arguments')
+            result, self._lookup_step = self.session.lookup_with_step(
+                self.original_query, True, 6)
+        else:
+            result = self.run(tool, args)
+        call['valid']=True
+        if isinstance(result,list):
+            call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})
+            if getattr(self.session,'external',None):
+                if tool == 'memory.search':
+                    call['queryOrigin'] = 'external_hint'
+                    call['candidateSources'] = list(call['sources'])
+                    self.session.sag_candidates.update(call['sources'])
+                elif tool == 'memory.original':
+                    call['confirmedSources'] = list(call['sources'])
+                    self.session.original_matches.update(call['sources'])
+        if name == 'state_compare':
+            for side in ('added','removed'):
+                if len(result[side])>24:
+                    result[side+'_omitted']=len(result[side])-24
+                    result[side]=result[side][:24]
+        counts = {}
+        if isinstance(result,list) and len(result)>24:
+            counts=dict(total=len(result),omitted=len(result)-24)
+            result=result[:24]
+            self.session.steps[-1]['omitted']=counts['omitted']
+        if name in ('timeline_query', 'relation_traverse', 'entity_resolve'):
+            if name=='entity_resolve':
+                ids=[k for r in result for k in r['sources']]
+            elif name=='timeline_query':
+                ids=[r['evidence']['note'] for r in result]
             else:
-                result = self.run(tool, args)
-            call['valid']=True
-            if isinstance(result,list):
-                call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})
-                if getattr(self.session,'external',None):
-                    if tool == 'memory.search':
-                        call['queryOrigin'] = 'external_hint'
-                        call['candidateSources'] = list(call['sources'])
-                        self.session.sag_candidates.update(call['sources'])
-                    elif tool == 'memory.original':
-                        call['confirmedSources'] = list(call['sources'])
-                        self.session.original_matches.update(call['sources'])
-            if name == 'state_compare':
-                for side in ('added','removed'):
-                    if len(result[side])>24:
-                        result[side+'_omitted']=len(result[side])-24
-                        result[side]=result[side][:24]
-            counts = {}
-            if isinstance(result,list) and len(result)>24:
-                counts=dict(total=len(result),omitted=len(result)-24)
-                result=result[:24]
-                self.session.steps[-1]['omitted']=counts['omitted']
-            if name in ('timeline_query', 'relation_traverse', 'entity_resolve'):
-                if name=='entity_resolve':
-                    ids=[k for r in result for k in r['sources']]
-                elif name=='timeline_query':
-                    ids=[r['evidence']['note'] for r in result]
-                else:
-                    ids=[ref['note'] for row in result for ref in row['sources']]
-                sources = self.session.offer([self.session.visible[k] for k in dict.fromkeys(ids)][:6], 'sources')
-                call['sources']=[item['id'] for item in sources]
-                return dict(items=result, records=sources, **counts)
-            return dict(items=result,**counts) if counts else result
+                ids=[ref['note'] for row in result for ref in row['sources']]
+            sources = self.session.offer([self.session.visible[k] for k in dict.fromkeys(ids)][:6], 'sources')
+            call['sources']=[item['id'] for item in sources]
+            return dict(items=result, records=sources, **counts)
+        return dict(items=result,**counts) if counts else result
 
     def run(self, tool, args):
         import workstrand
@@ -349,6 +434,14 @@ class Reader:
 
         elif tool == 'entity.resolve':
             rows = s.resolve(value)
+            if self.answer_turn:
+                names = {}
+                for row in rows:
+                    for word in [row['name'],*row['aliases']]:
+                        names.setdefault(word.casefold(),set()).add(row['id'])
+                for row in rows:
+                    if any(len(names[w.casefold()])>1 for w in [row['name'],*row['aliases']]):
+                        row['ambiguous'] = True
         elif tool == 'relation.traverse':
             if not s.scope.project:
                 raise ValueError('Select one project for dependency traversal')

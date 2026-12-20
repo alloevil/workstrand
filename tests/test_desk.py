@@ -1182,6 +1182,195 @@ class WorkMemory(unittest.TestCase):
                 values.append(s.dump(item))
         self.chat.side_effect=values
 
+    def register_owners(self, project):
+        rows=[dict(self.a,body='南塔由林工负责'),dict(self.b,p=project,body='南塔由秦工负责')]
+        s.update(dict(rev=0,rows=rows))
+        for rev,(row,name) in enumerate(zip(rows,['林工','秦工']),1):
+            change=dict(subject='南塔',predicate='owner',object=name,valid_from=row['day'],quote=row['body'])
+            s.dispatch('/facts',dict(id=row['id'],project=row['p'],changes=[change],confirm=True,rev=rev))
+        return dict(self.ask,q='南塔由谁负责？',project=None,rev=3)
+
+    def test_answer_challenge_uses_the_question_and_not_the_suggested_project(self):
+        ask=self.register_owners('海风')
+        item=dict(text='南塔由林工负责',refs=[dict(id='a',quote='林工')])
+        for q,permitted in [(ask['q'],False),('海风的南塔由谁负责？',False),('星桥的南塔由谁负责？',True)]:
+            self.reply(dict(tool='open_record',id='a'),dict(items=[item]),self.supported)
+            result=s.dispatch('/agent',dict(ask,q=q))
+            self.assertEqual(result['items'],[item] if permitted else [])
+            if not permitted:
+                self.assertEqual(result['rejections']['object_binding'],1)
+                self.assertNotIn('b',{c['id'] for c in result['candidates']})
+        self.reply(dict(tool='open_record',id='a'),dict(tool='check_evidence',id='a'),self.empty)
+        result=s.dispatch('/agent',ask)
+        packet=json.loads(self.requests[-1])['lookups'][-1]['records']
+        self.assertIn('ambiguous',packet['issues'])
+        self.assertEqual({r['id'] for r in packet['records']},{'a','b'})
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertEqual(result['audit'][-1]['phase'],'challenge')
+        self.assertEqual(result['audit'][-1]['sources'],['a','b'])
+        self.assertNotIn('南塔',str(result['audit']))
+
+    def test_answer_challenges_unread_conflicts_even_after_positive_review(self):
+        ask=self.register_owners('星桥')
+        item=dict(text='南塔由林工负责',refs=[dict(id='a',line=1)])
+        for history in ({},dict(validOn='2025-04-03')):
+            self.reply(dict(tool='open_record',id='a'),dict(items=[item]),self.supported)
+            result=s.dispatch('/agent',dict(ask,**history))
+            self.assertEqual(result['items'],[])
+            self.assertEqual(result['delivery'],'candidates')
+            self.assertNotIn('candidateSelection',result['candidates'][0])
+        self.reply(dict(tool='open_record',id='a'),dict(tool='check_evidence',id='a'),self.empty)
+        result=s.dispatch('/agent',ask)
+        self.assertIn('conflict',json.loads(self.requests[-1])['lookups'][-1]['records']['issues'])
+        self.assertEqual({c['id'] for c in result['candidates']},{'a','b'})
+
+    def test_answer_reader_budget_duplicate_and_private_capabilities(self):
+        from backend import work_memory as wm,tools
+        s.update(dict(rows=[self.a,self.b],rev=0))
+        session=wm.EvidenceSession(s,wm.Scope.parse({}),1)
+        session.external=dict(id='external:sag')
+        session.steps.extend([dict(tool='lead',count=0)]*8)
+        reader=tools.Reader(session,question='远岚')
+        self.assertNotIn('check_evidence',{schema['name'] for schema in tools.schemas()})
+        for name,args in [('revision_history',dict(id='a')),('evidence_verify',dict(id='a',quote=self.a['body'])),
+                          ('check_evidence',dict(id='a'))]:
+            self.assertEqual(reader.respond(name,args)['status'],'invalid')
+        a=reader.respond('look_up',dict(query='远岚'))
+        b=reader.respond('look_up',dict(query='  远岚  '))
+        self.assertEqual([a['status'],b['status']],['ok','duplicate'])
+        self.assertEqual([a['remaining'],b['remaining']],[2,2])
+        checked=reader.respond('check_evidence',dict(id='a'))
+        self.assertIn('external',checked['issues'])
+        self.assertEqual(checked['validOn'],session.days['星桥'])
+        self.assertEqual(reader.respond('open_record',dict(id='a'))['remaining'],0)
+        self.assertEqual(reader.respond('tasks',{})['status'],'limit')
+        self.assertEqual([a['ordinal'] for a in session.audit],list(range(1,9)))
+        self.assertNotIn('远岚',str(session.audit))
+
+    def test_answer_historical_check_keeps_the_original_effective_day(self):
+        ask=self.register_owners('海风')
+        self.reply(dict(tool='open_record',id='a'),dict(tool='check_evidence',id='a'),self.empty)
+        result=s.dispatch('/agent',dict(ask,validOn='2025-04-06'))
+        self.assertEqual(result['delivery'],'candidates')
+        self.assertTrue(all('candidateSelection' not in card for card in result['candidates']))
+        self.assertEqual(json.loads(self.requests[-1])['lookups'][-1]['records']['validOn'],'2025-04-06')
+
+    def test_answer_overlapping_project_names_and_unbound_reformulations(self):
+        quote='确定采用松木方案'
+        decided=dict(self.a,title=quote,decisions=[dict(quote=quote,state='confirmed',version=1)])
+        s.update(dict(rows=[decided,dict(self.b,p='星桥二期')],rev=0))
+        frame=dict(frame=dict(op='decision'),refs=[dict(id='a',quote=quote)])
+        for question in ('星桥二期做了什么决定？','lighthouse review','星桥做了什么决定？'):
+            self.reply(dict(tool='decision_history'),dict(items=[frame]))
+            result=s.dispatch('/agent',dict(self.ask,q=question,project=None))
+            self.assertEqual(bool(result['items']),question=='星桥做了什么决定？')
+        self.reply(dict(tool='look_up',query='松木'),dict(tool='open_record',id='a'),
+                   dict(items=[dict(text=quote,refs=frame['refs'])]),self.supported)
+        result=s.dispatch('/agent',dict(self.ask,q='lighthouse review',project=None))
+        self.assertFalse(result['items'])
+        self.assertEqual(result['delivery'],'candidates')
+
+    def test_answer_project_scope_is_not_an_entity_match(self):
+        rows=[dict(self.a,body='星桥由林工负责'),dict(self.a,id='n',body='南塔由秦工负责'),
+              dict(self.a,id='u',title='进度',body='装配完成')]
+        s.update(dict(rev=0,rows=rows))
+        for rev,(row,subject,name) in enumerate(zip(rows,['星桥','南塔'],['林工','秦工']),1):
+            change=dict(subject=subject,predicate='owner',object=name,valid_from=row['day'],quote=row['body'])
+            s.dispatch('/facts',dict(id=row['id'],project=row['p'],changes=[change],confirm=True,rev=rev))
+        for row,q,ok in [(rows[0],'星桥的南塔由谁负责？',False),(rows[1],'星桥的南塔由谁负责？',True),
+                         (rows[2],'星桥今日进度？',True)]:
+            self.reply(dict(tool='open_record',id=row['id']),
+                       dict(items=[dict(text=row['body'],refs=[dict(id=row['id'],line=1)])]),self.supported)
+            result=s.dispatch('/agent',dict(self.ask,q=q,rev=3))
+            self.assertEqual(bool(result['items']),ok)
+
+    def test_answer_repair_attempts_and_scope_stay_bounded(self):
+        from backend import tools,work_memory as wm
+        s.update(dict(rows=[self.a,self.b],rev=0))
+        session=wm.EvidenceSession(s,wm.Scope.parse(self.ask),1)
+        session.sag_retried=True
+        reader=tools.Reader(session,question='远岚')
+        self.assertEqual(reader.remaining,5)
+        self.assertEqual(reader.respond('look_up',dict(query='empty'))['status'],'empty')
+        self.assertEqual(reader.respond('look_up',dict(query='远岚'))['status'],'ok')
+        self.assertEqual(session.audit[-1]['phase'],'repair')
+        self.assertEqual(reader.respond('look_up',dict(query='other'))['status'],'invalid')
+        self.assertEqual(session.audit[-1]['denied'],'repair_limit')
+        self.assertEqual(reader.respond('check_evidence',dict(id='a',q='fake'))['status'],'invalid')
+        for _ in range(3):
+            answer=reader.respond('look_up',dict(query='远岚'))
+            self.assertEqual(answer['status'],'duplicate')
+        self.assertEqual(session.audit[-1]['stopReason'],'attempt_limit')
+        self.assertEqual(answer['remaining'],0)
+
+    def test_answer_explicit_choice_resolves_only_the_selected_object(self):
+        ask=self.register_owners('海风')
+        self.reply(dict(tool='open_record',id='a'),dict(tool='check_evidence',id='a'),self.empty)
+        result=s.dispatch('/agent',ask)
+        card=next(c for c in result['candidates'] if c['id']=='a')
+        item=dict(text='南塔由林工负责',refs=[dict(id='a',quote='林工')])
+        self.reply(dict(items=[item]),self.supported)
+        selected=s.dispatch('/agent',dict(ask,project='星桥',ids=['a'],previous=[],
+                                           candidateSelection=card['candidateSelection']))
+        self.assertEqual(selected['items'],[item])
+        self.assertEqual([row['id'] for row in selected['records']],['a'])
+
+    def test_answer_overlapping_registered_names_require_the_right_original(self):
+        rows=[dict(self.a,body='南塔由林工负责'),dict(self.a,id='c',body='南塔二期由秦工负责')]
+        s.update(dict(rev=0,rows=rows))
+        for rev,(row,subject,name) in enumerate(zip(rows,['南塔','南塔二期'],['林工','秦工']),1):
+            change=dict(subject=subject,predicate='owner',object=name,valid_from=row['day'],quote=row['body'])
+            s.dispatch('/facts',dict(id=row['id'],project=row['p'],changes=[change],confirm=True,rev=rev))
+        for row in rows:
+            self.reply(dict(tool='open_record',id=row['id']),dict(tool='check_evidence',id=row['id']),
+                       dict(items=[dict(text=row['body'],refs=[dict(id=row['id'],line=1)])]),self.supported)
+            result=s.dispatch('/agent',dict(self.ask,q='星桥的南塔二期由谁负责？',rev=3))
+            self.assertEqual(bool(result['items']),row['id']=='c')
+            if row['id']=='a':
+                card,=result['candidates']
+                self.assertNotIn('candidateSelection',card)
+                self.assertIn('unbound',card['issues'])
+
+    def test_answer_ambiguity_includes_all_projects_before_tool_limit(self):
+        ask=self.register_owners('海风')
+        self.reply(dict(tool='entity_resolve',query='南塔'),dict(tool='check_evidence',id='a'),self.empty)
+        result=s.dispatch('/agent',ask)
+        self.assertEqual(result['delivery'],'candidates')
+        entities=json.loads(self.requests[1])['lookups'][0]['records']['items']
+        self.assertEqual([e['ambiguous'] for e in entities],[True,True])
+
+    def test_answer_quote_cannot_switch_subjects_in_a_single_record(self):
+        decision='北塔确定采用松木方案'
+        first=dict(self.a,title='南塔由林工负责',body='南塔待复核，'+decision,
+                   decisions=[dict(quote=decision,state='confirmed',version=1)])
+        second=dict(self.a,id='z',title='北塔由秦工负责')
+        s.update(dict(rev=0,rows=[first,second]))
+        for rev,(row,subject,name) in enumerate([(first,'南塔','林工'),(second,'北塔','秦工')],1):
+            change=dict(subject=subject,predicate='owner',object=name,valid_from=row['day'],quote=row['title'])
+            s.dispatch('/facts',dict(id=row['id'],project=row['p'],changes=[change],confirm=True,rev=rev))
+        for item in [dict(frame=dict(op='decision'),refs=[dict(id='a',quote=decision)]),
+                     dict(text='确定采用松木方案',refs=[dict(id='a',quote='松木方案')])]:
+            self.reply(dict(tool='decision_history'),dict(tool='check_evidence',id='a'),dict(items=[item]),
+                       self.supported)
+            result=s.dispatch('/agent',dict(self.ask,q='南塔做了什么决定？',rev=3))
+            self.assertEqual(result['items'],[])
+            self.assertEqual(result['rejections']['object_binding'],1)
+            self.assertEqual(result['delivery'],'rejected')
+
+    def test_challenge_preserves_expansion_and_rechecks_completeness(self):
+        original='长'*1600+'最后一行'
+        s.update(dict(rev=0,rows=[dict(self.a,body=original)]))
+        self.reply(dict(tool='look_up',query='远岚'),dict(tool='check_evidence',id='a'),
+                   dict(tool='open_record',id='a'),dict(tool='check_evidence',id='a'),self.empty)
+        answer=s.dispatch('/agent',self.ask)
+        self.assertFalse(answer['fallback'])
+        _,before,_,after=[m['records'] for m in json.loads(self.requests[-1])['lookups']]
+        self.assertIn('truncated',before['issues'])
+        self.assertTrue(before['records'][0]['truncated'])
+        self.assertFalse(after['issues'])
+        self.assertFalse(after['records'][0]['truncated'])
+        self.assertEqual(after['records'][0]['body'],original)
+
     def test_candidate_review_tokens_are_opaque_one_use_and_bounded(self):
         clock = [100.0]
         reviews = s.CandidateReviews(ttl=10, limit=2, now=lambda:clock[0])
@@ -1418,8 +1607,9 @@ class WorkMemory(unittest.TestCase):
         self.assertEqual([x['text'] for x in claims],[start])
         self.reply(dict(items=[bad,ok]),self.supported)
         result=s.dispatch('/agent',self.ask)
-        self.assertEqual(result['items'],[ok])
-        self.assertEqual(result['omitted'],1)
+        self.assertEqual(result['items'],[])
+        self.assertEqual(result['omitted'],2)
+        self.assertIn('truncated',result['candidates'][0]['issues'])
         self.assertNotIn('已撤回',str(self.chat.call_args_list))
         correction=dict(text='报告撤回',refs=[dict(id='a',quote=quote+'的说法已撤回')])
         self.reply(dict(tool='open_record',id='a'),dict(items=[correction]),self.supported)
@@ -2132,7 +2322,7 @@ class WorkMemory(unittest.TestCase):
                 local = record['body'].split(' | ')[1]
                 self.assertEqual(reader.respond('look_up',dict(query=local))['records'][0]['id'],'a')
                 self.assertFalse(reader.respond('look_up',dict(query=question))['records'])
-                self.assertEqual(reader.respond('look_up',dict(query=local))['status'],'limit')
+                self.assertEqual(reader.respond('look_up',dict(query=local))['status'],'duplicate')
                 return s.dump(dict(items=[claim]))
             self.reply(self.supported)
             with patch.object(s,'MODE','sag-fast'), patch.object(s,'sag',return_value=external), \
@@ -2268,6 +2458,13 @@ class WorkMemory(unittest.TestCase):
                 self.assertEqual(result['fallback'], mode=='timeout')
                 if mode!='proof':
                     self.assertEqual(json.loads(self.chat.call_args.args[1])['proven'], [])
+                self.assertNotIn('candidateSelection',card)
+                self.assertIn('wrong_project',card['issues'])
+        # Confirming a candidate must never override a project named in the question.
+        question = '海风做了什么决定？'
+        self.reply(dict(tool='look_up',query='松木方案'),dict(items=[frame]))
+        with patch.object(s,'MODE','sag-fast'), patch.object(s,'sag',return_value='松木方案'):
+            card, = s.dispatch('/agent',dict(request,q=question))['candidates']
         self.reply(dict(items=[frame]))
         selected = s.dispatch('/agent', dict(self.ask, q=question, project=other['p'], ids=['b'], previous=[],
                                              candidateSelection=card['candidateSelection']))
@@ -2518,7 +2715,7 @@ class WorkMemory(unittest.TestCase):
             self.assertFalse(calls)
             found=reader.respond(tools.ORIGINAL_LOOKUP,{})
             self.assertEqual([x['id'] for x in found['records']],['b'])
-            self.assertEqual(reader.respond(tools.ORIGINAL_LOOKUP,{})['status'],'limit')
+            self.assertEqual(reader.respond(tools.ORIGINAL_LOOKUP,{})['status'],'invalid')
             return s.dump(self.empty)
 
         request=dict(self.ask,q='  '+question+'  ',project=None,sag=True,sagContext=True,semantic=True)
@@ -2664,7 +2861,7 @@ class WorkMemory(unittest.TestCase):
 
             # A normal lookup can authorize the same ID; opening it then expands
             # the truncated original without making SAG a source.
-            self.reply(dict(tool='look_up',query=target['title']),
+            self.reply(dict(tool='open_record',id='b'),dict(tool='look_up',query=target['title']),
                        dict(tool='open_record',id='b'),self.empty)
             opened = s.dispatch('/agent',request)
             records = {x['id']:x for x in opened['records']}

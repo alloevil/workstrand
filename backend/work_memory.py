@@ -31,6 +31,7 @@ Optional event_type and stage can describe explicit events, particularly deliver
 requested, promised, received, accepted, rejected. Waiting alone is not a promise.
 Never infer acceptance. Use an empty facts array for a plain note."""
 READ_LIMIT = 2
+ANSWER_READ_LIMIT = 6
 
 
 class ReadLimitError(ValueError):
@@ -651,7 +652,7 @@ class EvidenceSession:
     def _offer(self, rows, step, expanded=False):
         """Return the actual step with its records, even when another reader runs next."""
         with self.lock:
-            if len(self.steps) >= 8:
+            if len(self.steps) >= 8 and not hasattr(self,'answer_evidence'):
                 return [], step
             # A stronger result may have arrived since search. Filter the
             # entire batch before exposing any changed glossary positions.
@@ -777,6 +778,125 @@ class EvidenceSession:
     def records(self):
         # External context never enters the journal ID space or the proof checker.
         return list(self.used.values()) + ([self.external] if self.external else [])
+
+
+def _named_anchors(text, names):
+    """A name inside a longer match is not a second, independent anchor."""
+    text = terminology.normal(text)
+    spans = [(m.start(),-m.end(),name) for name in names if name
+             for m in re.finditer(terminology.literal(terminology.normal(name)),text)]
+    matched = set()
+    right = first = -1
+    for start,negative_end,name in sorted(spans):
+        end = -negative_end
+        if end>right or (start==first and end==right):
+            matched.add(name)
+            right,first = end,start
+    return matched
+
+
+class AnswerEvidence:
+    """Evaluate the server-held question over the entire authorized projection.
+
+    This index never calls a search provider or offers an original. A tool may
+    expose a bounded subset, but its top-k and the model's queries cannot affect
+    which conflicts block delivery.
+    """
+    def __init__(self, session, question):
+        self.session = session
+        pool = {k:r for k,r in session.visible.items() if not session.notes[k].get('wiki')}
+        projects = {r['p'] for r in pool.values()}
+        self.projects = _named_anchors(question,projects)
+        self.matches = set()
+        identities = {}
+        entities = [e for e in session.resolve('') if e['type']!='Project'
+                    and (not self.projects or e['project'] in self.projects)]
+        words = {word for e in entities for word in [e['name'],*e['aliases']]}
+        anchors = _named_anchors(question,words | projects)
+        self.targets = set()
+        self.resources = {}
+        for entity in entities:
+            project, name = entity['project'], entity['name']
+            for word in [name,*entity['aliases']]:
+                if entity['type']=='Resource':
+                    self.resources.setdefault(project,{}).setdefault(word,set()).add(name)
+                if word in anchors:
+                    identities.setdefault(terminology.normal(word),set()).add(entity['id'])
+                    self.targets.add((project,name))
+                    self.matches.update(entity['sources'])
+        # resolve() may choose just one representative for a resource.
+        for key,values in session.effective.items():
+            if key in pool and any((pool[key]['p'],f[field]) in self.targets
+                                   for f in values for field in ('subject','object')):
+                self.matches.add(key)
+        self.ambiguous = any(len(ids)>1 for ids in identities.values())
+        self.lexical_only = False
+        if not (session.scope.project or session.scope.ids or self.projects or self.matches):
+            # An unscoped reformulation or vector match alone is not a binding.
+            hits = rank(pool.values(), question, len(pool))
+            self.matches.update(row['id'] for row in hits)
+            self.ambiguous = len({r['p'] for r in hits}) > 1
+            # Common words in an unrelated record cannot establish identity.
+            # Keep lexical leads for challenge, but require independent binding.
+            self.lexical_only = True
+        self.conflicts = {}
+        for key, values in session.effective.items():
+            for f in values:
+                if f['status']!='Confirmed':
+                    group = (session.notes[key]['p'], f['subject'], f['predicate'])
+                    self.conflicts.setdefault(group,set()).add(key)
+
+    def issues(self, key):
+        s = self.session
+        row = s.used[key]
+        issues = []
+        if s.external:
+            issues.append('external')
+        if row.get('truncated'):
+            issues.append('truncated')
+        if self.projects and row['p'] not in self.projects:
+            issues.append('wrong_project')
+        if self.ambiguous:
+            issues.append('ambiguous')
+        if self.lexical_only or (self.matches and key not in self.matches):
+            issues.append('unbound')
+        if any(f['status']!='Confirmed' for f in s.effective.get(key,())):
+            issues.append('conflict')
+        return issues
+
+    def different_subject(self, ref):
+        """A matching record can contain a decision about a different resource."""
+        row = self.session.used[ref['id']]
+        project = row['p']
+        names = self.resources.get(project,{})
+        wanted = {name for p,name in self.targets if p==project and name in names}
+        if not wanted:
+            return False
+        # Check the whole containing line even for a short quote that omits
+        # the subject. Never consult a hidden or clipped continuation.
+        quote = ref['quote']
+        lines = [line for field in ('title','body') for line in row[field].splitlines() if quote in line]
+        clauses = [clause for line in lines for clause in re.split(r'[。！？!?,，；;]',line)
+                   if quote in clause]
+        for line in dict.fromkeys([quote,*clauses,*lines]):
+            stated = {name for word in _named_anchors(line,names) for name in names[word]}
+            if stated and stated.isdisjoint(wanted):
+                return True
+        return False
+
+    def challenge(self, key):
+        s = self.session
+        issues = self.issues(key)
+        project = s.notes[key]['p']
+        rivals = set()
+        for f in s.effective.get(key,()):
+            rivals.update(self.conflicts.get((project,f['subject'],f['predicate']),()))
+        ids = [key, *sorted(rivals-{key}), *sorted(self.matches-rivals-{key})]
+        offered = s.offer([s.visible[k] for k in ids[:6]], 'check_evidence')
+        # Do not silently replace an earlier expansion with a fresh excerpt.
+        records = [s.used[row['id']] for row in offered]
+        return dict(issues=issues,records=records,omitted=len(ids)-len(records),
+                    validOn=s.days.get(project,s.when),knownAt=s.scope.known_at)
 
 
 def candidate_projection(session, key):

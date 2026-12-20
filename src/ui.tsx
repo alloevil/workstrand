@@ -20,7 +20,7 @@ type Review={version:number,state:string,quote:string,at:string,reason:string,op
 type Note={id:string,day:string,time:string,title:string,p:string,body:string,wiki?:boolean,decisions?:Review[],replaces?:{id:string,quote:string},parent?:string,versions?:Note[]}
 type Fact={k:string,v:string,done?:boolean}
 type Claim={conflict?:number,variants?:Claim[],text:string,refs:{id:string,quote:string}[]}
-type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number,candidateSelection?:string}
+type Candidate=Pick<Note,"id"|"p"|"day"|"title"|"body">&{sourceVersion:number,candidateSelection?:string,issues?:string[]}
 type Result={delivery?:string,candidates?:Candidate[],revision:number,missing?:string[],coverage?:string,historical?:boolean,snapshotText?:Record<string,Pick<Note,"title"|"body">>,sagText?:string,sagCleanupUnconfirmed?:boolean,q:string,role:string,items:Claim[],steps:{tool:string,count:number}[],records:Note[],fallback?:boolean,runtime:string,omitted?:number,scope:string}
 type Person={name:string,key:string,label:string,person:string,stale:boolean}
 type Host={rows:Note[],word:(zh:string,en:string)=>string,extract:(x:Note)=>{originals:string[],identities:Person[],items:Fact[],people:string[],organizations:string[]},decisionStatus:(x:Note,q:string)=>string,decisionLabel:(v:string)=>string,thread:Result[],[key:string]:any}
@@ -599,7 +599,7 @@ function workspace(w:Host){
   {r.delivery==='insufficient'&&<p>{t('已查阅的原文不足以回答。','The records read do not establish an answer.')}</p>}
   {r.delivery==='unread'&&<p>{t('未能读取相关证据，请核对检索范围。','No supporting records were read. Check the search scope.')}</p>}
   {r.delivery==='rejected'&&<p>{t('没有结论通过证据复核。','No claims passed evidence review.')}</p>}
-  {r.delivery==='candidates'&&<p>{t('SAG 只定位到候选原文，请确认记录后再回答。','SAG found candidate originals only. Confirm a record before answering.')}</p>}
+  {r.delivery==='candidates'&&<p>{t('目前只有候选原文。请核对项目、对象和记录日期。','Only candidate records are available. Check the project, subject and date.')}</p>}
   {r.delivery==='empty'&&<p>{t('模型未提供结论。','The model returned no conclusion.')}</p>}
   {r.delivery==='invalid'&&<p>{t('回答格式或引用无法核验。','Answer format or references could not be verified.')}</p>}
   {!!r.missing?.length&&<p>{t('尚未回答的部分','Unanswered parts')} · {r.missing.join(' / ')}</p>}
@@ -607,7 +607,7 @@ function workspace(w:Host){
   {r.fallback&&!r.items.length&&<p>{t('Hermes 未完成回答。仅展示本地检索到的原文。','Hermes could not complete the answer. Showing local sources only.')}</p>}
   {!!r.omitted&&<p>{t('过滤了无法核对的条目 ','Unverified claims omitted ')}{r.omitted}</p>}
   {!!r.items.length&&<><Evidence items={r.items} historical={r.historical} snapshot={r.historical}/>{!r.historical&&<button className="line" onClick={()=>w.draft(r.q,r.items.map(i=>i.text+'\n'+i.refs.map(v=>'#'+v.id+' “'+v.quote+'”').join('\n')).join('\n\n'),JSON.parse(r.scope)[0]==='*'?'':JSON.parse(r.scope)[0],r.items.flatMap(i=>i.refs))}>{t('另存为 Wiki','Save to Wiki')}</button>}</>}
-  {!!r.candidates?.length&&<div className="candidateRecords">{r.candidates.map(candidate=><article key={candidate.id} className="audit"><small>{name(candidate.p)} · {candidate.day}</small><h3>{candidate.title}</h3><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{candidate.body}</p>{!candidate.candidateSelection&&<p>{t('候选来自旧页面，请刷新后重新检索。','This candidate came from an older page. Refresh and search again.')}</p>}<button className="primary" disabled={busy||!candidate.candidateSelection} onClick={()=>confirmCandidate(r,candidate)}>{t('用此记录限定问题范围','Use this record to narrow the scope')}</button></article>)}</div>}
+  {!!r.candidates?.length&&<div className="candidateRecords">{r.candidates.map(candidate=><article key={candidate.id} className="audit"><small>{name(candidate.p)} · {candidate.day}</small><h3>{candidate.title}</h3><p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{candidate.body}</p>{!candidate.candidateSelection&&<p>{candidate.issues?candidate.issues.includes("conflict")?t('记录之间存在冲突，请核对时间线。','Records conflict. Check the timeline.'):t('当前范围内无法确认此记录，请查看来源并明确问题。','This record cannot be confirmed in this scope. Check the source and clarify the question.'):t('候选来自旧页面，请刷新后重新检索。','This candidate came from an older page. Refresh and search again.')}</p>}<button className="primary" disabled={busy||!candidate.candidateSelection} onClick={()=>confirmCandidate(r,candidate)}>{t('用此记录限定问题范围','Use this record to narrow the scope')}</button></article>)}</div>}
    {r.sagText&&<details><summary>SAG</summary><p>{r.sagText}</p></details>}
   <details open={r.historical||!r.items.length} className="audit"><summary>{t('来源','Sources')} · {r.records.length}</summary>
   {r.records.map(x=>{
