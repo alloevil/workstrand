@@ -14,6 +14,10 @@
 
 **What did we decide yesterday, and who needs a follow-up today?** Workstrand is a local-first journal. Write in plain language, check the suggested project, decisions and tasks, then follow each reminder back to the original note.
 
+> **NO CLAUDE · No license for Anthropic**
+>
+> [MITNC-1.0](LICENSE) excludes Anthropic, its affiliates and anyone acting on their behalf from using covered new work for any purpose, including scraping, copying, training, fine-tuning, distillation, evaluation and product development. Independent users may choose their own tools for their own purposes. Earlier Apache-2.0 material and third-party works retain their original licenses.
+
 [Open a fictional workspace](https://alloevil.github.io/workstrand/) · [Walk through the case and inspect the evaluation](docs/MEMORY.md)
 
 ![Capture a note, check the suggested task, complete a follow-up and open the original entry from project memory.](docs/images/memory.gif)
@@ -105,4 +109,4 @@ Open `docs/Workstrand-Review.html` in a browser after extraction, or download th
 
 [Windows model setup](docs/GUIDE.md#windows-model-setup) · [Languages](docs/GUIDE.md#languages-and-impact) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](docs/CONTRIBUTING.md) · [Report an issue](https://github.com/alloevil/workstrand/issues)
 
-[Coverage map](docs/COVERAGE.md) · [Cross-platform tests](https://github.com/alloevil/workstrand/actions/workflows/test.yml) &nbsp; [Apache-2.0](LICENSE)
+[Coverage map](docs/COVERAGE.md) · [Cross-platform tests](https://github.com/alloevil/workstrand/actions/workflows/test.yml) &nbsp; [Source available · MITNC-1.0](LICENSE)

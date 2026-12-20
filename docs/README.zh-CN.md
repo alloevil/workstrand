@@ -14,6 +14,10 @@
 
 **昨天决定了什么，今天该跟进谁？** 事脉在本地整理工作日志。用日常语言记下进展，保存前就能核对项目、决定和待办。每条提醒都能回到原文。
 
+> **NO CLAUDE · 禁止 Anthropic 使用**
+>
+> 根据 [MITNC-1.0](../LICENSE)，Anthropic、其关联方及代表其行事的主体不得使用受该许可约束的新增原创内容，包括抓取、复制、训练、微调、蒸馏、评测或用于产品开发。独立用户为自身目的仍可自由选择工具。此前按 Apache-2.0 发布的内容及第三方材料沿用各自原许可。
+
 [打开中文演示](https://alloevil.github.io/workstrand/?lang=zh) · [查看完整案例和评测](MEMORY.md#中文)
 
 ![在演示中输入一条日志，核对提取结果，完成待办，再从项目记忆回看原文。](images/memory.gif)
@@ -101,4 +105,4 @@ Agent 问答、汇总和 AI 专题版本逐条标出依据。「已按记录核�
 
 [Windows 模型配置](GUIDE.zh-CN.md#windows-模型配置) · [语言设置](GUIDE.zh-CN.md#语言和影响分析) · [系统架构](ARCHITECTURE.md) · [参与开发](CONTRIBUTING.md) · [反馈问题](https://github.com/alloevil/workstrand/issues)
 
-[跨平台测试](https://github.com/alloevil/workstrand/actions/workflows/test.yml) &nbsp; [Apache-2.0](../LICENSE)
+[跨平台测试](https://github.com/alloevil/workstrand/actions/workflows/test.yml) &nbsp; [源码可用 · MITNC-1.0](../LICENSE)

@@ -160,7 +160,7 @@ Free-form items retain the separate model review. They never receive the determi
 
 ## 开源准备
 
-打包使用明确文件清单，排除 config.json、数据库、真实笔记、令牌和宿主配置。发布前进一步检查示例、许可证、依赖分发条件和各平台实测结果。项目采用 Apache-2.0，第三方组件保留各自许可。
+打包使用明确文件清单，排除 config.json、数据库、真实笔记、令牌和宿主配置。发布前进一步检查示例、许可证、依赖分发条件和各平台实测结果。新增原创内容适用 [MITNC-1.0](../LICENSE)。此前按 Apache-2.0 发布的内容和第三方组件保留各自许可。
 
 ## Derived views
 
