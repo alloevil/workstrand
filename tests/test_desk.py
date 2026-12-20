@@ -1341,6 +1341,45 @@ class WorkMemory(unittest.TestCase):
             s.update(dict(rev=0, rows=rows+[dict(self.b, body='Lantern dispatch')]))
         return rows
 
+    def test_answer_types_recover_ranked_originals_beyond_topic_words(self):
+        from backend import intelligence, tools, work_memory as wm
+        from tests.test_core import stamp
+        cases = [
+            ('交接最迟多久办完？', 'Submit the handover within seventy-two hours.'),
+            ('How long does a tour last?', '参观全程约九十分钟。'),
+            ('How many seats may a guest reserve?', '每位来宾可以预订三张票。'),
+            ('轮值多久一次？', 'The roster rotates twice weekly.'),
+        ]
+        rows = [dict(self.a, id='bg%d'%i, title='', body=term+' notice')
+                for i,term in enumerate(['lobby']*6+['desk']*6)]
+        for i,(_,body) in enumerate(cases):
+            rows.extend([dict(self.a, id='live%d'%i, title='', body=body),
+                         dict(self.b, id='other%d'%i, title='', body=body)])
+        with patch.object(s.mem, 'now', return_value=stamp(6)):
+            s.update(dict(rev=0, rows=rows))
+        for view in ({}, dict(validOn='2025-04-02', knownAt=stamp(6))):
+            for i,(question,_) in enumerate(cases):
+                with self.subTest(view=view, question=question):
+                    session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥', **view)), 1)
+                    reader = tools.Reader(session, question=question)
+                    first = reader.respond('look_up', dict(query='lobby'))
+                    self.assertTrue(first['searchReceipt']['canExplore'])
+                    page = reader.respond('look_up_more', dict(query='desk'))
+                    records = page['records']
+                    key = 'live%d'%i
+                    self.assertIn(key, [r['id'] for r in records[:3]])
+                    self.assertEqual(len(records), 6)
+                    self.assertTrue(all(r['p']=='星桥' for r in records))
+                    self.assertIn(key, session.query_candidates)
+                    self.assertFalse(session.query_confirmed)
+                    row = next(r for r in records if r['id']==key)
+                    self.assertEqual(set(row['ranks']), {'answerType'})
+                    self.assertTrue(intelligence._valid_ranks(row['ranks']))
+                    self.assertTrue(intelligence._evidence_lead(row))
+                    self.assertIn('answer type', page['caution'])
+                    self.assertEqual(reader.respond('check_evidence', dict(id=key))['status'], 'ok')
+                    self.assertEqual(page['remaining'], 4)
+
     def test_answer_more_discovers_unseen_originals_without_authorizing_them(self):
         from backend import tools, work_memory as wm
         from tests.test_core import stamp
