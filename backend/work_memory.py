@@ -783,10 +783,9 @@ class EvidenceSession:
                  for pos, item in enumerate(nlargest(limit, matches()), 1)]
         if not leads:
             return page
-        free = 6 - len(reserved) - len(leads)
-        keep = [r['id'] for r in page if r['id'] not in reserved][:free]
-        ordinary = [r for r in page if r['id'] in reserved or r['id'] in keep]
-        return ordinary[:1] + leads + ordinary[1:]
+        priority = [r for r in page if r['id'] in reserved]
+        other = [r for r in page if r['id'] not in reserved]
+        return (priority + leads + other)[:6]
 
     def lookup_more(self, query, first_batch, *, question=None):
         # Rank the intact snapshot before excluding earlier hits. Filtering

@@ -24,11 +24,11 @@ _NUM = (
 )
 _ZH_UNIT = r"(?:个?(?:工作日|自然日|日历日|小时|星期|季度|月)|分钟|秒钟?|天|日|周|年)"
 _EN_UNIT = (
-    r"(?:(?:(?:business|working|calendar) )?"
+    r"(?:(?:(?:business|working|calendar|full|whole|consecutive|complete) )?"
     r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|quarters?|years?|h|d))(?![a-z])"
 )
 _UNIT = rf"(?:{_ZH_UNIT}|{_EN_UNIT})"
-_CLASSIFIERS = "个位名人件份次项条张台本套家种组批轮笔页封枚块只支辆座门场部所篇单箱"
+_CLASSIFIERS = "个位名人件份次项条张台本套家种组批轮笔页封枚块只支辆座门场部所篇单箱节堂课班趟册瓶包片串双对副排卷盒颗袋架间道扇艘户根"
 _TIME_MARK = re.compile(r"[天日周月年时分秒季钟期]|[a-z0-9]")
 _CALENDAR_MARK = re.compile(r"[点号明今后礼拜]|[a-z0-9]")
 _COUNT_MARK = re.compile(rf"[{_CLASSIFIERS}]|[a-z0-9]|[零〇一二两三四五六七八九十百千万亿半](?:[.,!?。，]|$)")
@@ -37,10 +37,12 @@ _MONTH = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"
 )
+_WEEKDAY = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+_ZH_WEEKDAY = r"(?:周|星期|礼拜)[一二三四五六日天](?!次)"
 _DATE = re.compile(
     rf"\b(?:{_MONTH} \d{{4}}|{_MONTH} \d{{1,2}}(?:st|nd|rd|th)?|\d{{1,2}}(?:st|nd|rd|th)? (?:of )?{_MONTH})(?:,? \d{{4}})?\b|"
-    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow)\b|"
-    r"(?:周|星期|礼拜)[一二三四五六日天](?!次)|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}/\d{1,2}|"
+    rf"\b(?:{_WEEKDAY}|today|tomorrow)\b|{_ZH_WEEKDAY}|"
+    r"\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{1,2}/\d{1,2}|"
     r"\d{1,2}:\d{2}(?::\d{2})?(?: ?[ap]\.?m\.?)?|\d{1,2} ?[ap]\.?m\.?|"
     rf"\d{{4}}年|{_NUM}月{_NUM}[日号]|{_NUM}点(?:{_NUM}分|半)?|[今明后]天"
 )
@@ -79,6 +81,7 @@ _IDENTIFIER = re.compile(
     r"\b[a-z]+[-_]\d+[a-z0-9_-]*"
 )
 _RATE = re.compile(
+    rf"\b(?:each|every) (?:other )?{_WEEKDAY}\b|每逢{_ZH_WEEKDAY}|"
     rf"(?:每隔?|隔) ?(?:{_NUM} ?)?{_ZH_UNIT}|{_NUM} ?{_ZH_UNIT} ?{_NUM} ?次|"
     rf"\b(?:every|each|per) (?:(?:{_NUM}|other) )?{_EN_UNIT}|"
     rf"(?:once|twice|{_NUM} times?) (?:a|an) {_EN_UNIT}|"

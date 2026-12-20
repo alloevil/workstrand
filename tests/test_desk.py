@@ -1395,6 +1395,21 @@ class WorkMemory(unittest.TestCase):
         self.assertEqual(len(page['records']), 3)
         self.assertFalse(session.query_confirmed)
 
+    def test_answer_type_never_demotes_matching_original_behind_a_weaker_lead(self):
+        from backend import tools, work_memory as wm
+        rows = [dict(self.a, id='bg%d'%i, title='', body='Orientation notice') for i in range(6)]
+        for i,text in enumerate(('Seminar lasts 90 minutes.', 'Seminar reminder.',
+                                 'Seminar sign-up.', 'An unrelated tour takes two hours.')):
+            rows.append(dict(self.a, id='it%d'%i, title='', body=text))
+        s.update(dict(rev=0, rows=rows))
+        session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥')), 1)
+        reader = tools.Reader(session, question='How long is orientation?')
+        reader.respond('look_up', dict(query='orientation'))
+        page = reader.respond('look_up_more', dict(query='seminar'))
+        target = next(r for r in page['records'] if r['id']=='it0')
+        self.assertLessEqual(page['records'].index(target)+1, target['ranks']['lexical'])
+        self.assertTrue(any('answerType' in r['ranks'] for r in page['records']))
+
     def test_answer_type_shapes_separate_clocks_counts_and_rates(self):
         from backend import answer_types as shapes
         for q, text, score in [
@@ -1421,6 +1436,12 @@ class WorkMemory(unittest.TestCase):
             ('How long?', '无相关记录', 0),
             ('When?', '前台报到', 0),
             ('When?', '后天', 1),
+            ('How often?', 'Every other Tuesday.', 2),
+            ('多久一次？', '每逢周日开放。', 2),
+            ('How long?', 'Six consecutive weeks.', 2),
+            ('需要多久？', 'Two whole months.', 2),
+            ('How many?', '教务处安排四堂公开课。', 2),
+            ('How many?', '每组十双。', 2),
             ('Who approved it?', 'Three days.', 0),
         ]:
             with self.subTest(q=q, text=text):
