@@ -133,7 +133,8 @@ def run():
                 assert len(result['items'])==expected
                 assert len(fake.calls)==2+expected
                 from backend.tools import NAMES, PROPOSALS
-                expected_tools = {k for k,v in NAMES.items() if v not in PROPOSALS} | {'check_evidence'}
+                assert 'look_up_more' not in NAMES
+                expected_tools = {k for k,v in NAMES.items() if v not in PROPOSALS} | {'check_evidence', 'look_up_more'}
                 assert {t['function']['name'] for t in fake.calls[0]['tools']} == expected_tools
                 assert 'private hidden facts' not in str(fake.calls)
                 assert result['steps'][0]['count']==expected
