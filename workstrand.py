@@ -314,7 +314,8 @@ def dispatch(server, query):
     if not isinstance(query, dict) or set(query)-{'project','day','changed','rev','view','limit','knownAt'}:
         raise ValueError('Unexpected query fields')
     scope = Scope.parse(dict(project=query['project'], knownAt=query.get('knownAt')))
-    rev, rows = scope.snapshot(server)
+    # analyze() applies the requested day, including effective spans of later notes.
+    rev, rows = scope.originals(server)
     if query.get('rev', rev) != rev:
         return None
     report = analyze(rows, query['project'], query['day'],

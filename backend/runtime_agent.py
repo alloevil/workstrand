@@ -8,6 +8,10 @@ import time
 _deadline = ContextVar('hermes_deadline', default=None)
 
 
+class ReaderInterrupted(ValueError):
+    """The worker exited or failed to return an answer after its tool calls."""
+
+
 def remaining(s):
     end = _deadline.get()
     if end is not None:
@@ -131,6 +135,9 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
     from .work_memory import ReadLimitError
     from .tools import Reader
     owner = getattr(invoke,'__self__',None)
+    delivered = None
+    if isinstance(owner, Reader) and getattr(owner.session, 'external', None):
+        delivered = owner.session.delivered_originals = {}
     payload = dict(config(s, instruction, message), tools=tools)
     if read_limit is not None:
         if type(read_limit) is not int or not 0 <= read_limit <= payload['readLimit']:
@@ -158,14 +165,17 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
                 if not line or not line.endswith(chr(10)):
                     if expired.is_set():
                         raise TimeoutError('Hermes deadline exceeded')
-                    raise ValueError('Hermes unavailable')
+                    raise ReaderInterrupted('Hermes unavailable')
                 if expired.is_set():
                     raise TimeoutError('Hermes deadline exceeded')
                 remaining(s)
                 if line.startswith('WS_RESULT='):
-                    answer = json.loads(line.split('=',1)[1])
+                    try:
+                        answer = json.loads(line.split('=',1)[1])
+                    except json.JSONDecodeError:
+                        raise ReaderInterrupted('Invalid worker response') from None
                     if not isinstance(answer, str) or not answer.strip():
-                        raise ValueError('Missing answer')
+                        raise ReaderInterrupted('Missing answer')
                     return answer
                 if line.startswith('WS_CALL='):
                     req = json.loads(line.split('=',1)[1])
@@ -188,6 +198,11 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
                     # The worker forwards this line as tool *text*, without another
                     # JSON parse. ASCII escapes would be visible to the model.
                     print(json.dumps(answer,ensure_ascii=False,separators=(',',':')),file=proc.stdin,flush=True)
+                    # A successful lookup alone does not prove delivery to the worker.
+                    if delivered is not None:
+                        for row in answer.get('records', ()):
+                            if not row.get('truncated'):
+                                delivered[row['id']] = row
         finally:
             timeout.cancel()
             if proc.poll() is None:

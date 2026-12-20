@@ -989,6 +989,39 @@ Return only the JSON object with items, without code fences."""
     return runtime_agent.run_hermes(session.server, instruction, payload, queries, reader.invoke)
 
 
+def _reader_candidates(session, query, role, lang, *, interrupted=False):
+    """Keep the binding gate independent of whether the worker produced an answer."""
+    if not session.external:
+        return set(), []
+    s = session.server
+    originals = session.sources  # Unique offered originals, excluding Wiki and external hints.
+    gated = {row['id'] for row in originals}
+    completed = None
+    if interrupted:
+        # A failing tool can have touched session.used before returning a packet.
+        # Never expand its partial reads or a clipped excerpt during recovery.
+        completed = {key for call in session.audit if call.get('valid') for key in call['sources']}
+    cards = []
+    for row in originals:
+        key = row['id']
+        if key == 'external:sag' or key not in session.allowed:
+            continue
+        if completed is not None and (key not in completed or row.get('truncated')):
+            continue
+        card = dict(((field, session.allowed[key][field]) for field in ('id','p','day','title','body')),
+                    sourceVersion=row.get('sourceVersion', 1))
+        exact = work_memory.EvidenceSession(s, work_memory.Scope.parse(
+            dict(project=card['p'], ids=[key])), session.rev)
+        if exact.days[card['p']] != session.days[card['p']]:
+            raise ValueError('Project day changed')
+        exact_card, selected = work_memory.candidate_projection(exact, key)
+        if exact_card == card and work_memory.candidate_record(row) == work_memory.candidate_record(selected):
+            fingerprint = work_memory.candidate_fingerprint(exact, query, role, lang, exact_card, selected)
+            card['candidateSelection'] = s.CANDIDATE_REVIEWS.issue(fingerprint)
+        cards.append(card)
+    return gated, cards
+
+
 def agent(s, d):
     role, lang = d.get('role', 'research'), d.get('lang', 'zh')
     query = d['q'].strip()[:1600]
@@ -1052,36 +1085,24 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
             from . import runtime_agent
             with runtime_agent.answer_budget(s):
                 with runtime_agent.reader_budget(s):
-                    raw = run_reader(session, instruction, payload, d.get('semantic') is True)
-                    candidate_sources = set(getattr(session,'external_turn_sources',set()))
-                    if session.external:
-                        # Scripted transports may invoke Reader.invoke directly. The
-                        # session's offered originals are the same unified boundary.
-                        candidate_sources.update(row['id'] for row in session.sources)
-                    candidates = []
-                    seen_candidates = set()
-                    for row in session.sources:
-                        key = row['id']
-                        if (key == 'external:sag' or key in seen_candidates
-                                or key not in candidate_sources or key not in session.allowed
-                                or session.notes[key].get('wiki')):
-                            continue
-                        seen_candidates.add(key)
-                        candidate = dict(
-                            ((field,session.allowed[key][field])
-                             for field in ('id','p','day','title','body')),
-                            sourceVersion=row.get('sourceVersion',1))
-                        exact = work_memory.EvidenceSession(
-                            s, work_memory.Scope.parse(
-                                dict(project=candidate['p'], ids=[key])), session.rev)
-                        exact_card, selected = work_memory.candidate_projection(exact, key)
-                        if (exact_card == candidate and
-                                work_memory.candidate_record(row) ==
-                                work_memory.candidate_record(selected)):
-                            fingerprint = work_memory.candidate_fingerprint(
-                                exact, query, role, lang, exact_card, selected)
-                            candidate['candidateSelection'] = s.CANDIDATE_REVIEWS.issue(fingerprint)
-                        candidates.append(candidate)
+                    try:
+                        raw = run_reader(session, instruction, payload, d.get('semantic') is True)
+                    except (runtime_agent.ReaderInterrupted, TimeoutError, ConnectionError, RuntimeError):
+                        if session.external:
+                            try:
+                                s.JOURNAL.check(session)
+                                # A worker pipe may close after a tool ran but before its reply flushed.
+                                if hasattr(session, 'delivered_originals'):
+                                    session.used = session.delivered_originals
+                                _, candidates = _reader_candidates(session, query, role, lang, interrupted=True)
+                            except ValueError:
+                                return None
+                        raise
+                    try:
+                        candidate_sources, candidates = _reader_candidates(session, query, role, lang)
+                    except ValueError:
+                        # A changed snapshot invalidates the entire turn, including local fallback.
+                        return None
                     runtime_agent.remaining(s)
                 stage = 'answer format'
                 checked = verify(raw, session.sources, lang, originals=session.allowed, rejections=rejections)
@@ -1127,9 +1148,16 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
                 delivery = 'candidates'
             elif not result['items']:
                 session.seed(query, role, False)
-    with s.db() as c:
-        if 'rev' in d and c.execute('SELECT rev FROM app').fetchone()[0] != d['rev']:
+    if session.external or 'candidateSelection' in d:
+        # Token creation or review may straddle a save or project midnight.
+        try:
+            s.JOURNAL.check(session)
+        except ValueError:
             return None
+    elif 'rev' in d:
+        with s.db() as c:
+            if c.execute('SELECT rev FROM app').fetchone()[0] != session.rev:
+                return None
     if scope.historical:
         result['snapshotText'] = session.snapshot_text()
     return dict(**result, candidates=candidates, revision=session.rev, sagText=sag_text, steps=session.steps, records=session.records, invalidations=session.invalidations,

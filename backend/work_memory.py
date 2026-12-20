@@ -240,36 +240,50 @@ class Scope:
         review_pool = {r['id']:r for r in candidates if self.include(r) and r['day'] <= cutoff}
         return facts.validate_lineage(candidates, cutoff, review_pool=review_pool)
 
-    def snapshot(self, s, rev=None, *, when=None, alerts=None, days=None):
-        when = self.valid_on or when or facts.project_day(s.opt,self.project)
+    def originals(self, s):
+        """Pin authorized inputs for lineage validation before any effective-day mask."""
         with s.db() as c:
             if self.historical:
                 # Borrowed connections can already own a transaction.
                 c.execute('SAVEPOINT agent_view')
                 try:
                     head = c.execute('SELECT rev FROM app WHERE id=1').fetchone()[0]
-                    rows = dated_rows(c, self, when, alerts)
+                    view = mem.snapshot(c, self.known_at or None)
+                    if not view['ok']:
+                        raise ValueError('Journal integrity failed')
+                    rows = view['rows']
                 finally:
                     c.execute('RELEASE agent_view')
             else:
                 snapshot = mem.verified_state(s,c)
                 head, rows = snapshot['rev'], snapshot['rows'] or []
+        return head, [r for r in rows if self.permitted(r)]
+
+    def snapshot(self, s, rev=None, *, when=None, alerts=None, days=None, source_days=None):
+        when = self.valid_on or when or facts.project_day(s.opt,self.project)
+        head, rows = self.originals(s)
         if rev is not None and rev != head:
             raise ValueError('stale')
-        # A live all-project reader can span different business dates. Apply
-        # each calendar before masking the original, not after a global mask.
+        # A known-at bound selects a journal version, not a business day.
+        # Pin every authorized project before excluding its future notes. A
+        # comparison must not reopen a project that only has future notes.
         if days is None:
             days = {}
-        if not self.historical:
+        if self.valid_on:
+            # An earlier comparison may include backfills only from originals
+            # already available on the right-hand side of the comparison.
+            if source_days is not None:
+                rows = [r for r in rows if r['day'] <= source_days.get(r['p'], '')]
+            rows = dated_rows(rows, self, alerts)
+        else:
             groups = {}
             for row in rows:
-                if not self.permitted(row):
-                    continue
                 project = row['p']
                 if project not in days:
                     days[project] = (facts.project_day(getattr(s, 'opt', {}.get), project)
                                      if self.project is None else when)
-                groups.setdefault(days[project], []).append(row)
+                if row['day'] <= days[project]:
+                    groups.setdefault(days[project], []).append(row)
             validated = {}
             for day, group in groups.items():
                 checked = self.validate(group, day)
@@ -281,11 +295,8 @@ class Scope:
         for row in rows:
             if not self.include(row):
                 continue
-            # Only an explicit as-of view may expose later aliases.
             if row.get('factLog') and not self.valid_on:
-                day = days.get(row['p'], when)
-                row = facts.mask(row, [f for f in facts.visible(row, day)
-                                       if row['day'] <= day or f['predicate'] != 'alias'])
+                row = facts.mask(row, facts.visible(row, days[row['p']]))
             selected.append(row)
         return head, selected
 
@@ -299,16 +310,12 @@ def historical_projects(s, d):
     return dict(projects=sorted({row['p'] for row in rows if not row.get('wiki')}))
 
 
-def dated_rows(c, scope, when=None, alerts=None):
-    """No live index or AI cache participates in a historical read."""
-    view = mem.snapshot(c, scope.known_at or None)
-    if not view['ok']:
-        raise ValueError('Journal integrity failed')
-    rows = scope.validate(view['rows'],when)
+def dated_rows(rows, scope, alerts=None):
+    """Validate complete sources before projecting backfilled facts to an explicit day."""
+    when = scope.valid_on
+    rows = scope.validate(rows, when)
     if alerts is not None:
         alerts.extend(facts.invalidations(filter(scope.include,rows),when))
-    if not scope.valid_on:
-        return rows
     return [item for row in rows
             if (item := facts.as_of(row, scope.valid_on, scope.start, scope.end)) is not None]
 
@@ -443,13 +450,14 @@ def _protected(row):
 
 class EvidenceSession:
     """Request-local, read-only tools. Only exposed original excerpts can support claims."""
-    def __init__(self, s, scope, rev):
+    def __init__(self, s, scope, rev, *, source_days=None):
         self.server = s
         self.scope = scope
         self.when = scope.valid_on or facts.project_day(getattr(s,'opt',{}.get),scope.project)
         self.invalidations = []
         self.days = {}
-        self.rev, self.rows = scope.snapshot(s, rev, when=self.when, alerts=self.invalidations, days=self.days)
+        self.rev, self.rows = scope.snapshot(s, rev, when=self.when, alerts=self.invalidations,
+                                              days=self.days, source_days=source_days)
         self.links = facts.decision_links(self.rows)
         # Hide unverified replacement claims from every lookup, not only history.
         broken = set(self.links['broken'])
@@ -492,6 +500,13 @@ class EvidenceSession:
             groups.setdefault(self.days.get(row['p'], self.when), []).append(row)
         return groups.items()
 
+    def timeline(self):
+        return [fact for day, group in self.by_day(self.readable) for fact in facts.timeline(group, day)]
+
+    def resolve(self, query):
+        return [entity for day, group in self.by_day(self.readable)
+                for entity in facts.resolve(group, day, query)]
+
     def revisions(self, key):
         """Audit a scoped version without returning withheld text or later transactions."""
         if key not in self.visible or self.notes[key].get('wiki'):
@@ -501,7 +516,10 @@ class EvidenceSession:
             view = mem.snapshot(c,scope.known_at or None)
             if not view['ok'] or c.execute('SELECT rev FROM app').fetchone()[0] != self.rev:
                 raise ValueError('Stale journal')
-        row = next((r for r in scope.validate(view['rows'],self.when) if r['id']==key and r['p']==self.notes[key]['p']),{})
+        project = self.notes[key]['p']
+        when = self.days.get(project, self.when)
+        rows = (r for r in view['rows'] if r['p'] == project and (scope.valid_on or r['day'] <= when))
+        row = next((r for r in scope.validate(rows, when) if r['id'] == key), {})
         result=[]
         for f in row.get('factLog',[]):
             if f['valid_from'] is None:
@@ -510,7 +528,7 @@ class EvidenceSession:
                 continue
             if not scope.start <= f['valid_from'] <= (scope.end or '9999-12-31'):
                 continue
-            if scope.valid_on and f['valid_from'] > scope.valid_on:
+            if f['valid_from'] > when:
                 continue
             proof=f['evidence']
             revision={k:f[k] for k in ('id','status','known_from','known_to','valid_from','valid_to',
@@ -524,13 +542,12 @@ class EvidenceSession:
             return {k for k,v in self.used.items() if _protected(v)}
 
     def search(self, query, semantic, limit):
-        when = self.when
         # A qualified query needs the entire projected pool, before any top-k
         # cutoff. A name-only hit must not re-enter via the graph or a parent.
         local_terms = str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off')
         if self.aliases:
-            pool = {k:v for k,v in self.visible.items() if not self.notes[k].get('wiki') and v['day'] <= when}
-            qualified = alias_search.qualified(self.aliases, pool, query, when, local_terms)
+            pool = {k:v for k,v in self.visible.items() if not self.notes[k].get('wiki')}
+            qualified = alias_search.qualified(self.aliases, pool, query, local_terms)
             if qualified is not None:
                 if not self.scope.historical:
                     with self.server.db() as c:
@@ -556,7 +573,8 @@ class EvidenceSession:
             rows, methods = mem.search(self.server, query, self.readable, semantic, limit, ranks=ranks,
                                        revision=self.rev,scoped=self.scope.project is not None or
                                        self.scope.ids is not None or bool(self.scope.start or self.scope.end))
-        linked = facts.related(self.readable, query, when)
+        groups = self.by_day(self.readable)
+        linked = [key for day, group in groups for key in facts.related(group, query, day)]
         if local_terms:
             channels,compound=terminology.candidates(query,self.visible)
             if compound:
@@ -584,12 +602,13 @@ class EvidenceSession:
             target = source.get('parent')
             if target in self.visible and self.notes[target]['p']==source['p'] and target!=key:
                 linked.append(target)
-        aliases = alias_matches(self.readable,self.visible,query,when)
+        aliases = [key for day, group in groups for key in alias_matches(group, self.visible, query, day)]
+        aliases.sort(key=lambda k: (self.visible[k]['day'], k), reverse=True)
         if aliases:
             methods.append('Scoped aliases')
             for position,key in enumerate(aliases,1):
                 ranks.setdefault(key,{})['alias']=position
-        entities = facts.resolve(self.readable,when,query)
+        entities = self.resolve(query)
         for channel,keys in [('relation',linked),('entity',[k for e in entities for k in e['sources']])]:
             if keys:
                 methods.append('Relations' if channel=='relation' else 'Entities')
@@ -598,7 +617,7 @@ class EvidenceSession:
                     ranks.setdefault(k,{})[channel]=i
         # Glossary leads cannot seed graph expansion or change an existing rank.
         def eligible():
-            return (v for k,v in self.visible.items() if not self.notes[k].get('wiki') and v['day'] <= when)
+            return (v for k,v in self.visible.items() if not self.notes[k].get('wiki'))
         if local_terms and not ranks:
             # Choose the index before filtering. Removing a primary hit first
             # would incorrectly authorize a second search for weaker spellings.
@@ -724,11 +743,10 @@ class EvidenceSession:
         return self.offer([self.allowed[key]] if key in self.allowed else [], 'open_record', True)
 
     def decisions(self):
-        when=self.when
         links=self.links
         predecessors={target:source for source,target in links['edges']}
         rows=[x for x in self.visible.values() if x['decisionStates'] or x['id'] in predecessors or x['id'] in links['broken']
-              or any(f['predicate']=='decision' for f in facts.visible(self.notes[x['id']],when))]
+              or any(f['predicate']=='decision' for f in self.effective.get(x['id'], ()))]
         result=self.offer(sorted(rows,key=lambda x:x['day'],reverse=True)[:6],'decision.history')
         for row in result:
             if row['id'] in predecessors:

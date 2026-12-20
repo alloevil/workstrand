@@ -77,6 +77,103 @@ class ProjectedSearch(TestCase):
         self.assertFalse(self.read('memory.search',dict(query='林工')))
 
 
+class ProjectCalendars(TestCase):
+    setUp, state, save = fx.Refactor.setUp, fx.Refactor.state, fx.Refactor.save
+    read = fx.Refactor.read
+
+    def clocks(self):
+        import server
+        from backend import facts
+        from datetime import datetime
+        self.config['PROJECT_TIMEZONES'] = {'East':'+14:00', 'West':'-12:00'}
+        fixed = datetime.fromisoformat('2026-04-08T10:30:00+00:00')
+        calendar = facts.project_day
+        def project_day(opt, project, instant=None):
+            return calendar(opt, project, fixed) if project else '2026-04-08'
+        clock = patch.object(facts, 'project_day', side_effect=project_day)
+        clock.start()
+        self.addCleanup(clock.stop)
+        rows = [
+            dict(id='e', p='East', day='2026-04-07', title='东侧', body='林岚接手。白榆简称 Elm。'),
+            dict(id='w', p='West', day='2026-04-07', title='西侧', body='周平值班。郑南接手。'),
+            dict(id='hit', p='East', day='2026-04-09', title='白榆校准', body='待办：核对东侧'),
+            dict(id='next', p='West', day='2026-04-08', title='明日记录', body='待办：核对西侧')]
+        self.save(rows)
+        def register(row, *changes):
+            server.dispatch('/facts', dict(project=row['p'], id=row['id'], rev=self.state()['rev'],
+                                            changes=list(changes), confirm=True))
+        register(rows[0], dict(subject='East', predicate='owner', object='林岚',
+                               valid_from='2026-04-09', quote='林岚接手'),
+                 dict(subject='白榆', predicate='alias', object='Elm',
+                      valid_from='2026-04-09', quote='白榆简称 Elm'))
+        register(rows[1], dict(subject='West', predicate='owner', object='周平',
+                               valid_from='2026-04-07', valid_to='2026-04-08', quote='周平值班'),
+                 dict(subject='West', predicate='owner', object='郑南',
+                      valid_from='2026-04-08', quote='郑南接手'))
+
+    def test_all_projects_agree_with_scoped_reads(self):
+        self.clocks()
+        for bounds in ({}, dict(knownAt=stamp(8))):
+            def read(tool, **args):
+                return self.read(tool, args, project=None, **bounds)
+            with self.subTest(bounds=bounds):
+                self.assertEqual({f['object'] for f in read('timeline.query')}, {'林岚','周平','Elm'})
+                self.assertEqual(read('entity.resolve',query='林岚')[0]['project'], 'East')
+                self.assertFalse(read('entity.resolve',query='郑南'))
+                self.assertEqual([r['id'] for r in read('memory.search',query='Elm calibration')], ['hit'])
+                self.assertEqual([r['id'] for r in read('task.list')], ['hit'])
+                self.assertFalse(read('evidence.get',id='next'))
+                self.assertFalse(read('memory.search',query='郑南'))
+                self.assertEqual([r['valid_from'] for r in read('revision.history',id='w')], ['2026-04-07'])
+                self.assertEqual({f['object'] for f in read('state.compare',day='2026-04-06')['added']},
+                                 {'林岚','周平','Elm'})
+        self.assertFalse(self.read(project=None, knownAt=stamp(7)))
+        self.assertEqual([f['object'] for f in self.read(project=None, validOn='2026-04-08',
+                                                         knownAt=stamp(8))], ['郑南'])
+
+    def test_comparison_cannot_reintroduce_future_rows(self):
+        self.clocks()
+        for ids in (None, ['w'], ['next']):
+            scope = {} if ids is None else dict(ids=ids)
+            with self.subTest(ids=ids), self.assertRaisesRegex(ValueError,'Outside effective time'):
+                self.read('state.compare', dict(day='2026-04-08'), project=None, **scope)
+        self.assertEqual(self.read('state.compare', dict(day='2026-04-09'), project=None, ids=['e']),
+                         dict(added=[], removed=[]))
+
+    def test_current_comparison_cannot_backfill_from_a_future_original(self):
+        import server
+        self.clocks()
+        server.dispatch('/facts', dict(project='West', id='next', rev=self.state()['rev'], confirm=True,
+            changes=[dict(subject='West',predicate='task',object='核对西侧',
+                          quote='核对西侧', valid_from='2026-04-06')]))
+        for bounds in ({}, dict(knownAt=stamp(8))):
+            delta = self.read('state.compare', dict(day='2026-04-07'), project=None, ids=['next'], **bounds)
+            self.assertEqual(delta, dict(added=[], removed=[]))
+            backfill, = self.read(project=None, ids=['next'], validOn='2026-04-07', **bounds)
+            self.assertEqual(backfill['object'], '核对西侧')
+
+    def test_revision_uses_the_same_prerequisites_as_the_timeline(self):
+        import server
+        self.clocks()
+        def accept(key, **fields):
+            return server.dispatch('/facts', dict(project='West', id=key, rev=self.state()['rev'],
+                confirm=True, changes=[dict(subject='West', valid_from='2026-04-06', **fields)]))['changes'][0]
+        future = accept('next', predicate='task', object='核对西侧', quote='核对西侧')
+        dependent = accept('w', predicate='phase', object='值班', quote='周平值班',
+                           supportGroups=[[future['id']]])
+        for bounds in ({}, dict(knownAt=stamp(8))):
+            revisions = self.read('revision.history', dict(id='w'), project=None, **bounds)
+            self.assertEqual(next(r['status'] for r in revisions if r['id']==dependent['id']), 'Blocked')
+            self.assertNotIn(dependent['id'], {f['id'] for f in self.read(project=None, **bounds)})
+
+    def test_ontology_uses_requested_day_not_wall_clock(self):
+        import server
+        self.clocks()
+        graph = server.dispatch('/ontology', dict(project='West',day='2026-04-08'))
+        self.assertIn('郑南',str(graph))
+        self.assertNotIn('周平',str(graph))
+
+
 class TraceScope(TestCase):
     def grade(self,task,row,extra=()):
         output=dict(runtime='Hermes Agent',delivery='answered',audit=[dict(valid=True)],
