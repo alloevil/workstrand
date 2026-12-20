@@ -1236,6 +1236,11 @@ subject 是所属对象。直接询问某个对象的负责人或阶段时，优
 人名、阶段、原因与状态逐字保留，不要改写专有词。将不同子问题分为独立条目。某一部分缺证时保留其他有据的回答，不在事实条目中追加缺证说明。逐项回答问题，用户询问理由或演变时在正文中写明原因和各次变更。引文不能代替正文。保留第一人称行动，不将项目名当作作者。若已查原文但没有依据，返回 {"items":[],"abstain":true}。
 普通结论可把对应 ref 原样放进 refs 数组。给出原因时核对 quotation 的原词。
 Use look_up for originals, including earlier uncertainty. timeline_query returns registered facts only.
+If the first batch lacks the requested subject, status, date or condition and searchReceipt.canExplore
+is true, consider look_up_more instead of another look_up. Keep the original project and subject,
+shorten or translate the core terms, and preserve qualifiers and negation. Reserve a call for
+check_evidence to examine competing records. New discoveries are candidates only, even with the
+original query. If the original evidence is insufficient, abstain.
 In a small scoped project, look_up, tasks and timeline_query can include contextRecords.
 Treat contextRecords, reformulations, entity, relation and Wiki discoveries, and additional records
 from check_evidence as navigation only. To cite them, use look_up with the full original question
@@ -1244,6 +1249,7 @@ Never cite an entity ID, a fact ID or a tool summary. A documented unknown is ev
 Return only the JSON object with items, without code fences."""
     queries = [t for t in tools.schemas() if tools.NAMES[t['name']] not in tools.PROPOSALS]
     queries.append(tools.check_evidence_schema())
+    queries.append(tools.lookup_more_schema())
     if getattr(session, 'sag_repair', None):
         queries.append(tools.sag_repair_schema())
         instruction += """
@@ -1274,6 +1280,11 @@ def _reader_candidates(session, query, role, lang, *, interrupted=False):
         # Never expand its partial reads or a clipped excerpt during recovery.
         completed = {key for call in session.audit if call.get('valid') for key in call['sources']}
     cards = []
+    # Keep the newly requested page visible under the six-card display cap.
+    # Never remove earlier originals from evidence or conflict checks.
+    if not session.external and getattr(session, 'explored_sources', None):
+        page = {key:i for i,key in enumerate(session.explored_sources)}
+        originals.sort(key=lambda row:page.get(row['id'],len(page)))
     for row in originals:
         key = row['id']
         if key not in gated or key == 'external:sag' or key not in session.allowed:

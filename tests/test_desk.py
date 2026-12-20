@@ -1333,6 +1333,114 @@ class WorkMemory(unittest.TestCase):
                         self.assertNotIn('candidateSelection',card)
                         self.assertEqual(result['rejections']['object_binding'],1)
 
+    def crowded_lookup(self):
+        from tests.test_core import stamp
+        rows = [dict(self.a, id='r%02d'%i, title='', body='Lantern dispatch %02d'%i)
+                for i in range(13)]
+        with patch.object(s.mem, 'now', return_value=stamp(6)):
+            s.update(dict(rev=0, rows=rows+[dict(self.b, body='Lantern dispatch')]))
+        return rows
+
+    def test_answer_more_discovers_unseen_originals_without_authorizing_them(self):
+        from backend import tools, work_memory as wm
+        from tests.test_core import stamp
+        self.crowded_lookup()
+        for projection in ({},dict(validOn='2025-04-02', knownAt=stamp(6))):
+            session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥', **projection)), 1)
+            reader = tools.Reader(session, question='Lantern')
+            args = dict(query='Lantern')
+            first = reader.respond('look_up', args)
+            seen = {r['id'] for r in first['records']}
+            self.assertEqual(len(seen), 6)
+            self.assertEqual(set(session.used), seen)
+            self.assertTrue(first['searchReceipt']['canExplore'])
+            self.assertEqual(reader.respond('look_up', args)['status'], 'duplicate')
+            reader.semantic = True
+            with patch.object(session, 'search', wraps=session.search) as search:
+                more = reader.respond('look_up_more', args)
+            search.assert_called_once_with('Lantern', False, 12, supplement=False)
+            new = {r['id'] for r in more['records']}
+            self.assertEqual(len(new), 6)
+            self.assertTrue(new.isdisjoint(seen))
+            self.assertNotIn('b', new | seen)
+            self.assertEqual(set(session.used), seen | new)
+            self.assertEqual(session.query_confirmed, seen)
+            self.assertTrue(new <= session.query_candidates)
+            self.assertEqual(more['remaining'], 4)
+            self.assertEqual(more['searchReceipt']['localRemaining'], 0)
+            self.assertTrue(more['searchReceipt']['candidateOnly'])
+            self.assertEqual(reader.respond('look_up', dict(query='dispatch'))['status'], 'invalid')
+            self.assertEqual(reader.respond('look_up_more', dict(query='dispatch'))['status'], 'invalid')
+            self.assertEqual(set(session.used), seen | new)
+
+    def test_answer_more_never_reopens_glossary_fill_or_counts_unranked_context(self):
+        from backend import tools, work_memory as wm
+        rows = [dict(self.a,id='p%d'%i,title='',body='Lantern') for i in range(6)]
+        s.update(dict(rev=0, rows=rows))
+        for query in ('absent','Lantern'):
+            session = wm.EvidenceSession(s, wm.Scope.parse(dict(project='星桥')), 1)
+            reader = tools.Reader(session, question='Lantern')
+            first = reader.respond('look_up', dict(query=query))
+            self.assertEqual(len(session.used), 6)
+            with patch.object(wm.lexicon, 'fill') as fill:
+                more = reader.respond('look_up_more', dict(query='Lantern missingtoken'))
+            fill.assert_not_called()
+            self.assertFalse(more['records'])
+            if query == 'absent':
+                self.assertEqual(len(first['contextRecords']), 6)
+                self.assertEqual(more['status'], 'invalid')
+            else:
+                self.assertEqual(more['status'], 'empty')
+            self.assertFalse(session.audit[-1]['sources'])
+
+    def test_answer_more_surfaces_later_read_only_candidates(self):
+        from backend import runtime_agent
+        self.crowded_lookup()
+        packets = []
+        def answer(server, instruction, payload, schemas, invoke):
+            reader = invoke.__self__
+            for name, phrase in [('look_up','dispatch'), ('look_up_more','Lantern')]:
+                packets.append(reader.respond(name, dict(query=phrase)))
+            row = packets[-1]['records'][0]
+            reader.respond('check_evidence', dict(id=row['id']))
+            return s.dump(dict(items=[dict(text=row['body'],refs=[dict(id=row['id'],quote=row['body'])])]))
+        with patch.object(runtime_agent, 'run_hermes', answer):
+            result = s.dispatch('/agent', dict(self.ask,q='Lantern'))
+        self.assertEqual(result['items'], [])
+        self.assertEqual(len(result['candidates']), 6)
+        self.assertEqual([r['id'] for r in result['candidates']], [r['id'] for r in packets[1]['records']])
+        for card in result['candidates']:
+            self.assertNotIn('candidateSelection', card)
+            self.assertIn('query_provenance', card['issues'])
+
+    def test_answer_more_requires_a_full_first_local_search_and_preserves_sag_limits(self):
+        from backend import tools, work_memory as wm
+        self.crowded_lookup()
+        self.assertNotIn('look_up_more', {t['name'] for t in tools.schemas()})
+        for first in (None,'absent','other-private','Lantern'):
+            session = wm.EvidenceSession(s, wm.Scope.parse({}), 1)
+            session.external = dict(id='external:sag')
+            session.sag_repair = Mock()
+            reader = tools.Reader(session, question='lamp', original_query='lamp')
+            if first:
+                reader.respond('look_up', dict(query=first))
+            before = set(session.sag_candidates)
+            if first == 'other-private':
+                self.assertEqual(before, {'b'})
+            self.assertEqual(reader.respond('look_up_more',dict(query='Lantern',ids=[]))['status'], 'invalid')
+            self.assertEqual(session.sag_candidates, before)
+            more = reader.respond('look_up_more',dict(query='dispatch'))
+            if first == 'Lantern':
+                self.assertEqual(len(more['records']), 6)
+                self.assertTrue({r['id'] for r in more['records']} <= session.sag_candidates)
+                self.assertFalse(more['searchReceipt']['canRepair'])
+                self.assertTrue(more['searchReceipt']['candidateOnly'])
+                self.assertEqual(reader.respond('look_up_original', {})['status'], 'empty')
+            else:
+                self.assertEqual(more['status'], 'invalid')
+                self.assertEqual(session.sag_candidates, before)
+            session.sag_repair.assert_not_called()
+
     def test_answer_provenance_a_project_or_partial_query_cannot_authorize_even_a_relevant_row(self):
         quote = '接口清单已用于试点。'
         s.update(dict(rev=0,rows=[dict(self.a,title='文章评审',body=quote)]))

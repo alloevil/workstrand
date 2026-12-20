@@ -37,6 +37,7 @@ TOOLS = {
 NAMES = {v[0]: key for key, v in TOOLS.items()}
 SCOPE_FIELDS = {'rev','project','ids','start','end','validOn','knownAt'}
 ORIGINAL_LOOKUP = 'look_up_original'
+LOOKUP_MORE = 'look_up_more'
 SAG_SEARCH = 'sag_search'
 SAG_REPAIR = 'sag_repair'
 
@@ -107,6 +108,15 @@ def original_lookup_schema():
                 parameters=dict(type='object',properties={},required=[],additionalProperties=False))
 
 
+def lookup_more_schema():
+    return dict(name=LOOKUP_MORE,
+                description=('Only after searchReceipt.canExplore. Spend the second local search on '
+                             'ranked candidates outside the first batch. Keep the original subject, '
+                             'reuse or translate short terms. These leads do not authorize an answer.'),
+                parameters=dict(type='object', properties=dict(query=dict(TEXT, maxLength=300)),
+                                required=['query'], additionalProperties=False))
+
+
 def packet(name,value,remaining):
     """Serialize the query result only at the Hermes transport boundary."""
     if name == SAG_SEARCH:
@@ -118,7 +128,7 @@ def packet(name,value,remaining):
         result.update(value)
         found=bool(value.get('items',value.get('verified',value)))
     else:
-        field='records' if name in (ORIGINAL_LOOKUP,'look_up','open_record','wiki','tasks','decision_history') else 'items'
+        field='records' if name in (ORIGINAL_LOOKUP,LOOKUP_MORE,'look_up','open_record','wiki','tasks','decision_history') else 'items'
         result[field]=value
         found=bool(value)
     # Echo only facts already exposed with their original text by session.offer.
@@ -243,6 +253,7 @@ class Reader:
         self.original_used = False
         self.answer_turn = question is not None
         self._repair_probe = None
+        self._first_batch = frozenset()
         self._question = None
         self.remaining = wm.READ_LIMIT
         if self.answer_turn:
@@ -288,13 +299,22 @@ class Reader:
                   and r.get('ranks') and _valid_ranks(r['ranks'])]
         slots = min(self.remaining, self.attempts)
         local = 2 - sum(tool == 'memory.search' for tool, _ in self.seen)
+        can_explore = (call['tool'] == 'memory.search' and local == 1 and slots > 0 and len(ranked) == 6)
+        if can_explore:
+            self._first_batch = frozenset(r['id'] for r in ranked)
+        if not self.session.external and not (can_explore or call.get('explore')):
+            return
         can_repair = (call['tool'] == 'memory.search' and not rows and len(self.session.audit) == 1
                       and slots >= 2 and self._repair_available())
         if can_repair:
             self._repair_probe = _repair_key(args['query'])
-        call['searchReceipt'] = dict(canRepair=can_repair, candidateOnly=True,
-                                     rankedOriginals=len(ranked), navigationOnly=sum(map(_evidence_lead, ranked)),
-                                     localRemaining=min(local, slots))
+        receipt = dict(canRepair=can_repair, rankedOriginals=len(ranked),
+                       navigationOnly=sum(map(_evidence_lead, ranked)), localRemaining=min(local, slots))
+        if self.session.external or call.get('explore'):
+            receipt['candidateOnly'] = True
+        if can_explore:
+            receipt['canExplore'] = True
+        call['searchReceipt'] = receipt
 
     def _repair_sag(self, args, call):
         # Even an intervening empty tool can have shown metadata. The audit includes
@@ -359,7 +379,7 @@ class Reader:
     def _record_lookup(self, call, query, rows):
         """Only an actual hit on the server-held question can bind a discovered source."""
         from .intelligence import _evidence_lead, _valid_ranks
-        original = bool(self._question) and _question_key(query) == self._question
+        original = not call.get('explore') and bool(self._question) and _question_key(query) == self._question
         call['queryOrigin'] = 'original' if original else 'repair'
         candidates, confirmed = set(), set()
         for row in rows:
@@ -455,6 +475,9 @@ class Reader:
             if self.answer_turn and name == SAG_REPAIR:
                 tool = 'sag.repair'
             call = dict(tool=tool or 'unknown',valid=False,sources=[])
+            if self.answer_turn and name == LOOKUP_MORE:
+                call['tool'] = tool = 'memory.search'
+                call['explore'] = True
             self.session.audit.append(call)
             self._current_call = call
             start = time.monotonic()
@@ -510,6 +533,13 @@ class Reader:
             value = (key,key in self.session.used)
         if tool == 'evidence.check':
             value = (key,self.session.used[key].get('truncated',False))
+        if call.get('explore'):
+            if not self._first_batch:
+                call['denied'] = 'exploration_unavailable'
+                raise ValueError('Expected a full first search')
+            # A different result window may reuse the same query, but consumes
+            # the same second-search slot as an ordinary reformulation.
+            value = [LOOKUP_MORE, value]
         signature = (tool,mem.wire(value))
         if signature in self.seen:
             self.remaining += 1
@@ -541,14 +571,17 @@ class Reader:
                 raise ValueError('Unexpected tool arguments')
             result, self._lookup_step = self.session.lookup_with_step(
                 self.original_query, True, 6)
+        elif call.get('explore'):
+            result, self._lookup_step = self.session.lookup_more(args['query'].strip(), self._first_batch)
+            self.session.explored_sources = [row['id'] for row in result]
         else:
             result = self.run(tool, args)
         call['valid']=True
         if isinstance(result,list):
             call['sources']=sorted({r['id'] for r in result if r.get('id') in self.session.visible})
+            if self.answer_turn and tool in ('memory.search','memory.original'):
+                self._search_receipt(call,result,args)
             if getattr(self.session,'external',None):
-                if self.answer_turn and tool in ('memory.search','memory.original'):
-                    self._search_receipt(call,result,args)
                 if tool == 'memory.search':
                     call['queryOrigin'] = 'external_hint'
                     call['candidateSources'] = list(call['sources'])

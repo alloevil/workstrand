@@ -542,7 +542,7 @@ class EvidenceSession:
         with self.lock:
             return {k for k,v in self.used.items() if _protected(v)}
 
-    def search(self, query, semantic, limit):
+    def search(self, query, semantic, limit, *, supplement=True):
         # A qualified query needs the entire projected pool, before any top-k
         # cutoff. A name-only hit must not re-enter via the graph or a parent.
         local_terms = str(getattr(self.server,'opt',{}.get)('LOCAL_TERMS')).casefold() not in ('0','false','off')
@@ -633,7 +633,7 @@ class EvidenceSession:
                 methods.append('Glossary leads')
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         result = [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]]
-        if (local_terms and self.scope.project and 0 < len(ordered) < limit
+        if (supplement and local_terms and self.scope.project and 0 < len(ordered) < limit
                 and all(set(v) == {'lexical'} for v in ranks.values())):
             terms = set(mem.query_tokens(query)[:64])
             if not any(terms.issubset(mem.visible_tokens(row)) for row in result):
@@ -735,6 +735,14 @@ class EvidenceSession:
     def lookup_with_step(self, query, semantic=False, limit=5):
         rows, methods = self.search(query[:300], semantic, limit)
         return self._offer(rows, ' + '.join(methods))
+
+    def lookup_more(self, query, first_batch):
+        # Rank the intact snapshot before excluding earlier hits. Filtering
+        # the pool first could change alias qualification or seed weaker leads.
+        # A larger window must not create new glossary fill slots.
+        rows, methods = self.search(query, False, 12, supplement=False)
+        unseen = [r for r in rows if r['id'] not in first_batch and not self.notes[r['id']].get('wiki')]
+        return self._offer(unseen[:6], ' + '.join(methods))
 
     def open(self, key):
         # An untrusted external excerpt can contain or invent journal IDs. It may
