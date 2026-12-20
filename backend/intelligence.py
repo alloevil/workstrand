@@ -140,7 +140,7 @@ def review(s, raw, records, lang='zh', *, originals=None, rejections=None, scope
 
 
 # A question mark qualifies the preceding clause, even when omitted in a quote.
-CLAUSE_BREAK = re.compile(r'[。；，,;！!\r\n]|(?<=[?？])')
+CLAUSE_BREAK = re.compile(r'[。；，,;！!\r\n]|(?<=[?？])|(?<=\.)(?=\s|$)')
 
 
 def event_supported(clause,event,matches,uncertain):
@@ -201,18 +201,198 @@ def upgrades_lead(text,quotes):
     return False
 
 
-def citation_context(ref,records):
-    """Expand just the touched clauses, preserving multi-clause and punctuated quotes."""
-    quote=ref['quote']
-    row=records.get(ref.get('id'),{})
+_DENIAL = re.compile(
+    r'(?:并非|并不是|不是)?(?:尚|仍|还|从|并|暂)?(?:未能|未|没有|没)|并非|不是|不再|不|无'
+    r"|\b(?:(?:did|does|do) not|not(?! only\b)(?: yet)?|never|no(?! later than\b)(?: longer)?|failed to)\b")
+_LATER = re.compile(r'^(?:但|然而)?(?:次日|随后|后来|最终|目前|现已|现在|(?:later|then|finally|subsequently|now) )')
+_WITHDRAWN = re.compile(r'的(?:说法|消息|结论|决定)(?:已经?)?被?(?:撤回|撤销|作废)$')
+_RETRACTION = re.compile(r'((?:已经?)?被?(?:撤回|撤销|作废)|it (?:was|is|has been) withdrawn)'
+                         r'(?:并改为(.+))?$')
+
+
+def _antecedent(visible, position, predicate):
+    """A bare replacement may inherit only one explicit subject of the same predicate."""
+    # Keep an unresolved binding for out-of-scope predicates. Skipping the match
+    # entirely would let an unsupported reviewer vote through on either side.
+    if (not re.fullmatch(r'[\u3400-\u9fffA-Za-z0-9._+/-]{2,60}', predicate)
+            or re.search(r'[并和与或及且]', predicate)):
+        return None
+    # Bounded look-behind inside this field and redaction span. Never expose the prior
+    # clause as independent evidence merely because a replacement is quoted.
+    before = CLAUSE_BREAK.split(visible[max(0, position-96):position].rstrip())
+    if len(before) >= 2:
+        previous = before[-2].strip().rstrip('.').removesuffix('了')
+        match = re.fullmatch(r'(\w{1,24}?)(?:已经?)?' + re.escape(predicate), previous)
+        if match and not re.search(r'和|与|或|及|均|都', match[1]):
+            return (match[1] + predicate).casefold()
+    return None
+
+
+def _citation_contexts(ref, records, inherited):
+    """Expand every hit independently, within a single visible field and redaction span."""
+    quote = ref['quote']
+    if not records or not quote:
+        yield quote
+        return
+    row = records.get(ref.get('id'), {})
     for field in ('title','body'):
         for visible in row.get(field,'').split('[excluded]'):
-            before,found,after=visible.partition(quote)
-            if found:
-                left='' if CLAUSE_BREAK.match(quote) else CLAUSE_BREAK.split(before)[-1]
-                right='' if CLAUSE_BREAK.search(quote[-1]) else CLAUSE_BREAK.split(after,1)[0]
-                return left+quote+right
-    return quote
+            offset = 0
+            while (start := visible.find(quote, offset)) >= 0:
+                # Start from the last quoted clause, even if its separator is quoted.
+                end = start + len(quote.rstrip())
+                if end > start and CLAUSE_BREAK.match(visible[end-1]):
+                    end -= 1
+                left = '' if CLAUSE_BREAK.match(quote) else CLAUSE_BREAK.split(visible[offset:start])[-1]
+                boundary = CLAUSE_BREAK.search(visible, end)
+                end = boundary.start() if boundary else len(visible)
+                context = left + visible[start:end]
+                # A citation can end inside the retraction, before the replacement.
+                if '并改为' in context:
+                    last = CLAUSE_BREAK.split(context.rstrip('.'))[-1].lstrip()
+                    later = _LATER.match(last)
+                    if later and (change := _RETRACTION.fullmatch(last, later.end())) and change[2]:
+                        base = context.rfind(last)
+                        if len(left) + len(quote.rstrip()) <= base + change.start(2):
+                            context = context[:base + change.end(1)]
+                        elif bare := re.match(r'(?:尚|仍|并)?未(?=.)', change[2]):
+                            # Validate the full literal tail before using a normalized comparison key.
+                            predicate = change[2][bare.end():].removesuffix('了')
+                            position = start - len(left) + base
+                            key = ' '.join(predicate.casefold().split())
+                            inherited[key].add(_antecedent(visible, position, predicate))
+                # A partial citation cannot hide an immediately following retraction.
+                # Do not import an uncited replacement as evidence of a new state.
+                if boundary:
+                    tail_start = boundary.end()
+                    # A period is a zero-width boundary, so skip the same match.
+                    following = CLAUSE_BREAK.search(visible, max(end+1, tail_start))
+                    raw = visible[tail_start:following.start() if following else None]
+                    tail = raw.strip().lower().rstrip('.').removesuffix('了')
+                    later = _LATER.match(tail)
+                    if later and (withdrawn := _RETRACTION.fullmatch(tail, later.end())):
+                        tail_start += len(raw) - len(raw.lstrip())
+                        context += visible[end:tail_start + withdrawn.end(1)]
+                yield context
+                offset = max(start + len(quote), end)
+
+
+def _verb_forms(word, past):
+    """Only compare a verb governed by do-support or 'failed to' with its inflections."""
+    if re.search('[^aeiou]y$', word):
+        yield word[:-1] + ('ied' if past else 'ies')
+    elif not past:
+        yield word + ('es' if word.endswith(('s','x','z','ch','sh')) else 's')
+    else:
+        yield word + ('d' if word.endswith('e') else 'ed')
+        if re.search('[^aeiou][aeiou][bdgmnpt]$', word):
+            yield word + word[-1] + 'ed'
+        # Strong verbs with the same vowel alternation (drive, ride, rise, ...).
+        if re.fullmatch('[a-z]+i[dsvtz]e', word):
+            yield word[:-3] + 'o' + word[-2:]
+
+
+def _assertion(clause, subjects=()):
+    """Compare explicit changes of polarity while keeping subject, object and identifiers."""
+    core, withdrawn = _WITHDRAWN.subn('', clause)
+    core = re.sub(r"\b(did|does|do|is|are|was|were|has|have|had)n['’]t\b", r'\1 not', core)
+    core = re.sub(r'^(there (?:is|was) (?:not )?)an? ', r'\1', core)
+    core, outer = re.subn(r'^it is not true that (?=.+\b(?:did|does|do) not (?!only\b))', '', core)
+    # An initial 未 can be part of the subject before a separate status marker.
+    first = 1 if core.startswith(subjects) else 0
+    denial = list(_DENIAL.finditer(core, first))
+    if len(denial) > 1:
+        return (clause,), None  # no inference about the scope of separate negatives
+    negative = False
+    if denial:
+        mark, = denial
+        prefix, suffix = core[:mark.start()], core[mark.end():].lstrip()
+        negative = not (outer or re.match(r'(?:并非|并不是|不是).+', mark[0]))
+        verb = re.match(r'[a-z]{2,}\b', suffix)
+        if verb and mark[0] in ('did not','does not','failed to'):
+            forms = _verb_forms(verb[0], mark[0] != 'does not')
+            keys = tuple(prefix + word + suffix[verb.end():] for word in forms)
+            return keys, None if withdrawn else negative
+        core = prefix + ('有' if mark[0] == '无' else '') + suffix
+    elif core.endswith('失败'):
+        core, negative = core[:-2] + '成功', True
+    elif core.endswith(' failed'):
+        core, negative = core[:-7] + ' succeeded', True
+    core = re.sub(r'\b(?:has|have|had) (?=[a-z]+ed\b)', '', core)
+    core = re.sub(r'已经?', '', core).strip()
+    core = re.sub(r'^(\w{1,40})由(\w{1,20})负责$', r'\2负责\1', core)
+    return (core,), None if withdrawn else negative
+
+
+def _assertions(value, subjects, *, evidence=False):
+    """Only an explicit transition within this citation can supersede its earlier state."""
+    states = defaultdict(set)
+    previous = ()
+    predicates = []
+    for clause in CLAUSE_BREAK.split(value.casefold()):
+        clause = ' '.join(clause.split()).rstrip('.').removesuffix('了')
+        if not clause:
+            continue
+        clause, later = _LATER.subn('', clause)
+        if evidence and not previous and later and (change := _RETRACTION.fullmatch(clause)):
+            # Only the replacement was cited. Its subject starts after the transition.
+            clause = change[2] or clause
+        if previous and later and (change := _RETRACTION.fullmatch(clause)):
+            for key in previous:
+                states[key] = {None}
+                if change[2]:
+                    replacements, polarity = _assertion(change[2])
+                    if any(part and key.endswith(part) for part in replacements):
+                        states[key] = {polarity}
+            previous = ()
+            continue
+        keys, polarity = _assertion(clause, subjects)
+        # The confirmation itself is denied. The embedded assertion is unverified.
+        if evidence:
+            qualifier = re.search(r'(?:尚|仍|还|暂)?(?:未|没有|不能)确认(?=.)', clause)
+            embedded, english = re.subn(r' (?:was|is|were|are) not confirmed as (?=[a-z]+ed$)', ' ', clause)
+            if qualifier or english:
+                statement = clause[qualifier.end():].strip() if qualifier else embedded
+                for key in _assertion(statement, subjects)[0]:
+                    states[key].add(None)
+        if evidence and polarity is True:
+            # A bare, complete denied predicate can be quoted without its subject.
+            # Never compare an arbitrary trailing noun or a claim naming another actor.
+            predicate = re.fullmatch(r'.+未([\u4e00-\u9fff]{2,6})|.+ (?:is|was|are|were) not ([a-z]{2,}ed)', clause)
+            if predicate:
+                predicates.append((keys[0], predicate[1] or predicate[2]))
+            active = re.match(r"(.+? )(?:did not|didn['’]t|does not|failed to) [a-z]", clause)
+            if active:
+                predicates.extend((key, key[len(active[1]):]) for key in keys if key.startswith(active[1]))
+        for key in keys:
+            if key:
+                if later:
+                    states[key].clear()
+                states[key].add(polarity)
+        previous = keys
+    for key, predicate in predicates:
+        if True in states[key]:
+            states[predicate].add(True)
+    return states
+
+
+def _reverses_assertion(text, quotes, inherited):
+    # Different subjects never override each other. Ref order is not chronology.
+    # Resolve an ambiguous leading 未 consistently on both sides of a comparison.
+    subjects = tuple({m[1] for value in [text, *quotes] for m in
+                      re.finditer(r'(?<!\w)(未\w{2,16}?)(?=已|未|没有|不)', value)})
+    evidence = defaultdict(set)
+    for quote in quotes:
+        for key, states in _assertions(quote, subjects, evidence=True).items():
+            evidence[key].update(states)
+    for key, states in _assertions(text, subjects).items():
+        claimed = states - {None}
+        for predicate, bindings in inherited.items():
+            if claimed and key.endswith(predicate) and (claimed != {True} or bindings != {key}):
+                return True
+        if claimed and key in evidence and claimed != evidence[key] - {None}:
+            return True
+    return False
 
 
 def unsupported_outcome(item,records=None):
@@ -222,7 +402,11 @@ def unsupported_outcome(item,records=None):
         # Keep English word boundaries and sentence breaks.
         value=re.sub(r'[^\S\r\n]+',' ',value.casefold())
         return re.sub(r'(?<![a-z]) | (?![a-z])','',value.replace('. ','.\n'))
-    quotes=[compact(citation_context(r,records) if records else r['quote']) for r in item['refs']]
+    inherited = defaultdict(set)
+    contexts = [context for ref in item['refs'] for context in _citation_contexts(ref, records, inherited)]
+    if _reverses_assertion(item['text'], contexts, inherited):
+        return True
+    quotes = [compact(context) for context in contexts]
     unknown={m[1] for q in quotes for m in re.finditer(
         action+r'(?:结果|状态|结论)?(?:仍|尚|还)?(?:待核实|未核实|待确认|未确认|未知)',q)}
     text=compact(item['text'])
