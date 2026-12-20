@@ -94,3 +94,47 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0
         else:
             assert final.get('tools') and readers[0].remaining == 6 - expected
         print(name, 'reads', expected, 'requests', len(calls), flush=True)
+
+    # Exercise the same reader with opt-in journal indexing. The CLI fixture
+    # searches only Markdown captured at registration. Hermes still runs in
+    # its own process against the local HTTP endpoint above.
+    from tests.test_journal_sync import IndexedCLI
+    from subprocess import CompletedProcess
+
+    question = 'help center'
+    def search(args, cwd, **kwargs):
+        assert args[-2] == question
+        docs = cli.registered[Path(cwd)]
+        assert any('常见问题页' in doc and 'FAQ' in doc for doc in docs)
+        return CompletedProcess(args, 0, 'fixture_hint_only FAQ', '')
+
+    cli = IndexedCLI(search)
+    plan = [[lookup], [resolve], [check], [timeline], [expand]]
+    calls.clear()
+    readers.clear()
+    with patch.dict(cfg, SAG_JOURNAL='1'), patch.object(s, 'MODE', 'sag-fast'), \
+            patch.object(s, '_sag_command', return_value=['sag']), patch.object(s.subprocess, 'run', cli):
+        hinted = s.dispatch('/agent', dict(q=question, rev=1, use=True, sag=True, sagContext=True,
+                                            sagJournal=True, sagMode='sag-fast', sagIndex=True))
+    assert [op for op,_,_ in cli.commands] == ['check','add','check','query','check','remove','check']
+    assert not cli.registered and not cli.commands[0][1].exists()
+    assert len(readers) == 1 and len(calls) == len(plan)+2
+    assert [a['phase'] for a in hinted['audit']] == ['discover','bind','challenge','temporal','expand']
+    assert 'external' in hinted['audit'][2]['issues']
+    assert not hinted['items'] and hinted['delivery'] == 'candidates'
+    assert 'fixture_hint_only' in str(calls[0]) and 'fixture_hint_only' not in str(calls[-1])
+    assert 'DO_NOT_SEND' not in str(calls)
+    card, = hinted['candidates']
+    assert card['id'] == 'n1'
+
+    # Selection starts a new, explicitly scoped request. No external hint or
+    # previous plan is carried over, even with a positive simulated reviewer.
+    calls.clear()
+    readers.clear()
+    plan = [[check]]
+    chosen = s.dispatch('/agent', dict(q=question, rev=1, use=True, project='FAQ', ids=['n1'],
+                                       candidateSelection=card['candidateSelection'], previous=[]))
+    assert len(readers) == 1 and len(calls) == 3
+    assert not chosen['audit'][0]['issues'] and chosen['items'][0]['refs'][0]['id'] == 'n1'
+    assert 'fixture_hint_only' not in str(calls) and 'DO_NOT_SEND' not in str(calls)
+    print('indexed hint, single-reader verification and scoped confirmation passed', flush=True)
