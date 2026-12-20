@@ -979,7 +979,7 @@ never put SAG text in it."""
 若 truncated，须 open_record 展开后再引用。用 timeline_query、revision_history 核对有效日期、冲突和替代。
 对象不明时只补查一次缺失维度，禁止重复相同调用。尚有歧义、冲突、截断或缺证时拒绝相应结论。
 工具 evidence 是当前快照的登记事实，优先读取 value 中对应属性的值。owner 的 object 是负责人姓名，
-subject 是所属对象。旧的待定记录不能推翻已生效的确认。Disputed 或 Counterevidence 不可作为已确认结论。
+subject 是所属对象。直接询问某个对象的负责人或阶段时，优先仅用对应 object 的原值作答，引用包含该值的登记原句。旧的待定记录不能推翻已生效的确认。Disputed 或 Counterevidence 不可作为已确认结论。
 人名、阶段、原因与状态逐字保留，不要改写专有词。将不同子问题分为独立条目。某一部分缺证时保留其他有据的回答，不在事实条目中追加缺证说明。逐项回答问题，用户询问理由或演变时在正文中写明原因和各次变更。引文不能代替正文。保留第一人称行动，不将项目名当作作者。若已查原文但没有依据，返回 {"items":[],"abstain":true}。
 普通结论可把对应 ref 原样放进 refs 数组。给出原因时核对 quotation 的原词。
 Use look_up for originals, including earlier uncertainty. timeline_query returns registered facts only.
@@ -1125,12 +1125,18 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
                 checked = verify(raw, session.sources, lang, originals=session.allowed, rejections=rejections)
                 # Apply to both frames and free text before the reviewer and
                 # its timeout fallback. Preserve independent supported claims.
-                kept = [item for item in checked['items'] if not any(
-                    session.answer_evidence.different_subject(ref) for ref in item['refs'])]
-                dropped = len(checked['items']) - len(kept)
-                if dropped:
-                    rejections['object_binding'] = dropped
-                    checked = dict(checked,items=kept,omitted=checked['omitted']+dropped)
+                kept = []
+                for item in checked['items']:
+                    if any(session.answer_evidence.different_subject(ref) for ref in item['refs']):
+                        reason = 'object_binding'
+                    elif (not any(ref['id'] in candidate_sources for ref in item['refs'])
+                          and session.answer_evidence.property_mismatch(item)):
+                        reason = 'fact_mismatch'
+                    else:
+                        kept.append(item)
+                        continue
+                    rejections[reason] = rejections.get(reason,0)+1
+                checked = dict(checked,items=kept,omitted=checked['omitted']+len(checked['items'])-len(kept))
                 stage = 'evidence review'
                 result = adjudicate(s, checked, session.sources, rejections, scope, question=query,
                                     candidate_sources=candidate_sources)
@@ -1145,7 +1151,7 @@ sourceType 为 wiki 的文档只能定位线索，不得作为原始日志引用
                 if candidates:
                     failure = ''
                     delivery = 'candidates'
-                elif checked['items'] or rejections.get('object_binding'):
+                elif checked['items'] or rejections.get('object_binding') or rejections.get('fact_mismatch'):
                     failure = 'unsupported'
                     delivery = 'rejected'
                 elif not checked['omitted']:

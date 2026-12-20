@@ -795,6 +795,34 @@ def _named_anchors(text, names):
     return matched
 
 
+def _property_question(question):
+    """Only direct, single-property questions have a deterministic answer slot."""
+    question = terminology.normal(question).strip().rstrip('?。').strip()
+    for predicate, pattern in (
+            ('owner', r'(.+?)(?:的?负责人是谁|由?谁负责)|(?:谁负责|who (?:owns |is responsible for |is the owner of ))(.+)'),
+            ('phase', r'(.+?)(?:处于|位于|在)(?:什么|哪个)阶段|(?:what is the phase of )(.+)')):
+        match = re.fullmatch(pattern,question)
+        if match:
+            subject = (match[1] or match[2]).strip()
+            if subject and not re.search(r'[,，、。;；?？]|以及|同时|\band\b',subject):
+                return predicate,subject
+    return None
+
+
+def _literal_answers(fact):
+    """Allow the value, the registered wording, or a literal rendering of the triple."""
+    subject,value = fact['subject'],fact['object']
+    yield value
+    yield fact['quote']
+    if fact['predicate']=='owner':
+        yield from (subject+'由'+value+'负责', subject+'的负责人是'+value,
+                    subject+'负责人是'+value, value+'负责'+subject,
+                    value+' owns '+subject, value+' is responsible for '+subject)
+    else:
+        yield from (subject+'处于'+value+'阶段', subject+'的阶段是'+value,
+                    subject+' is in the '+value+' phase')
+
+
 class AnswerEvidence:
     """Evaluate the server-held question over the entire authorized projection.
 
@@ -804,6 +832,7 @@ class AnswerEvidence:
     """
     def __init__(self, session, question):
         self.session = session
+        self.property = _property_question(question)
         pool = {k:r for k,r in session.visible.items() if not session.notes[k].get('wiki')}
         projects = {r['p'] for r in pool.values()}
         self.projects = _named_anchors(question,projects)
@@ -863,6 +892,31 @@ class AnswerEvidence:
         if any(f['status']!='Confirmed' for f in s.effective.get(key,())):
             issues.append('conflict')
         return issues
+
+    def property_mismatch(self, item):
+        """A positive review cannot reverse or substitute an explicitly registered value."""
+        if not self.property:
+            return False
+        predicate,requested = self.property
+        text = item['text'].strip().rstrip('。.')
+        for ref in item['refs']:
+            key = ref['id']
+            project = self.session.notes[key]['p']
+            facts_here = [f for f in self.session.effective.get(key,()) if f['predicate'] in facts.SINGLE]
+            if not facts_here:
+                continue
+            # Resolve an explicit project prefix and registered aliases locally.
+            subject = requested.removeprefix(terminology.normal(project)+'的')
+            names = self.resources.get(project,{})
+            targets = {name for alias in names if terminology.normal(alias)==subject for name in names[alias]}
+            if not any(f['predicate']==predicate and f['status']=='Confirmed'
+                       and (terminology.normal(f['subject'])==subject or f['subject'] in targets)
+                       and f['object'] in ref['quote']
+                       and (ref['quote'] in f['quote'] or f['quote'] in ref['quote'])
+                       and any(text==form.strip().rstrip('。.') for form in _literal_answers(f))
+                       for f in facts_here):
+                return True
+        return False
 
     def different_subject(self, ref):
         """A matching record can contain a decision about a different resource."""

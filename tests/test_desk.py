@@ -1371,6 +1371,41 @@ class WorkMemory(unittest.TestCase):
         self.assertFalse(after['records'][0]['truncated'])
         self.assertEqual(after['records'][0]['body'],original)
 
+    def test_direct_fact_answer_must_preserve_subject_property_and_value(self):
+        row=dict(self.a,body='冷却器由许工负责。\n冷却器进入装配。')
+        s.update(dict(rev=0,rows=[row]))
+        changes=[dict(subject='冷却器',predicate=predicate,object=value,
+                      valid_from=row['day'],quote=quote)
+                 for (predicate,value),quote in zip([('owner','许工'),('phase','装配')],row['body'].splitlines())]
+        s.dispatch('/facts',dict(id='a',project=row['p'],rev=1,confirm=True,changes=changes))
+        owner='冷却器由谁负责？'
+        phase='冷却器处于什么阶段？'
+        for question,line,text,expected in [
+                (owner,1,'许工',True),(owner,1,'冷却器的负责人是许工。',True),
+                (owner,1,'冷却器由许工负责。',True),(phase,2,'装配',True),
+                ('Who owns 冷却器?',1,'许工',True),('What is the phase of 冷却器?',2,'装配',True),
+                ('Who is responsible for 冷却器?',1,'许工 is responsible for 冷却器.',True),
+                (phase,2,'冷却器处于装配阶段。',True),('星桥的冷却器由谁负责？',1,'许工',True),
+                (owner,1,'冷却器由赵工负责。',False),(owner,1,'冷却器不由许工负责。',False),
+                (owner,1,'加热器由许工负责。',False),(owner,2,'许工',False),
+                (phase,1,'冷却器由许工负责。',False),(phase,2,'调试',False),
+                ('星桥的加热器由谁负责？',1,'冷却器由许工负责。',False),
+                ('Who owns 冷却器?',1,'Not 许工',False)]:
+            with self.subTest(question=question,text=text,line=line):
+                item=dict(text=text,refs=[dict(id='a',line=line)])
+                self.reply(dict(tool='open_record',id='a'),dict(items=[item]),self.supported)
+                result=s.dispatch('/agent',dict(self.ask,q=question,rev=2))
+                self.assertFalse(result['fallback'])
+                self.assertEqual(bool(result['items']),expected)
+                if not expected:
+                    self.assertEqual(result['rejections'].get('fact_mismatch'),1)
+                    self.assertEqual(result['delivery'],'rejected')
+
+    def test_direct_property_excludes_multiple_subjects_and_open_ended_questions(self):
+        from backend.work_memory import _property_question
+        for q in ['Who owns Intake and Output?', '谁负责现场，以及进展如何？', '项目负责人变更原因是什么？']:
+            self.assertIsNone(_property_question(q))
+
     def test_candidate_review_tokens_are_opaque_one_use_and_bounded(self):
         clock = [100.0]
         reviews = s.CandidateReviews(ttl=10, limit=2, now=lambda:clock[0])
