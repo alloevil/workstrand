@@ -222,7 +222,8 @@ class DeliveryEvaluation(unittest.TestCase):
             attempt()
             if 'draft' in data:
                 return json.dumps(dict(items=[dict(text=data['draft'], evidence=data['draft'])]))
-            invoke('look_up',dict(query='接口清单'))
+            # Count gateway turns on a directly bound answer lookup.
+            invoke('look_up',dict(query=data['question']))
             attempt()
             attempt()
             return '{"items":[]}'

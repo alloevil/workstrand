@@ -1284,6 +1284,147 @@ class WorkMemory(unittest.TestCase):
             result=s.dispatch('/agent',dict(self.ask,q=q,rev=3))
             self.assertEqual(bool(result['items']),ok)
 
+    def test_answer_provenance_context_and_repair_require_an_actual_original_hit(self):
+        from backend import runtime_agent
+        from tests.test_core import stamp
+        quote = '雨燕已进入试运行。'
+        with patch.object(s.mem,'now',return_value=stamp(6)):
+            s.update(dict(rev=0,rows=[dict(self.a,title='',body=quote),self.b,
+                                      dict(self.a,id='future',day='2099-04-01',body=quote)]))
+        question = '雨燕   ABC'
+        item = dict(text=quote,refs=[dict(id='a',quote=quote)])
+        def answer(server,instruction,payload,schemas,invoke):
+            reader = invoke.__self__
+            for name,args in calls:
+                reader.respond(name,args)
+            return s.dump(dict(items=[item]))
+        original = ('look_up',dict(query='  雨燕 abc '))
+        repair = ('look_up',dict(query='试运行'))
+        context = ('look_up',dict(query='未命中词'))
+        follow = [('open_record',dict(id='a')),('check_evidence',dict(id='a')),
+                  ('tasks',{}),('entity_resolve',dict(query='雨燕'))]
+        for scope in ({},dict(validOn='2025-04-02',knownAt=stamp(6))):
+            for calls,allowed in [([context,*follow],False),([repair,*follow],False),
+                                  ([('timeline_query',{})],False),([('tasks',{})],False),
+                                  ([context,original],True),([repair,original],True),
+                                  ([original,repair],True)]:
+                with self.subTest(scope=scope,calls=calls), patch.object(runtime_agent,'run_hermes',answer):
+                    self.reply(self.supported)
+                    result = s.dispatch('/agent',dict(self.ask,q=question,**scope))
+                    audit = result['audit']
+                    self.assertEqual(bool(result['items']),allowed)
+                    self.assertEqual(len(audit),len(calls))
+                    self.assertEqual([r['id'] for r in result['records']],['a'])
+                    self.assertNotIn('雨燕',str(audit))
+                    self.assertNotIn('试运行',str(audit))
+                    self.assertNotIn('未命中词',str(audit))
+                    self.assertNotIn('future',str(audit))
+                    if calls[0]==context or calls[0][0]!='look_up':
+                        self.assertEqual(audit[0]['contextSources'],['a'])
+                    self.assertEqual(audit[0]['candidateSources'],['a'])
+                    if allowed:
+                        self.assertEqual(audit[calls.index(original)]['confirmedSources'],['a'])
+                        self.assertEqual(result['candidates'],[])
+                    else:
+                        card, = result['candidates']
+                        self.assertEqual(card['issues'],['query_provenance'])
+                        self.assertNotIn('candidateSelection',card)
+                        self.assertEqual(result['rejections']['object_binding'],1)
+
+    def test_answer_provenance_a_project_or_partial_query_cannot_authorize_even_a_relevant_row(self):
+        quote = '接口清单已用于试点。'
+        s.update(dict(rev=0,rows=[dict(self.a,title='文章评审',body=quote)]))
+        for question,phrase in [('文章','星桥'),('试点状态如何？','试点'),('接口清单何时交付？','接口清单')]:
+            with self.subTest(question=question):
+                item = dict(text=quote,refs=[dict(id='a',quote=quote)])
+                self.reply(dict(tool='look_up',query=phrase),dict(items=[item]),self.supported)
+                result = s.dispatch('/agent',dict(self.ask,q=question))
+                self.assertEqual(result['items'],[])
+                self.assertEqual(result['candidates'][0]['issues'],['query_provenance'])
+                self.assertEqual(result['audit'][0]['queryOrigin'],'repair')
+
+    def test_answer_provenance_weak_lookup_then_cross_source_repair(self):
+        from tests.test_core import stamp
+        a,b = '用户反馈红松泵损坏。','红松泵已安排返修。'
+        rows = [dict(self.a,id=key,title='',body=q,day=day,
+                     decisions=[dict(quote=q,state='confirmed',version=1)])
+                for key,q,day in [('a',a,'2025-04-01'),('b',b,'2025-04-02')]]
+        with patch.object(s.mem,'now',return_value=stamp(6)):
+            s.update(dict(rev=0,rows=rows+[dict(self.b,id='outside',body=b)]))
+        refs = [dict(id=row['id'],quote=row['body']) for row in rows]
+        items = []
+        for selected in (refs[:1],refs[1:],refs):
+            items.extend([dict(frame=dict(op='before' if len(selected)==2 else 'decision'),refs=selected),
+                          dict(text=selected[0]['quote'],refs=selected)])
+        question = 'customer complaint'
+        for scope in ({},dict(validOn='2025-04-02',knownAt=stamp(6))):
+            for timeout in (False,True):
+                with self.subTest(scope=scope,timeout=timeout):
+                    self.moves = [('look_up',dict(query=q)) for q in (question,'红松泵')]
+                    votes = dict(verdicts=[dict(index=i,verdict='supported') for i in range(3)])
+                    self.chat.side_effect = [s.dump(dict(items=items)),TimeoutError() if timeout else s.dump(votes)]
+                    result = s.dispatch('/agent',dict(self.ask,q=question,**scope))
+                    self.assertEqual(result['items'],[])
+                    self.assertEqual(result['omitted'],6)
+                    self.assertEqual(result['fallback'],timeout)
+                    self.assertEqual(json.loads(self.chat.call_args.args[1])['proven'],[])
+                    self.assertEqual(result['rejections']['object_binding'],3 if timeout else 6)
+                    first,second = result['audit']
+                    self.assertEqual([first['queryOrigin'],second['queryOrigin']],['original','repair'])
+                    self.assertFalse(first.get('candidateSources'))
+                    self.assertEqual(second['candidateSources'],['a','b'])
+                    self.assertFalse(second.get('confirmedSources'))
+                    self.assertEqual({r['id'] for r in result['candidates']},{'a','b'})
+                    self.assertNotIn('outside',str(result))
+
+    def test_answer_provenance_preloaded_selection_is_distinct_from_an_id_filter(self):
+        from backend import tools,work_memory as wm,intelligence
+        quote = '青松泵需要返修。'
+        s.update(dict(rev=0,rows=[dict(self.a,body=quote),dict(self.a,id='hidden',body=quote)]))
+        request = dict(self.ask,ids=['a'])
+        session = wm.EvidenceSession(s,wm.Scope.parse(request),1)
+        reader = tools.Reader(session,question=request['q'])
+        reader.respond('look_up',dict(query='青松泵'))
+        self.assertEqual(intelligence._reader_candidates(session,request['q'],'research','zh')[0],{'a'})
+        self.assertNotIn('hidden',str(session.audit))
+        # The /agent route explicitly preloads the user's selected original.
+        item = dict(text=quote,refs=[dict(id='a',quote=quote)])
+        self.reply(dict(tool='look_up',query='青松泵'),dict(items=[item]),self.supported)
+        result = s.dispatch('/agent',request)
+        self.assertEqual(result['items'],[item])
+        self.assertNotIn('hidden',str(result))
+
+    def test_answer_provenance_same_id_current_and_retained_ranks(self):
+        from backend import tools,work_memory as wm,intelligence
+        s.update(dict(rev=0,rows=[dict(self.a,title='',body='红松泵核验。')]))
+        direct,weak = {'lexical':1},{'related':1}
+        for question,queries,ranks,pending in [
+                ('红松泵',['红松泵'],[dict(direct,related=1)],False),
+                ('红松泵',['红松泵'],[weak],False), # Still subject to the weak-lead gate.
+                ('红松泵',['红松泵','核验'],[weak,direct],True),
+                ('红松泵',['核验','红松泵'],[direct,weak],True),
+                ('红松泵',['核验','红松泵'],[weak,direct],True),
+                ('红松泵',['红松泵','核验'],[direct,weak],False),
+                ('pressure sensor',['pressure sensor'],[{'terminology':1}],False),
+                ('星桥 红杉',['星桥 红杉'],[direct],True),
+                ('星桥',['星桥'],[direct],True),
+                *[('红松泵',['红松泵'],[v],True) for v in
+                  ({'alias':1},{'vector':1},{'unknown':1},{'lexical':0},{})]]:
+            with self.subTest(question=question,queries=queries,ranks=ranks):
+                session = wm.EvidenceSession(s,wm.Scope.parse(self.ask),1)
+                reader = tools.Reader(session,question=question)
+                results = [([dict(session.visible['a'],ranks=r)],['test']) for r in ranks]
+                with patch.object(session,'search',side_effect=results) as search:
+                    for q in queries:
+                        reader.invoke('look_up',dict(query=q))
+                    self.assertEqual(search.call_count,len(queries))
+                gated,cards = intelligence._reader_candidates(session,question,'research','zh')
+                self.assertEqual(gated,{'a'} if pending else set())
+                self.assertEqual(bool(cards),pending)
+                if ranks==[weak]:
+                    self.assertTrue(intelligence._evidence_lead(session.used['a']))
+                    self.assertFalse(session.audit[0].get('confirmedSources'))
+
     def test_answer_repair_attempts_and_scope_stay_bounded(self):
         from backend import tools,work_memory as wm
         s.update(dict(rows=[self.a,self.b],rev=0))
@@ -1822,16 +1963,22 @@ class WorkMemory(unittest.TestCase):
         def before(quote):
             return dict(frame=dict(op='before'),refs=[dict(id='a',quote=quote),
                         dict(id='second',quote=two['title'])])
+        # The complete question must hit each title, independently of the project name.
+        question='远岚 开展测试'
         for rev,tail in enumerate([suffix,'\n'+q]):
             s.update(dict(rev=rev,rows=[dict(one,body=one['body'][:1500]+tail),two]))
             self.reply(dict(items=[before(q)]))
-            result=s.dispatch('/agent',dict(self.ask,q='星桥',rev=rev+1))
+            result=s.dispatch('/agent',dict(self.ask,q=question,rev=rev+1))
             self.assertEqual(result['items'],[])
             self.assertEqual(result['omitted'],1)
             self.assertNotIn(suffix,str(self.chat.call_args_list))
             if not rev:
                 self.reply(dict(tool='look_up',query='星桥'),dict(tool='open_record',id='a'),dict(items=[before(q+suffix)]))
-                expanded=s.dispatch('/agent',dict(self.ask,q='星桥'))
+                project_only=s.dispatch('/agent',dict(self.ask,q='星桥'))
+                self.assertFalse(project_only['items'])
+                self.assertEqual({c['id'] for c in project_only['candidates']},{'a','second'})
+                self.reply(dict(tool='look_up',query=question),dict(tool='open_record',id='a'),dict(items=[before(q+suffix)]))
+                expanded=s.dispatch('/agent',dict(self.ask,q=question))
                 self.assertIn('proof',expanded['items'][0])
 
     def test_free_text_cut_off_correction(self):

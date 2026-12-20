@@ -216,9 +216,16 @@ class Reader:
         self.original_query = original_query if getattr(session,'external',None) else None
         self.original_used = False
         self.answer_turn = question is not None
+        self._question = None
         self.remaining = wm.READ_LIMIT
         if self.answer_turn:
             session.answer_evidence = wm.AnswerEvidence(session,question)
+            if not session.external:
+                self._question = ' '.join(question.casefold().split())
+                self._question_terms = set(mem.query_tokens(question)[:64])
+                self._preloaded_sources = set(session.used)
+                session.query_candidates = set()
+                session.query_confirmed = set()
             self.remaining = wm.ANSWER_READ_LIMIT - int(getattr(session,'sag_retried',False))
             self.attempts = self.remaining + 2
             self.seen = set()
@@ -245,6 +252,44 @@ class Reader:
             prior = self._current_call.get('candidateSources',[])
             self._current_call['candidateSources'] = sorted(set(prior) | new)
 
+    def _record_candidates(self, call, ids):
+        self.session.query_candidates.update(ids)
+        call['candidateSources'] = sorted(set(call.get('candidateSources',())) | set(ids))
+
+    def _direct_hit(self, row):
+        from .intelligence import _evidence_lead
+        ranks = row.get('ranks')
+        if not ranks or _evidence_lead(row):
+            return False
+        # A project name can retrieve every record through metadata alone.
+        terms = self._question_terms.difference(mem.tokens(row['p']))
+        if not terms:
+            return False
+        return ('terminology' in ranks or
+                ('lexical' in ranks and not terms.isdisjoint(mem.visible_tokens(dict(row,p='')))))
+
+    def _record_lookup(self, call, query, rows):
+        """Only an actual hit on the server-held question can bind a discovered source."""
+        from .intelligence import _evidence_lead, _valid_ranks
+        original = ' '.join(query.casefold().split()) == self._question
+        call['queryOrigin'] = 'original' if original else 'repair'
+        candidates, confirmed = set(), set()
+        for row in rows:
+            key = row['id']
+            if key in self._preloaded_sources or self.session.notes[key].get('wiki'):
+                continue
+            hits = (row,self.session.used[key])
+            # Preserve the existing verbatim-only rule for original weak hits.
+            # Never clear an earlier candidate just because it reappears here.
+            if original and all(_valid_ranks(r.get('ranks')) and _evidence_lead(r) for r in hits):
+                continue
+            candidates.add(key)
+            if original and all(self._direct_hit(r) for r in hits):
+                confirmed.add(key)
+        self._record_candidates(call,candidates)
+        self.session.query_confirmed.update(confirmed)
+        call['confirmedSources'] = sorted(confirmed)
+
     def _context(self, name):
         """Bounded adjacent originals in an explicitly selected project, never a wider search."""
         session = self.session
@@ -259,6 +304,8 @@ class Reader:
         self.context_sent = True
         extras = session.offer(rows, 'Project snapshot')
         self._current_call['contextSources'] = [r['id'] for r in extras]
+        if self._question is not None:
+            self._record_candidates(self._current_call,self._current_call['contextSources'])
         return extras
 
     def respond(self, name, args):
@@ -393,6 +440,8 @@ class Reader:
                 elif tool == 'memory.original':
                     call['confirmedSources'] = list(call['sources'])
                     self.session.original_matches.update(call['sources'])
+            elif self._question is not None and tool == 'memory.search':
+                self._record_lookup(call,args['query'],result)
         if name == 'state_compare':
             for side in ('added','removed'):
                 if len(result[side])>24:

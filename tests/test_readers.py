@@ -125,7 +125,8 @@ def run():
         with patch.object(s,'DATA',Path(root)),patch.object(s,'AUTO',False),patch.object(s,'opt',side_effect=lambda k,d='':cfg.get(k,d)):
             s.setup()
             s.update(dict(rev=0,rows=[entry(1),{**entry(2),'p':'Outside','body':'private hidden facts'}]))
-            for fake.query,fake.quote,expected in [('FAQ','常见问题页',1),('Other','不存在',0)]:
+            # Exercise transport with a full question that actually hits the title.
+            for fake.query,fake.quote,expected in [('文章','常见问题页',1),('Other','不存在',0)]:
                 fake.calls.clear()
                 result=s.dispatch('/agent',dict(project='FAQ',q='文章',use=True))
                 assert result['runtime']=='Hermes Agent',(mode,result['runtime'])
@@ -141,8 +142,12 @@ def run():
                     assert not result['items'] and result['records'][0]['id']=='n1'
             print(mode,'scoped tool, citations and rejection OK')
             fake.calls.clear()
-            fake.extra_reads=True
             fake.query,fake.quote='FAQ','常见问题页'
+            result=s.dispatch('/agent',dict(project='FAQ',q='文章',use=True))
+            assert not result['items'] and result['candidates'][0]['issues']==['query_provenance']
+            fake.calls.clear()
+            fake.extra_reads=True
+            fake.query='文章'
             result=s.dispatch('/agent',dict(project='FAQ',q='文章',use=True))
             assert result['runtime']=='Hermes Agent' and not result['fallback'],result
             assert result['items'][0]['refs'][0]['id']=='n1'

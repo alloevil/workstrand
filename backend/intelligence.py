@@ -1002,8 +1002,9 @@ subject 是所属对象。直接询问某个对象的负责人或阶段时，优
 普通结论可把对应 ref 原样放进 refs 数组。给出原因时核对 quotation 的原词。
 Use look_up for originals, including earlier uncertainty. timeline_query returns registered facts only.
 In a small scoped project, look_up, tasks and timeline_query can include contextRecords.
-These are adjacent original logs, not keyword hits. Read them even when status is empty.
-Cite records or contextRecords. Never cite an entity ID, a fact ID or a tool summary. A documented unknown is evidence.
+Treat contextRecords and reformulated searches as navigation only. Before citing their originals,
+use look_up with the full original question and require a direct match in the visible title or body.
+Never cite an entity ID, a fact ID or a tool summary. A documented unknown is evidence.
 Return only the JSON object with items, without code fences."""
     queries = [t for t in tools.schemas() if tools.NAMES[t['name']] not in tools.PROPOSALS]
     queries.append(tools.check_evidence_schema())
@@ -1018,6 +1019,11 @@ def _reader_candidates(session, query, role, lang, *, interrupted=False):
     originals = session.sources
     # Recheck all offered originals even if the agent skipped check_evidence.
     issues = {row['id']:session.answer_evidence.issues(row['id']) for row in originals}
+    if not session.external:
+        pending = session.query_candidates - session.query_confirmed
+        for key in pending.intersection(issues):
+            if not issues[key]:
+                issues[key] = ['query_provenance']
     gated = {key for key,problems in issues.items() if problems}
     completed = None
     if interrupted:
@@ -1035,7 +1041,7 @@ def _reader_candidates(session, query, role, lang, *, interrupted=False):
             continue
         # Narrowing to a single ID must not discard a known conflict,
         # contradict an explicit project, or reopen a historical projection.
-        if (not session.scope.full_project or {'wrong_project','conflict'}.intersection(issues[key])
+        if (not session.scope.full_project or {'wrong_project','conflict','query_provenance'}.intersection(issues[key])
                 or ('unbound' in issues[key] and session.answer_evidence.targets)
                 or (not session.external and row.get('truncated'))):
             cards.append(dict({k:row[k] for k in ('id','p','day','title','body','sourceVersion')},

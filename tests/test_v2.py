@@ -235,7 +235,8 @@ class CoreV2(unittest.TestCase):
                 return json.dumps(dict(items=[dict(text=flow.DRAFT,project='北桐',evidence='北桐完成了夹具复检',
                        fields=[dict(name='waiting',quote='等待承运方补发回执')],facts=[])]))
             if invoke and 'question' in data:
-                invoke('look_up',{'query':'试点'})
+                # Bind the scripted answer to the complete question, not a chosen keyword.
+                invoke('look_up',{'query':data['question']})
             return json.dumps(dict(items=[dict(text='已暂停',refs=[dict(id='stop',quote=flow.SOURCE)])]))
         import tempfile
         from pathlib import Path

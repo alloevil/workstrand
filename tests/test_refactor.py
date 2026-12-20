@@ -244,7 +244,8 @@ class Refactor(unittest.TestCase):
         self.accept(self.owner,self.phase)
         self.config.update(MODEL_URL='https://invalid/chat/completions',MODEL_NAME='test')
         def answer(server,instruction,payload,schemas,invoke):
-            rows=invoke('look_up',dict(query='星桥'))
+            # Both originals contain the question's verb, independent of project metadata.
+            rows=invoke('look_up',dict(query=payload['question']))
             self.assertEqual({r['id'] for r in rows},{'n','n2'})
             refs=[r['citation'] for r in rows]
             self.assertEqual(refs,[dict(id=r['id'],line=1) for r in rows])
