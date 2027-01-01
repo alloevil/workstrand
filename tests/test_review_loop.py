@@ -488,3 +488,94 @@ class ReviewLoop(unittest.TestCase):
         self.assertEqual(len(result['items']),1)
         when='联测周三在校准完成后立即启动。'
         self.assertEqual(self._review_parts([when],[(part,[0])])['missing'],[])
+
+    def test_owner_and_date_do_not_cross_subjects(self):
+        for key in ('评审','演练'):
+            parts=[('东区'+key+'何时举行',[0]),('西区'+key+'由谁负责',[1])]
+            for schedule,owner,want in [('东区','西区',[]),('东区','东区',[parts[1][0]]),
+                                        ('西区','东区',[p for p,_ in parts])]:
+                with self.subTest(schedule=schedule,owner=owner):
+                    r=self._review_parts([schedule+key+'定于周五。',owner+key+'由罗工负责。'],parts)
+                    self.assertEqual(r['missing'],want)
+                    self.assertEqual(len(r['items']),2-len(want))
+
+    def test_same_relation_still_needs_both_objects(self):
+        parts=[('东区评审谁负责',[0]),('西区评审谁负责',[0])]
+        r=self._review_parts(['东区评审由罗工负责。'],parts)
+        self.assertEqual(r['missing'],[parts[1][0]])
+        r=self._review_parts(['东区评审由罗工负责，西区评审由杜工负责。'],parts)
+        self.assertFalse(r['missing'])
+
+    def test_unambiguous_index_swap_must_keep_both_literal_answers(self):
+        reviewed=[('物流演练何时举行',[1]),('物流演练由谁负责',[0])]
+        bodies=['物流演练定于周四。','物流演练由沈工负责。']
+        r=self._review_parts(bodies,reviewed)
+        self.assertFalse(r['missing'])
+        self.assertEqual(len(r['items']),2)
+        r=self._review_parts([bodies[0],'物流演练资料由沈工负责。'],reviewed)
+        self.assertTrue(r['missing'])
+
+    def test_seen_date_must_match_event_and_action(self):
+        for part in ['仓储联测何时启动','仓储联测什么时候启动']:
+            for quote,expected in [('仓储联测定于周三启动。',True),('仓储联测定于周三结束。',False),
+                                   ('仓储联测动员会定于周三启动。',False),('仓储联测原定周三启动，后取消。',False)]:
+                with self.subTest(part=part,quote=quote):
+                    self.assertEqual(s.intel._fills_seen_gap(part,quote,[dict(text='仓储联测由沈工负责。')]),expected)
+
+    def test_measured_english_statement_keeps_unit_and_scale(self):
+        quote='The finished panel thickness is 12.5 mm.'
+        for claim,reject in [
+                ('The finished panel thickness is 12.5 cm.',True),
+                ('The finished panel thickness is 12.50 mm.',False),
+                ('The finished panel thickness is 12.5 mm.',False),
+                ('The finished panel thickness is 125 mm.',True)]:
+            with self.subTest(claim=claim):
+                item=dict(text=claim,refs=[dict(id='0',quote=quote)])
+                self.assertEqual(s.intel.unsupported_outcome(item,questions=['最终厚度是多少']),reject)
+
+    def test_swapping_two_named_events_requires_unique_matches(self):
+        notes=['西区演练定于周三。','东区演练定于周五。']
+        parts=[('东区演练何时举行',[0]),('西区演练何时举行',[1])]
+        answer=self._review_parts(notes,parts)
+        self.assertFalse(answer['missing'])
+        self.assertEqual(len(answer['items']),2)
+        answer=self._review_parts([notes[0],'南区演练定于周五。'],parts)
+        self.assertTrue(answer['missing'])
+
+    def test_numeric_identifiers_are_exact_without_changing_date_semantics(self):
+        question=['原文记的是什么']
+        for source, claim, reject in [
+                ('设备编号为 730-118-21。','设备编号为 730-118-2。',True),
+                ('设备编号为 730-118-21。','设备编号为 730-118-221。',True),
+                ('设备编号为 730-118-21。','设备编号为 730-118-021。',True),
+                ('新批次 24-002-18。','新批次 24-002-18。',False),
+                ('交付日期为 2026-04-09。','交付日期为 2026-4-9。',False),
+                ('样机厚度为 1.20 mm。','样机厚度为 1.2 mm。',False),
+                ('上次测得 21 个。','上次测得 21 个。',False)]:
+            with self.subTest(claim=claim):
+                item=dict(text=claim,refs=[dict(id='0',quote=source)])
+                self.assertEqual(s.intel.unsupported_outcome(item,questions=question),reject)
+
+    def test_modal_contractions_and_emphatic_denials(self):
+        for quote,claim,reject in [
+                ('We did not change the date.','We did change the date.',True),
+                ('Reed cannot ship today.','Reed can ship today.',True),
+                ("Reed can't ship today.",'Reed can ship today.',True),
+                ("They couldn't ship today.",'They could ship today.',True),
+                ("They wouldn't ship today.",'They would ship today.',True),
+                ("We won't go tomorrow.",'We will go tomorrow.',True),
+                ("They didn't sign.","They didn't sign.",False),
+                ("We won't go tomorrow.",'We will not go tomorrow.',False),
+                ('They did not only sign the plan.','They did sign the plan.',False)]:
+            with self.subTest(quote=quote):
+                item=dict(text=claim,refs=[dict(id='0',quote=quote)])
+                self.assertEqual(s.intel.unsupported_outcome(item,questions=['What happened?']),reject)
+
+    def test_changes_to_embedded_numbers_do_not_borrow_digits_from_other_fields(self):
+        for quote,claim in [
+                ('申请单 700-515-24 由 4 组复核。','申请单 700-515-44 由 4 组复核。'),
+                ('We have 2 shelves and 18 boxes.','We have 2 shelves and 12 boxes.'),
+                ('A组有2个计划，实际订购18套。','A组有2个计划，实际订购12套。')]:
+            with self.subTest(quote=quote):
+                item=dict(text=claim,refs=[dict(id='0',quote=quote)])
+                self.assertTrue(s.intel.unsupported_outcome(item,questions=['具体记录是什么']))

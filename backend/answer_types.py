@@ -167,3 +167,89 @@ def score(kind: str, text: str) -> int:
     if kind == "calendar" and _LIMIT.search(text) and _SPAN.search(text):
         return 1
     return 0
+
+
+# Context-free matches are hints only. For a short explicit statement we can
+# check whether the requested relation and its argument share the same clause.
+_EVENT = r'[\w·-]{2,48}?'
+_WHEN = re.compile(rf'({_EVENT})(?:的?(?:时间|日期))?(?:是|在)?(?:何时|什么时候|哪天|何日|几号)(\w{{0,8}})')
+_OWNER = re.compile(rf'({_EVENT})(?:由?谁负责|的?负责人(?:是?谁|呢))|谁负责({_EVENT})')
+_ASSIGNMENT = re.compile(
+    rf'({_EVENT})(?:由[\w·-]{{2,16}}(?:负责|主管|牵头)|的?负责人[是为:][\w·-]{{2,16}})|'
+    rf'[\w·-]{{2,16}}负责({_EVENT})'
+)
+_SCHEDULE = re.compile(
+    rf'({_EVENT})(?:的?(?:时间|日期))?(?:定[于在]|安排在|将在|在|于|是|为|:)?'
+    rf'(?:[上下本这]个?)?(?:\d{{4}}年(?=\d{{1,2}}月))?(?:{_DATE.pattern})'
+    rf'(?:[上中下]午|晚上|早上)?(\w{{0,8}})'
+)
+_QUALIFIED = re.compile(r'[?若拟未否或不]|如果|可能|预计|原定|取消|撤销|改为|待定|待确认|计划|暂定')
+
+
+def _request(part):
+    part = _clean(part).rstrip('?.。').removeprefix('请问')
+    if re.search(r'[和与及或]|分别|何地|最终|实际|原定', part):
+        return None
+    if m := _WHEN.fullmatch(part):
+        return 'calendar', m[1], m[2].removesuffix('的')
+    if m := _OWNER.fullmatch(part):
+        return 'owner', m[1] or m[2], ''
+    return None
+
+
+def request_subject(part):
+    """Name in a simple explicit question, or None for a context-dependent one."""
+    request = _request(part)
+    return request[1] if request else None
+
+
+def _clause_binding(request, clause):
+    kind, subject, action = request
+    if _QUALIFIED.search(clause) or _UNSETTLED.search(clause):
+        return None
+    if kind == 'owner':
+        if m := _ASSIGNMENT.fullmatch(clause):
+            return (m[1] or m[2]) == subject
+    elif m := _SCHEDULE.fullmatch(clause):
+        if action and m[1] == subject + action and not m[2]:
+            return True
+        if m[1] != subject:
+            return False
+        # Extra location or timing information is not an incompatible
+        # milestone. Leave unparsed complements to the semantic review.
+        if m[2] and action:
+            if action == m[2]:
+                return True
+            actions = {action, m[2]}
+            if actions & {'启动', '开始', '举行', '进行'} and actions & {'完成', '结束', '终止', '停用'}:
+                return False
+        elif (m[2] or action) in ('', '举行', '启动', '开始', '进行'):
+            return True
+    return None
+
+
+def binding(part, quote):
+    """True for an explicit local binding, False for a mismatch, else None.
+
+    Compare each subject with the relation in its own clause. A date belonging
+    to an adjacent subject must not be lent to the requested event.
+    """
+    request = _request(part)
+    if request:
+        results = {_clause_binding(request, clause.strip())
+                   for clause in re.split(r'[。.,;!\n]', _clean(quote)) if clause.strip()}
+        if True in results:
+            return True
+        if False in results:
+            return False
+        if '?' in quote or '？' in quote:
+            return False
+    return None
+
+
+def date_completion(part, quote):
+    """An already visible date may fill a gap only for a single direct event."""
+    request = _request(part)
+    clause = _clean(quote).removesuffix('。').removesuffix('.')
+    return bool(request and request[0] == 'calendar' and
+                _clause_binding(request, clause) is True)

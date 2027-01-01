@@ -207,7 +207,7 @@ def upgrades_lead(text,quotes):
 
 _DENIAL = re.compile(
     r'(?:并非|并不是|不是)?(?:尚|仍|还|从|并|暂)?(?:未能|未|没有|没)|并非|不是|不再|不|无'
-    r"|\b(?:(?:did|does|do) not|not(?! only\b)(?: yet)?|never|no(?! later than\b)(?: longer)?|failed to)\b")
+    r"|\b(?:(?:did|does|do) not(?! only\b)|not(?! only\b)(?: yet)?|never|no(?! later than\b)(?: longer)?|failed to)\b")
 _LATER = re.compile(r'^(?:但|然而)?(?:次日|随后|后来|最终|目前|现已|现在|(?:later|then|finally|subsequently|now) )')
 _WITHDRAWN = re.compile(r'的(?:说法|消息|结论|决定)(?:已经?)?被?(?:撤回|撤销|作废)$')
 _RETRACTION = re.compile(r'((?:已经?)?被?(?:撤回|撤销|作废)|it (?:was|is|has been) withdrawn)'
@@ -299,7 +299,10 @@ def _verb_forms(word, past):
 def _assertion(clause, subjects=()):
     """Compare explicit changes of polarity while keeping subject, object and identifiers."""
     core, withdrawn = _WITHDRAWN.subn('', clause)
-    core = re.sub(r"\b(did|does|do|is|are|was|were|has|have|had)n['’]t\b", r'\1 not', core)
+    core = re.sub(r"\bwon['’]t\b", "will not", core)
+    core = re.sub(r"\b(?:cannot|can['’]t)\b", "can not", core)
+    core = re.sub(r"\b(did|does|do|is|are|was|were|has|have|had|could|should|would|must)n['’]t\b",
+                  r'\1 not', core)
     core = re.sub(r'^(there (?:is|was) (?:not )?)an? ', r'\1', core)
     core, outer = re.subn(r'^it is not true that (?=.+\b(?:did|does|do) not (?!only\b))', '', core)
     # An initial 未 can be part of the subject before a separate status marker.
@@ -316,6 +319,8 @@ def _assertion(clause, subjects=()):
         if verb and mark[0] in ('did not','does not','failed to'):
             forms = _verb_forms(verb[0], mark[0] != 'does not')
             keys = tuple(prefix + word + suffix[verb.end():] for word in forms)
+            if mark[0] in ('does not','did not'):
+                keys += (prefix + mark[0].removesuffix('not') + suffix,)
             return keys, None if withdrawn else negative
         core = prefix + ('有' if mark[0] == '无' else '') + suffix
     elif core.endswith('失败'):
@@ -555,6 +560,11 @@ def _explicit_values(value):
     for m in re.finditer(r'(?<![a-z0-9_-])[a-z][a-z0-9]{0,15}(?:[-_][a-z0-9]{1,16}){1,8}(?![a-z0-9_-])',value):
         if re.search(r'\d',m[0]):
             values['id'].add(m[0])
+    # A numeric identifier is opaque. In particular, deleting digits or
+    # changing a leading zero matters. Calendar dates have their own type.
+    for m in re.finditer(r'(?<![a-z0-9_-])\d{1,16}(?:-\d{1,16}){2,8}(?![a-z0-9_-])',value):
+        if not re.fullmatch(r'\d{4}-\d\d?-\d\d?',m[0]):
+            values['numeric_id'].add(m[0])
     for m in re.finditer(r'(?<![\d.])(\d{1,12})\s*(['+_shapes._CLASSIFIERS+r'])(?![万亿])',value):
         values['count',m[2]].add(int(m[1]))
     for clause in CLAUSE_BREAK.split(value):
@@ -562,6 +572,10 @@ def _explicit_values(value):
                              r'由(?!于)([\u3400-\u9fff·]{2,8}?)(?:负责|牵头|主管)',clause):
             values['owner'].add(m[1] or m[2])
     return values
+
+
+_TERMINAL_READING = re.compile(
+    r'(.{1,160}?\s)([-+]?[0-9]{1,16}(?:\.[0-9]{1,12})?)\s*([a-zA-Z°μ%/]{1,10})[.。]?')
 
 
 def _changed_detail(text, quotes, questions):
@@ -578,6 +592,13 @@ def _changed_detail(text, quotes, questions):
     if text!=quotes[0] and questions:
         # Compare like with like before looking for one contiguous edit.
         # A paraphrase can change several values in different positions.
+        # Punctuation stripping below can turn 1.25 into 125. For the
+        # same literal label compare value and case-sensitive unit first.
+        reading = _TERMINAL_READING.fullmatch(text.strip())
+        original = _TERMINAL_READING.fullmatch(quotes[0].strip())
+        if reading and original and reading[1]==original[1]:
+            from decimal import Decimal
+            return (Decimal(reading[2]),reading[3])!=(Decimal(original[2]),original[3])
         claimed = _explicit_values(text)
         if claimed:
             cited = _explicit_values(quotes[0])
@@ -592,6 +613,13 @@ def _changed_detail(text, quotes, questions):
     while end<min(len(a),len(b))-left and a[-1-end]==b[-1-end]:
         end += 1
     extra,was = a[left:len(a)-end],b[left:len(b)-end]
+    # A changed digit can occur elsewhere in the original. Compare the
+    # numeric groups in their own positions, including all parts of IDs.
+    if extra.isdecimal() and was.isdecimal() and re.sub(r'\d+','#',a)==re.sub(r'\d+','#',b):
+        def numbers(value):
+            return [v.lstrip('0') or '0' for v in re.findall(r'\d+',value)]
+        if numbers(a)!=numbers(b):
+            return True
     if not extra or not was or extra in b:
         return False
     # A past-tense figure cannot be reported as a current one merely
@@ -905,6 +933,40 @@ def _names_owner(part,quote):
     return any(m[1] in part for m in re.finditer(r'负责([\w-]{2,36})(?=[，。；,;!?！？]|$)',quote))
 
 
+def _align_literals(parts, items, sources, gated, decisions):
+    """Correct an index permutation, never a verdict or an empty mapping."""
+    if (len(parts)!=2 or len(items)!=2 or any(v!='supported' for v in decisions.values())
+            or any(len(row['indices'])!=1 for row in parts)
+            or parts[0]['indices']==parts[1]['indices']):
+        return
+    projects = set()
+    for item in items:
+        if 'proof' in item or len(item['refs'])!=1:
+            return
+        ref, = item['refs']
+        key = ref['id']
+        row = sources[key]
+        if (key in gated or _evidence_lead(row) or row.get('truncated') or
+                item['text']!=ref['quote'] or ref['quote']!=row['body'].strip()):
+            return
+        projects.add(row['p'])
+    names = {_shapes.request_subject(row['part']) for row in parts} - {None}
+    if len(projects)!=1 or not names:
+        return
+    for row in parts:
+        part = row['part']
+        if not _shapes.request_subject(part):
+            if len(names)!=1:
+                return
+            part = next(iter(names))+part
+        i, = row['indices']
+        current = _shapes.binding(part,items[i]['text'])
+        if current is True or _shapes.binding(part,items[1-i]['text']) is not True:
+            return
+    for row in parts:
+        row['indices'] = [1-row['indices'][0]]
+
+
 def _checked_parts(parts, decisions, items, sources, questions, deferred, *, repair):
     """Verify coverage per question span, never across sibling spans.
 
@@ -923,6 +985,9 @@ def _checked_parts(parts, decisions, items, sources, questions, deferred, *, rep
                 continue
             item = items[i]
             text = _shapes._clean(item['text'])
+            if ((len(parts)>1 or repair) and 'proof' not in item and len(item['refs'])==1
+                    and item['text']==item['refs'][0]['quote'] and _shapes.binding(part,text) is False):
+                continue
             # Check each binding of a reused answer separately. A date
             # alone does not also identify the person in charge.
             if len(parts)>1 or repair:
@@ -1014,6 +1079,8 @@ def adjudicate(s, result, records, rejections, scope, *, question=None, candidat
         for index in decisions:
             questions[index].append(question)
     elif question and coverage(question, parts, decisions)['coverage'] != 'unknown':
+        if not repair and not result['omitted']:
+            _align_literals(parts,items,{r['id']:r for r in records},set(candidate_sources or ()),decisions)
         for row in parts:
             for index in row['indices']:
                 questions[index].append(row['part'])
@@ -1969,6 +2036,8 @@ def _fills_seen_gap(part, quote, retained):
     text = quote.strip().rstrip('。.')
     if not text or re.search(r'[，。；,;!！?？\n]|(?:未|不|拟|计划|待定|可能|取消|改由|若|如果)',text):
         return False
+    if _shapes.date_completion(target,quote):
+        return True
     before, marker, after = target.partition('谁')
     if not marker or marker in after:
         return False
