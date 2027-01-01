@@ -199,6 +199,7 @@ entries = [
     'tests/test_journal_wiki_flow.py',
     'tests/test_verified_qa_flow.py',
     'tests/test_evidence_scope.py',
+    'tests/test_memory_scaling.py',
     'tests/test_expanded_candidate.py',
     'tests/test_review_loop.py',
     'tests/test_v2.py',

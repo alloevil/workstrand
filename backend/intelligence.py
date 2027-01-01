@@ -529,6 +529,63 @@ def _promotes_original_plan(questions, text, quotes):
                for c in CLAUSE_BREAK.split(text))
 
 
+def _changed_detail(text, quotes):
+    """An otherwise copied assertion cannot silently replace a factual span.
+
+    Work only on short, single-source claims. Leave translations, short
+    extracts and genuinely composite explanations to the semantic review.
+    """
+    if len(quotes)!=1 or max(len(text),len(quotes[0]))>768:
+        return False
+    def compact(value):
+        return re.sub(r'[\s,.。:;，；：!?！？“”"‘’]+','',_shapes._clean(value))
+    a,b = compact(text),compact(quotes[0])
+    if not a or not b or a in b:
+        return False
+    left = 0
+    while left<min(len(a),len(b)) and a[left]==b[left]:
+        left += 1
+    end = 0
+    while end<min(len(a),len(b))-left and a[-1-end]==b[-1-end]:
+        end += 1
+    extra,was = a[left:len(a)-end],b[left:len(b)-end]
+    if not extra or not was or extra in b:
+        return False
+    # Require an actual substitution rather than a new explanation.
+    if left+end < 4 or left+end < max(len(extra),len(was)):
+        return False
+    if re.search(r'\d',extra+was):
+        return bool(set(re.findall(r'\d+',a))-set(re.findall(r'\d+',b)))
+    return (not _UNSET.search(text) and not _UNSET.search(extra)
+            and not re.fullmatch(r'已经?|了|是|为|的|在|由|将|于|至|和',extra)
+            and (len(extra)>1 or len(was)==1))
+
+
+def _unfilled_slot(questions, text):
+    """A quotation can be true yet fail to supply a requested value."""
+    if len(questions)!=1 or _UNSET.search(text) or re.search(
+            r'尚未|未能|取消|撤销|推迟待|不详|未提供|未披露|待核实|未记录|未说明|不确定|'
+            r'\b(?:unknown|uncertain|pending|not (?:known|yet|provided|recorded))\b',text):
+        return False
+    q = questions[0]
+    if re.search(r'以及|分别|[,，；;]|\band\b',q):
+        return False
+    calendar = _shapes.intent(q)=='calendar'
+    if calendar and not _has_date(text) and not re.search(
+            r'本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
+            r'(?:\d+|[一二三四五六七八九十]+)[月号日]|[早午晚]上?|上午|下午',text):
+        return True
+    if re.search(r'金额|多少钱|多少元|\bhow much (?:did|was|is|were)\b',q,re.I) and not re.search(_shapes._NUM,text):
+        return True
+    if (_ORIGINAL_PLAN.search(text) and re.search(r'最终|最新|最后|现在|目前|当前',q)
+            and not re.search(r'原[先定]|最初|之前',q)
+            and not re.search(r'改[为到至用]|最终|最新|确认|现[在定]|后来|随后',text)):
+        return True
+    return bool(calendar and re.search(r'实际|通过|完成|完工',q)
+                and re.search(r'计划|安排|预计|改到|改至|原定|暂定',text)
+                and not re.search(r'通过|完成|完工|实际|已于',text))
+
+
 def unsupported_outcome(item,records=None,*,questions=()):
     """An unknown outcome does not support a positive or a negative result."""
     action=r'(验收|付款|审核|审批|交付|签收|测试)'
@@ -566,6 +623,9 @@ def unsupported_outcome(item,records=None,*,questions=()):
         r'(?:尚待|等待|仍待|待|无法确认(?:已)?(?:通过|完成)?)'+action,q))
     # Preserve a complete, verbatim sequence of events. The original
     # verdict is legitimate history when its withdrawal is included.
+    if (_changed_detail(item['text'],[ref['quote'] for ref in item['refs']])
+            or _unfilled_slot(questions,text)):
+        return True
     if len(quotes) == 1 and text.rstrip('。.') == quotes[0].rstrip('。.'):
         return False
     if (_missing_value(questions, item['text'], contexts)

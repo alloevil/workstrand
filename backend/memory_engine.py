@@ -76,7 +76,7 @@ def projected(rows, review_pool=None, today=None):
     """Replay within the selected evidence, once per request. Never persist derived closures."""
     from datetime import date
     from collections import defaultdict
-    from .capture import evidence
+    from .capture import projection_evidence
     from .events import replay, effective
 
     cutoff = today or date.today().isoformat()
@@ -95,7 +95,7 @@ def projected(rows, review_pool=None, today=None):
         return dict(note=x['id'], day=x['day'], quote=quote)
 
     for notes in projects.values():
-        facts, state, events = replay(notes, evidence, reference)
+        facts, state, events = replay(notes, projection_evidence, reference)
         for key, items in facts.items():
             row = records[key]
             for quote, kind, _ in items:
@@ -148,6 +148,7 @@ def setup(c,rows):
     c.executescript("""
     CREATE TABLE IF NOT EXISTS journal(seq INTEGER PRIMARY KEY,ts TEXT,id TEXT,raw TEXT,prev TEXT,hash TEXT);
     CREATE INDEX IF NOT EXISTS journal_time ON journal(ts);
+    CREATE TABLE IF NOT EXISTS word_ids(rowid INTEGER PRIMARY KEY,id TEXT NOT NULL UNIQUE);
     CREATE TABLE IF NOT EXISTS vectors(id TEXT PRIMARY KEY,sig TEXT,vec TEXT);
     CREATE TABLE IF NOT EXISTS fragments(sig TEXT PRIMARY KEY,payload TEXT);
     CREATE TABLE IF NOT EXISTS editions(seq INTEGER PRIMARY KEY,p TEXT,ts TEXT,sig TEXT,payload TEXT);
@@ -161,28 +162,34 @@ def setup(c,rows):
         c.execute('CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(id UNINDEXED,terms)')
     except sqlite3.OperationalError:
         pass
+    # Both tables are disposable. Rebuild the mapping together with the index,
+    # including upgrades from an index with automatically assigned rowids.
+    fts = has_fts(c)
+    if fts:
+        c.execute('DELETE FROM words')
+        c.execute('DELETE FROM word_ids')
     if not c.execute('SELECT 1 FROM journal LIMIT 1').fetchone():
         changes(c,[],rows)
-    else:
-        # Rebuild the disposable index, never replace the historical baseline.
-        if has_fts(c):
-            c.execute('DELETE FROM words')
-            for x in rows:
-                index(c,x)
+    elif fts:
+        for x in rows:
+            index(c,x)
 
 def has_fts(c):
     return bool(c.execute("SELECT 1 FROM sqlite_master WHERE name='words'").fetchone())
 
 def index(c,x):
-    if not x.get('demo') and has_fts(c):
-        v=x
-        c.execute('INSERT INTO words VALUES(?,?)',(x['id'],' '.join(tokens(' '.join(v[k] for k in ('p','title','body'))))))
+    if not x.get('demo'):
+        key = x['id']
+        rowid = c.execute('INSERT INTO word_ids(id) VALUES(?)', (key,)).lastrowid
+        terms = ' '.join(tokens(' '.join(x[k] for k in ('p','title','body'))))
+        c.execute('INSERT INTO words(rowid,id,terms) VALUES(?,?,?)', (rowid,key,terms))
 
 def changes(c,before,after,*,ts=None):
     a={x['id']:canonical(x) for x in before}
     b={x['id']:canonical(x) for x in after}
     prev=(c.execute('SELECT hash FROM journal ORDER BY seq DESC LIMIT 1').fetchone() or [''])[0]
     ts=ts or now()
+    fts = has_fts(c)
     for key in sorted(a.keys()|b.keys()):
         if a.get(key)==b.get(key):
             continue
@@ -190,10 +197,12 @@ def changes(c,before,after,*,ts=None):
         h=digest([prev,ts,key,raw])
         c.execute('INSERT INTO journal(ts,id,raw,prev,hash) VALUES(?,?,?,?,?)',(ts,key,raw,prev,h))
         prev=h
-        if has_fts(c):
-            c.execute('DELETE FROM words WHERE id=?',(key,))
+        if fts and key in a and not a[key].get('demo'):
+            # The FTS5 id column is UNINDEXED. Only rowid supports a point delete.
+            c.execute('DELETE FROM words WHERE rowid=(SELECT rowid FROM word_ids WHERE id=?)',(key,))
+            c.execute('DELETE FROM word_ids WHERE id=?',(key,))
         c.execute('DELETE FROM vectors WHERE id=?',(key,))
-        if key in b:
+        if fts and key in b:
             index(c,b[key])
 
 def snapshot(c,until=None):

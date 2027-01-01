@@ -11,10 +11,38 @@ def _compile(spec):
 _patterns = _compile({k: v for k, v in _policy.items() if isinstance(v, str)})
 _labels = _compile(_policy['labels'])
 _signals = _compile(_policy['signals'])
+_work_cues = [group[k] for group in (_labels, _signals) for k in ('todo', 'risk')]
 
 
 def _kind(patterns, text):
     return next((k for k, pattern in patterns.items() if pattern.search(text)), '')
+
+
+def _work_candidate(text):
+    return events.may_change_projection(text) or any(p.search(text) for p in _work_cues)
+
+
+def projection_evidence(row, updates):
+    """Only work states and event statuses are consumed by memory_engine.projected.
+
+    Skip full extraction for plain text with no possible transition or target.
+    Keep the row in replay for aliases, ordering and links. Never reuse a result
+    from a different scope, redaction, date or version.
+    """
+    if (row.get('taskMode') == 'legacy' or row.get('captureMode') == 'semantic'
+            or any(row.get(k) for k in ('knowledge', 'taskAction', 'interpretation',
+                                        'corrections', 'decisions', 'closed'))):
+        return evidence(row, updates)
+    for raw in (row['title'] + '\n' + row['body']).splitlines():
+        for sentence in map(str.strip, _patterns['sentence'].split(raw)):
+            if not sentence:
+                continue
+            if _work_candidate(sentence):
+                return evidence(row, updates)
+            parts = _patterns['clause'].split(sentence)
+            if len(parts) > 1 and any(_work_candidate(part.strip()) for part in parts):
+                return evidence(row, updates)
+    return ()
 
 
 def evidence(row, updates=None):
@@ -57,8 +85,8 @@ def evidence(row, updates=None):
     content = row['title'] + '\n' + row['body']
     context = 'context' if events.caveat.search(content) else next((
         reason for s in map(str.strip, _patterns['sentence'].split(content))
-        if s and not events.correction(s) and not events.parse(s) and (reason := events.qualifier(s))), None)
-    for i, raw in enumerate((row['title'] + '\n' + row['body']).splitlines()):
+        if s and (reason := events.qualifier(s)) and not events.correction(s) and not events.parse(s)), None)
+    for i, raw in enumerate(content.splitlines()):
         if _patterns['relation'].match(raw.strip()):
             yield raw.strip(), 'relation', 'rule'
             continue
@@ -68,9 +96,10 @@ def evidence(row, updates=None):
                 continue
             # Preserve previously reviewed, corrected or completed sentence keys.
             reason = events.qualification(sentence, context or (heading if i else None))
+            parsed = ('unverified', '', '', '', reason) if reason else events.parse(sentence)
             units = [sentence] if (
                 sentence in locked or events.confirmed_flow(row, sentence) or reason or events.correction(sentence) or events.conditional.search(sentence)
-                or (events.parse(sentence) or ('',))[0] == 'returned'
+                or (parsed or ('',))[0] == 'returned'
                 or _kind(_labels, sentence) or sentence.endswith(('?', '？'))
             ) else _patterns['clause'].split(sentence)
             for part in units:
@@ -79,7 +108,8 @@ def evidence(row, updates=None):
                     continue
                 if text in corrections:
                     yield text, corrections[text], 'user'
-                elif text not in locked and not _patterns['relation'].match(text) and (update := ('unverified', '', '', '', reason) if reason else events.parse(text)):
+                elif text not in locked and not _patterns['relation'].match(text) and (
+                        update := parsed if text == sentence else events.parse(text)):
                     if updates is not None:
                         updates[text] = update
                 elif events.confirmed_flow(row, text):

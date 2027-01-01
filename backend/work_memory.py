@@ -462,17 +462,31 @@ _WITHDRAW = re.compile(r'(?:不再(?:使用|采用|执行|选择|前往)?|取消
                        r'([a-z0-9\u3400-\u9fff-]{2,50})(?=[，,。.!！；;\s]|$)',re.I)
 
 
-def _withdraws(body, original):
-    # A change for another labelled unit must not veto this one.
+_REPLACED_VALUE = re.compile(r'从\s*([a-z0-9\u3400-\u9fff:.%-]{2,50}?)\s*改[为成到至]',re.I)
+
+
+def _withdraws(body, original, question):
+    # Require the subject of the withdrawal itself, not just a reference
+    # to that subject elsewhere in a comparison or a different clause.
     labels = {m[0] for m in _EVIDENCE_CODE.finditer(original)}
-    if labels and not labels.intersection(m[0] for m in _EVIDENCE_CODE.finditer(body)):
-        return False
-    for match in _WITHDRAW.finditer(body):
-        if match[1] not in original:
+    name, sep, _ = original.partition('的')
+    subject = name if sep and 2<=len(name)<=40 and name in question else ''
+    for match in (*_WITHDRAW.finditer(body), *_REPLACED_VALUE.finditer(body)):
+        if not re.search(r'(?<![a-z0-9])'+re.escape(match[1])+r'(?![a-z0-9])',original):
             continue
-        clause = re.split(r'[，,。.!！；;\n]',body[:match.start()])[-1]
-        if not re.search(r'没[有]?|并未|尚未|是否|如果|计划|拟|建议|考虑|不应|不会|不要|未曾',clause):
-            return True
+        sentence = re.split(r'[。.!！；;\n]',body[:match.start()])[-1]
+        clause = re.split('[，,]',sentence)[-1].strip()
+        if subject and subject not in clause:
+            continue
+        if labels and not labels.intersection(m[0] for m in _EVIDENCE_CODE.finditer(clause)):
+            continue
+        # A plan name is not a modal verb. A condition may cross a comma.
+        if subject:
+            clause = clause.replace(subject,'')
+        if (re.search(r'如果|若|假如|倘若|除非|一旦|只要|假设',sentence)
+                or re.search(r'没[有]?|并未|尚未|是否|计划|拟|建议|考虑|不应|不会|不要|未曾|可能|打算',clause)):
+            continue
+        return True
     return False
 
 
@@ -685,7 +699,7 @@ class EvidenceSession:
                 methods.append(FILTERED_GLOSSARY)
             elif ranks:
                 methods.append('Glossary leads')
-        priority = _current_priority(query,self.visible,ranks) if not self.scope.project else {}
+        priority = _current_priority(query,self.visible,ranks)
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         if priority:
             ordered.sort(key=lambda k:priority.get(k,(0,'')),reverse=True)
@@ -791,6 +805,16 @@ class EvidenceSession:
 
     def seed(self, query, role, semantic):
         rows, methods = self.search(query, semantic, 6)
+        if role == 'research' and rows and not self.scope.ids:
+            # A project is a scope, not the answer to a specific question.
+            # Keep non-lexical leads and bare project browsing intact.
+            names = _named_anchors(query,{r['p'] for r in self.visible.values()})
+            if len(names)==1 and (answer_types.intent(query) or re.search(r'多少钱|金额',query)):
+                name, = names
+                topic = _topic_terms(query,name) - answer_types.FUNCTION_WORDS
+                if topic:
+                    rows = [r for r in rows if set(r.get('ranks',{}))!={'lexical'}
+                            or topic.intersection(mem.tokens(r['title']+' '+r['body']))]
         if QUALIFIED in methods or FILTERED_GLOSSARY in methods:
             self.offer(rows, ' + '.join(methods))
             return
@@ -1006,6 +1030,46 @@ def _different_qualifier(asked, cited):
 
 _EVIDENCE_WORD = re.compile(r'[a-z]+(?:-?\d+)?|\d+(?:\.\d+)?|[\u3400-\u9fff]|[^\s]')
 _EVIDENCE_CODE = re.compile(r'([a-z]+)-?\d+')
+
+
+def _parallel_subject(question, source, siblings):
+    """Align the same position in parallel originals; never use similarity as proof."""
+    if (not source or len(source)>512 or len(question)>512
+            or re.search(r'[,;、。!]|比较|分别|别名|又称|以及|\b(?:and|versus|or|aka)\b',question)):
+        return False
+    # Qualifiers with a common counter, e.g. numbered groups or lettered zones.
+    for pattern in (r'第([0-9一二三四五六七八九十百]+)([\u3400-\u9fff])',
+                    r'(?<![a-z0-9])([a-z])([\u3400-\u9fff])'):
+        stated = re.match(pattern,source)
+        if stated:
+            asked = {_ordinal_id(v+'号') for v,c in re.findall(pattern,question) if c==stated[2]}
+            if len(asked)==1 and _ordinal_id(stated[1]+'号') not in asked:
+                return True
+    # A lone character is too weak without a second original in the same
+    # construction. Preserve answers using an alias or an implicit subject.
+    if _implicit_subject(source):
+        return False
+    en = re.compile('[a-z]{2,}')
+    original = en.findall(source)
+    qwords = en.findall(question)
+    for alternative in siblings:
+        if len(alternative)>512 or alternative==source:
+            continue
+        if (len(source)>=4 and len(alternative)>=4 and re.match('[\u3400-\u9fff]',source)
+                and re.match('[\u3400-\u9fff]',alternative) and alternative[0]!=source[0]
+                and alternative[1:4]==source[1:4] and alternative[:2] in question
+                and source[:2] not in question and alternative[:2] not in source):
+            return True
+        other = en.findall(alternative)
+        if len(original)<3 or len(other)<3:
+            continue
+        for a,b in ((original,other),(original[::-1],other[::-1])):
+            if (a[0]!=b[0] and a[1]==b[1] and a[0] not in qwords and b[0] not in original
+                    and b[0] in qwords and len(b[0])>=3 and b[0] not in answer_types.FUNCTION_WORDS
+                    and (a[1] in qwords and a[1] not in answer_types.FUNCTION_WORDS
+                         or a[2]==b[2] and a[2] in qwords)):
+                return True
+    return False
 
 
 def _copied_argument_changed(question, claim, source):
@@ -1278,7 +1342,7 @@ class AnswerEvidence:
                     continue
                 # A dated change alone does not supersede a statement. Only
                 # explicit withdrawal of that same value blocks a current claim.
-                revoked = rival['day']>days and _withdraws(body,row['body'].casefold())
+                revoked = rival['day']>days and _withdraws(body,row['body'].casefold(),self.question)
                 found.append((revoked,rival['day'],other))
         self._rivals[key] = nlargest(3,found)
         return self._rivals[key]
@@ -1416,6 +1480,11 @@ class AnswerEvidence:
 
         source = self._citation_clause(item['refs'][0])
         clause = source.rstrip('。.')
+        row = self.session.used[item['refs'][0]['id']]
+        siblings = (terminology.normal(r['body']).strip().rstrip('。.') for r in self.session.sources
+                    if r['p']==row['p'] and not r.get('truncated') and r['id']!=row['id'])
+        if _parallel_subject(self.question,clause,siblings):
+            return True
         if _copied_argument_changed(self.question, claim, clause):
             return True
         if self.property:
