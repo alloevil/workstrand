@@ -529,7 +529,7 @@ def _promotes_original_plan(questions, text, quotes):
                for c in CLAUSE_BREAK.split(text))
 
 
-def _changed_detail(text, quotes):
+def _changed_detail(text, quotes, questions):
     """An otherwise copied assertion cannot silently replace a factual span.
 
     Work only on short, single-source claims. Leave translations, short
@@ -551,6 +551,12 @@ def _changed_detail(text, quotes):
     extra,was = a[left:len(a)-end],b[left:len(b)-end]
     if not extra or not was or extra in b:
         return False
+    # A past-tense figure cannot be reported as a current one merely
+    # by copying the number and changing the tense.
+    if (re.search(r'\b(?:now|currently)\b',text,re.I)
+            and re.search(r'\b(?:was|were|previously|formerly)\b',quotes[0],re.I)
+            and not re.search(r'\b(?:now|currently|remains?)\b',quotes[0],re.I)):
+        return True
     # Require an actual substitution rather than a new explanation.
     if left+end < 4 or left+end < max(len(extra),len(was)):
         return False
@@ -565,6 +571,12 @@ def _changed_detail(text, quotes):
                     or re.search(r'(?:because|due to|caused by)\s',text,re.I))
     if left==0 and re.match(r'(?:预计|拟|计划|预定|打算)',a) and re.match(r'(?:预计|拟|计划|预定|打算)',b):
         return False
+    # A numerical clause cannot be transplanted onto the noun in the
+    # question. Evaluate this after the review and only in the mapped part.
+    if (left and end and re.fullmatch(r'[\u3400-\u9fff]{2,}',extra)
+            and any(extra+a[len(a)-end] in q for q in questions)
+            and re.search(_shapes._NUM,a[len(a)-end+1:])):
+        return True
     if left and end and re.search(r'[\u3400-\u9fff]',extra) and not re.search(
             r'由|交给|改为|定为|因为|由于|原因|负责|确认|批准|签字|同意|否决|指派|委托|决定|名称',a+b):
         return False
@@ -573,7 +585,7 @@ def _changed_detail(text, quotes):
             and (len(extra)>1 or len(was)==1))
 
 
-def _unfilled_slot(questions, text, literal):
+def _unfilled_slot(questions, text, literal, date_supplied):
     """A quotation can be true yet fail to supply a requested value."""
     if not literal or len(questions)!=1 or _UNSET.search(text) or re.search(
             r'尚未|未能|取消|撤销|推迟待|不详|未提供|未披露|待核实|未记录|未说明|不确定|'
@@ -583,7 +595,7 @@ def _unfilled_slot(questions, text, literal):
     if re.search(r'以及|分别|[,，；;]|\band\b',q):
         return False
     calendar = _shapes.intent(q)=='calendar'
-    if calendar and not _has_date(text) and not re.search(
+    if calendar and not date_supplied and not _has_date(text) and not re.search(
             r'\b(?:noon|midnight|morning|afternoon|evening)\b|本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
             r'(?:\d+|[一二三四五六七八九十]+)[月号日]|[早午晚]上?|上午|下午',text):
         return True
@@ -598,7 +610,7 @@ def _unfilled_slot(questions, text, literal):
                 and not re.search(r'通过|完成|完工|实际|已于',text))
 
 
-def unsupported_outcome(item,records=None,*,questions=()):
+def unsupported_outcome(item,records=None,*,questions=(),date_supplied=False):
     """An unknown outcome does not support a positive or a negative result."""
     action=r'(验收|付款|审核|审批|交付|签收|测试)'
     def compact(value):
@@ -636,8 +648,8 @@ def unsupported_outcome(item,records=None,*,questions=()):
     # Preserve a complete, verbatim sequence of events. The original
     # verdict is legitimate history when its withdrawal is included.
     literal = any(text.rstrip('。.')==compact(ref['quote']).rstrip('。.') for ref in item['refs'])
-    if questions and (_changed_detail(item['text'],[ref['quote'] for ref in item['refs']])
-                      or _unfilled_slot(questions,text,literal)):
+    if questions and (_changed_detail(item['text'],[ref['quote'] for ref in item['refs']],questions)
+                      or _unfilled_slot(questions,text,literal,date_supplied)):
         return True
     if len(quotes) == 1 and text.rstrip('。.') == quotes[0].rstrip('。.'):
         return False
@@ -862,6 +874,7 @@ def adjudicate(s, result, records, rejections, scope, *, question=None, candidat
     # A number and unit are never independent subject evidence, even in standalone review.
     candidate_sources.update(r['id'] for r in records if _valid_ranks(r.get('ranks'))
                              and 'answerType' in r['ranks'])
+    deferred = []
     for index,item in enumerate(items):
         interpreted = any(ref['id'] in leads and
                           not (item['text'].strip() == ref['quote'].strip() == leads[ref['id']])
@@ -871,9 +884,23 @@ def adjudicate(s, result, records, rejections, scope, *, question=None, candidat
                 decisions[index]='insufficient'
                 if rejections is not None:
                     rejections['object_binding']=rejections.get('object_binding',0)+1
-            elif 'proof' not in item and (interpreted or unsupported_outcome(item,by_id,questions=questions[index])
-                                         or changed_actor(item,by_id)):
-                decisions[index]='insufficient'
+            elif 'proof' not in item:
+                if interpreted or changed_actor(item,by_id):
+                    decisions[index]='insufficient'
+                elif unsupported_outcome(item,by_id,questions=questions[index]):
+                    if len(questions[index])==1 and _shapes.intent(questions[index][0])=='calendar':
+                        deferred.append(index)
+                    decisions[index]='insufficient'
+    # A date can be in a separate verified claim mapped to the same
+    # question. Reconsider supporting excerpts only after rejecting
+    # unsupported dates. Never let one claim supply another claim's refs.
+    if deferred and len(items)>1 and len(question_parts(question))==1 and isinstance(parts,list) and len(parts)==1:
+        if coverage(question,parts,decisions)['coverage']!='unknown':
+            mapped = set(parts[0]['indices'])
+            if any(decisions[i]=='supported' and _has_date(_shapes._clean(items[i]['text'])) for i in mapped):
+                for i in mapped.intersection(deferred):
+                    if not unsupported_outcome(items[i],by_id,questions=questions[i],date_supplied=True):
+                        decisions[i]='supported'
     report = coverage(question,parts,decisions) if question else {}
     if question and parts != []:
         # A true statement about the record may answer none of the question.

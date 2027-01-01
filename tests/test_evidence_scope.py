@@ -161,3 +161,66 @@ class QuestionBoundary(unittest.TestCase):
                   '更正，联调窗口改为下午。')
         z=s.dispatch('/agent',dict(rev=self.rev,project=self.project,q='飞鲸的联调窗口审批时间？'))
         self.assertEqual(z['records'][0]['id'],'r1')
+
+    def test_project_only_does_not_fill_a_location_query(self):
+        self.save('仓库刚刚开放。','盘点工作结束。')
+        for opts in ({},dict(project=self.project)):
+            for q in ('飞鲸的第三方云平台在哪里部署？','飞鲸的第三方云平台有哪些？'):
+                z=s.dispatch('/agent',dict(rev=self.rev,q=q,**opts))
+                self.assertEqual(z['records'], [])
+
+    def test_implicit_scope_can_find_correction_without_repeating_project(self):
+        self.save('联调窗口暂定上午，联调窗口审批由何工跟进。','更正，联调窗口改为下午。')
+        z=s.dispatch('/agent',dict(rev=self.rev,project=self.project,q='联调窗口审批时间？'))
+        self.assertEqual(z['records'][0]['id'],'r1')
+
+    def test_single_changed_argument_with_copied_number_or_action(self):
+        for q,good,bad in [
+          ('印刷纸板到货几箱？','第二批包装纸板到货八十箱。','第二批印刷纸板到货八十箱。'),
+          ('Who ordered the forms?', 'Asha ordered the stamps.', 'Asha ordered the forms.'),
+          ('What delayed the orange shipment?', 'The lime shipment was delayed by fog.',
+             'The orange shipment was delayed by fog.'),
+          ('What is the current binding voltage?', 'Units were capped at 46 volts.',
+             'Units are now capped at 46 volts.')]:
+            with self.subTest(q=q):
+                self.save(good)
+                self.assertFalse(self.ask(q,'r0',ids=['r0'],claim=bad)['items'])
+
+    def test_competing_values_are_scoped_to_the_metric(self):
+        q='冷库最高温度是多少？'
+        self.save('调度确认冷库最高温度为8℃。','质控确认冷库最高温度为5℃。','质控确认冷库最低温度为2℃。')
+        # A later original is not necessarily a supersession: dates must be identical here.
+        for r in self.rows[:3]:
+            r['day']='2025-03-01'
+        s.dispatch('/save',dict(rev=self.rev,rows=self.rows),http=True)
+        self.rev+=1
+        rejected=self.ask(q,'r0',challenge=True)
+        self.assertIn('r1',[r['id'] for r in self.checked['records']])
+        self.assertNotIn('r2',[r['id'] for r in self.checked['records']])
+        self.assertFalse(rejected['items'])
+        self.assertTrue(self.ask(q,'r0',ids=['r0'])['items'])
+        self.assertTrue(self.ask('冷库最低温度是多少？','r2')['items'])
+
+    def test_open_work_sources_include_followups_despite_unrelated_notes(self):
+        self.save('待办：我来排版参会名单\n待办：我负责寄出场地合同',
+                  '参会名单改由林牧排版。','场地合同已经寄出，等待签收。',
+                  *['日常差旅费报销。']*7)
+        z=s.dispatch('/agent',dict(rev=self.rev,project=self.project,q='飞鲸项目还有哪些待办？'))
+        found={r['id'] for r in z['records']}
+        self.assertTrue({'r0','r1','r2'}<=found,found)
+        self.assertFalse(z['items'])
+        z=s.dispatch('/agent',dict(rev=self.rev,project=self.project,q='飞鲸项目还有哪些待办？',
+                                   validOn='2025-02-01'))
+        self.assertEqual([r['id'] for r in z['records']],['r0'])
+
+    def test_time_question_can_include_separate_supporting_context(self):
+        self.save('北岛演示将在周三进行。','北岛演示需要全员出席。')
+        q='北岛演示何时进行？'
+        records=[dict(r,closed=[]) for r in self.rows[:2]]
+        items=[dict(text=r['body'],refs=[dict(id=r['id'],quote=r['body'])]) for r in records]
+        def review(instruction,payload):
+            return s.dump(dict(verdicts=[dict(index=i,verdict='supported') for i in range(2)],
+                               coverage=[dict(part=q,indices=[0,1])]))
+        with patch.object(s,'chat',review):
+            outcome=s.intel.adjudicate(s,dict(items=items,omitted=0),records,{},None,question=q)
+        self.assertEqual(outcome['items'],items)

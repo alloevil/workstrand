@@ -490,18 +490,33 @@ def _withdraws(body, original, question):
     return False
 
 
+def _scalar_slots(body, question):
+    """Compare only fully named, single valued measurements in the same snapshot."""
+    from decimal import Decimal
+    slots = {}
+    for clause in re.split(r'[\n，。；,;!?！？]',terminology.normal(body)):
+        pair = re.fullmatch(r'\s*([^:=]{2,64}?)(?:为|是|:|=)\s*([+-]?\d{1,16}(?:\.\d{1,12})?)\s*([a-z°%μ/\u3400-\u9fff]{1,10})\s*',clause)
+        if not pair:
+            continue
+        label,value,unit = pair.groups()
+        label = label.split('确认')[-1].strip()
+        if len(label)>=3 and label in question:
+            slots.setdefault((label,unit),set()).add(Decimal(value))
+    return {k:next(iter(values)) for k,values in slots.items() if len(values)==1}
+
+
 def _topic_terms(query, project):
     # A bigram that straddles the project name is not a second topic.
     independent = terminology.normal(query).replace(terminology.normal(project),' ')
     return {t for t in mem.query_tokens(independent)[:64] if len(t)>1}
 
 
-def _current_priority(query, visible, ranks):
+def _current_priority(query, visible, ranks, scoped_project):
     """Prefer a single named project before top-k, without dropping comparison evidence."""
     names = _named_anchors(query,{row['p'] for row in visible.values()})
-    if len(names) != 1:
+    if len(names)>1 or (not names and not scoped_project):
         return {}
-    project, = names
+    project = next(iter(names),scoped_project)
     # Exclude the project label itself from evidence for an update.
     topic = _topic_terms(query,project)
     current = not _PAST.search(query)
@@ -512,8 +527,9 @@ def _current_priority(query, visible, ranks):
             continue
         label = (row['title'] + '\n' + row['body'])[:2100]
         match = any(t in label for t in topic if len(t)>1)
-        if match:
-            priority[key] = (2 if current and _CHANGE.search(label) else 1, row['day'] if current else '')
+        changed = match and current and _CHANGE.search(label)
+        if changed or (names and match):
+            priority[key] = (2 if changed else 1, row['day'] if current else '')
     return priority
 
 
@@ -699,7 +715,7 @@ class EvidenceSession:
                 methods.append(FILTERED_GLOSSARY)
             elif ranks:
                 methods.append('Glossary leads')
-        priority = _current_priority(query,self.visible,ranks)
+        priority = _current_priority(query,self.visible,ranks,self.scope.project)
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         if priority:
             ordered.sort(key=lambda k:priority.get(k,(0,'')),reverse=True)
@@ -803,21 +819,63 @@ class EvidenceSession:
             self.steps.append(dict(tool=step, count=len(result)))
             return result, step
 
+    def _work_context(self, rows, query):
+        """Join quoted tasks to later visible mentions, never infer a transition."""
+        if (not self.scope.project or self.scope.ids or self.external
+                or not re.search(r'待办|未完成|\b(?:todos?|tasks?|to-do)\b',query,re.I)):
+            return rows
+        from .capture import evidence
+        anchors = []
+        for row in rows:
+            if self.notes[row['id']].get('wiki'):
+                continue
+            for quote,kind,_ in evidence(self.notes[row['id']]):
+                if kind=='todo' and any(mem.visible_quote(row[k],quote) for k in ('title','body')):
+                    anchors.append((row,quote))
+        if not anchors:
+            return rows
+        seeds = {r['id']:r for r,_ in anchors}
+        # Overlapping character trigrams let a subject survive changes to
+        # the responsible person or the verb. Rank leads, never alter states.
+        def grams(text):
+            return {s[i:i+3] for s in re.findall(r'[\u3400-\u9fff]{3,}',text)
+                    for i in range(len(s)-2)}
+        terms = set().union(*(grams(q[:300]) for _,q in anchors[:12]))
+        if not terms:
+            return rows
+        since = min(r['day'] for r in seeds.values())
+        def candidates():
+            for key,row in self.visible.items():
+                if key in seeds or self.notes[key].get('wiki') or row['day']<since:
+                    continue
+                overlap = terms & grams(row['title'][:600]+'\n'+row['body'][:1500])
+                if overlap:
+                    yield (len(overlap),row['day'],key)
+        matches = nlargest(6,candidates())
+        if not matches:
+            return rows
+        direct = {row['id']:row for row in rows}
+        leads = [direct.get(k) or dict(self.visible[k],ranks={'related':n})
+                 for n,(_,_,k) in enumerate(matches,1)]
+        return [*seeds.values(),*leads][:6]
+
     def seed(self, query, role, semantic):
         rows, methods = self.search(query, semantic, 6)
         if role == 'research' and rows and not self.scope.ids:
             # A project is a scope, not the answer to a specific question.
             # Keep non-lexical leads and bare project browsing intact.
             names = _named_anchors(query,{r['p'] for r in self.visible.values()})
-            if len(names)==1 and (answer_types.intent(query) or re.search(r'多少钱|金额',query)):
+            if len(names)==1:
                 name, = names
                 topic = _topic_terms(query,name) - answer_types.FUNCTION_WORDS
-                if topic:
+                if topic and (len(topic)>=5 or answer_types.intent(query) or re.search(r'多少钱|金额',query)):
                     rows = [r for r in rows if set(r.get('ranks',{}))!={'lexical'}
                             or topic.intersection(mem.tokens(r['title']+' '+r['body']))]
         if QUALIFIED in methods or FILTERED_GLOSSARY in methods:
             self.offer(rows, ' + '.join(methods))
             return
+        if role=='research' and rows:
+            rows = self._work_context(rows,query)
         # A first research miss must not masquerade as a list of relevant records.
         if not rows and (role != 'research' or (self.scope.project is not None and self.used)):
             rows = sorted(self.visible.values(), key=lambda x:x['day'], reverse=True)[:6]
@@ -1332,13 +1390,21 @@ class AnswerEvidence:
         terms = _topic_terms(self.question,project)
         topic = {t for t in terms if t in row['body'].casefold()}
         found = []
+        slots = _scalar_slots(row['body'],self.question) if topic else {}
         if topic and not _PAST.search(self.question):
             for other, rival in s.visible.items():
                 if (other==key or rival['p']!=project or rival['day']<days
                         or s.notes[other].get('wiki')):
                     continue
                 body = rival['body'][:1500].casefold()
-                if not _CHANGE.search(body) or not any(t in body for t in topic):
+                if not any(t in body for t in topic):
+                    continue
+                if slots and rival['day']==days:
+                    other_slots = _scalar_slots(body,self.question)
+                    if any(other_slots[k]!=slots[k] for k in slots.keys() & other_slots.keys()):
+                        found.append((True,rival['day'],other))
+                        continue
+                if not _CHANGE.search(body):
                     continue
                 # A dated change alone does not supersede a statement. Only
                 # explicit withdrawal of that same value blocks a current claim.
