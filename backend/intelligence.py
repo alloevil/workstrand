@@ -613,7 +613,12 @@ def _unfilled_slot(questions, text, literal, date_supplied):
     # Keep English date boundaries (May 12) but restore spacing invariance
     # for CJK classifiers and dates (9 号, 6 月). Avoid joining two numbers.
     text = re.sub(r'(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])','',text)
-    calendar = _shapes.intent(q)=='calendar'
+    # A numbered location can use the same classifier as a day of the
+    # month. Mask just that classifier, retaining other dates in the claim.
+    address = r'号(?=门|楼|馆|厅|库|仓|室|区|柜|房|站台|窗口|工位|车位|通道|出口|入口)'
+    calendar = _shapes.intent(re.sub(r'几'+address,'',q))=='calendar'
+    if calendar:
+        text = re.sub(r'(?<=[\d一二三四五六七八九十百])'+address,' ',text)
     if (calendar and not date_supplied and not _calendar_hint(text) and not re.search(
             r'\b(?:noon|midnight|morning|afternoon|evening)\b|本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
             r'(?:\d+|[一二三四五六七八九十]+)[月号日]|[早午晚]上?|上午|下午',text)):

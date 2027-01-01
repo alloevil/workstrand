@@ -304,3 +304,13 @@ class QuestionBoundary(unittest.TestCase):
             with self.subTest(quote=quote):
                 self.save(quote)
                 self.assertEqual(bool(self.ask(question,'r0',ids=['r0'])['items']),accepted)
+
+    def test_numbered_locations_cannot_answer_a_when_question(self):
+        for note,expected in [('提货地点在 11 号门。',False), ('提货地点在三号楼。',False),
+                              ('提货地点在12号仓库。',False), ('提货地点在5号站台。',False),
+                              ('11 号提货。',True), ('定于11号在3号楼提货。',True),
+                              ('在 11 号门等，下午提货。',True), ('提货定于 3 月 11 日。',True)]:
+            with self.subTest(note=note):
+                self.save(note)
+                z=self.ask('什么时候提货？','r0',ids=['r0'])
+                self.assertEqual(bool(z['items']),expected)
