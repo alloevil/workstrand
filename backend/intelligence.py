@@ -540,7 +540,7 @@ def _changed_detail(text, quotes):
     def compact(value):
         return re.sub(r'[\s,.。:;，；：!?！？“”"‘’]+','',_shapes._clean(value))
     a,b = compact(text),compact(quotes[0])
-    if not a or not b or a in b:
+    if not a or not b or a in b or b.startswith(('该','此','上述','其','它')):
         return False
     left = 0
     while left<min(len(a),len(b)) and a[left]==b[left]:
@@ -556,14 +556,26 @@ def _changed_detail(text, quotes):
         return False
     if re.search(r'\d',extra+was):
         return bool(set(re.findall(r'\d+',a))-set(re.findall(r'\d+',b)))
+    # Function words, verbs and ordinary paraphrases are not identifiers.
+    # In English require a changed proper name or an explicit reason.
+    if extra.isascii() and was.isascii():
+        def names(value):
+            return set(re.findall(r'\b[A-Z][a-zA-Z-]+\b',value)) - {'A','An','The'}
+        return bool((names(text)-names(quotes[0]) and names(quotes[0])-names(text))
+                    or re.search(r'(?:because|due to|caused by)\s',text,re.I))
+    if left==0 and re.match(r'(?:预计|拟|计划|预定|打算)',a) and re.match(r'(?:预计|拟|计划|预定|打算)',b):
+        return False
+    if left and end and re.search(r'[\u3400-\u9fff]',extra) and not re.search(
+            r'由|交给|改为|定为|因为|由于|原因|负责|确认|批准|签字|同意|否决|指派|委托|决定|名称',a+b):
+        return False
     return (not _UNSET.search(text) and not _UNSET.search(extra)
             and not re.fullmatch(r'已经?|了|是|为|的|在|由|将|于|至|和',extra)
             and (len(extra)>1 or len(was)==1))
 
 
-def _unfilled_slot(questions, text):
+def _unfilled_slot(questions, text, literal):
     """A quotation can be true yet fail to supply a requested value."""
-    if len(questions)!=1 or _UNSET.search(text) or re.search(
+    if not literal or len(questions)!=1 or _UNSET.search(text) or re.search(
             r'尚未|未能|取消|撤销|推迟待|不详|未提供|未披露|待核实|未记录|未说明|不确定|'
             r'\b(?:unknown|uncertain|pending|not (?:known|yet|provided|recorded))\b',text):
         return False
@@ -572,7 +584,7 @@ def _unfilled_slot(questions, text):
         return False
     calendar = _shapes.intent(q)=='calendar'
     if calendar and not _has_date(text) and not re.search(
-            r'本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
+            r'\b(?:noon|midnight|morning|afternoon|evening)\b|本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
             r'(?:\d+|[一二三四五六七八九十]+)[月号日]|[早午晚]上?|上午|下午',text):
         return True
     if re.search(r'金额|多少钱|多少元|\bhow much (?:did|was|is|were)\b',q,re.I) and not re.search(_shapes._NUM,text):
@@ -623,8 +635,9 @@ def unsupported_outcome(item,records=None,*,questions=()):
         r'(?:尚待|等待|仍待|待|无法确认(?:已)?(?:通过|完成)?)'+action,q))
     # Preserve a complete, verbatim sequence of events. The original
     # verdict is legitimate history when its withdrawal is included.
-    if (_changed_detail(item['text'],[ref['quote'] for ref in item['refs']])
-            or _unfilled_slot(questions,text)):
+    literal = any(text.rstrip('。.')==compact(ref['quote']).rstrip('。.') for ref in item['refs'])
+    if questions and (_changed_detail(item['text'],[ref['quote'] for ref in item['refs']])
+                      or _unfilled_slot(questions,text,literal)):
         return True
     if len(quotes) == 1 and text.rstrip('。.') == quotes[0].rstrip('。.'):
         return False

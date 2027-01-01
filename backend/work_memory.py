@@ -1481,8 +1481,10 @@ class AnswerEvidence:
         source = self._citation_clause(item['refs'][0])
         clause = source.rstrip('。.')
         row = self.session.used[item['refs'][0]['id']]
-        siblings = (terminology.normal(r['body']).strip().rstrip('。.') for r in self.session.sources
-                    if r['p']==row['p'] and not r.get('truncated') and r['id']!=row['id'])
+        siblings = (terminology.normal(r['body']).strip().rstrip('。.')
+                    for k,r in self.session.used.items()
+                    if r is not row and k in self.session.visible and not self.session.notes[k].get('wiki')
+                    and r['p']==row['p'] and not r.get('truncated'))
         if _parallel_subject(self.question,clause,siblings):
             return True
         if _copied_argument_changed(self.question, claim, clause):
