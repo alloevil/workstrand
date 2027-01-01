@@ -400,7 +400,16 @@ def draft_assistance(browser, app, collect):
     p.evaluate("""()=>{
       const send=call
       window.wikiRefresh=[]
+      const ui=window.WorkstrandUI
+      window.WorkstrandUI={...ui,mount(node,api){
+       window.reviewEdition=api.reviewGroup
+       return ui.mount(node,api)
+      }}
       call=(path,payload)=>{
+       if(path==='edition-review'){
+        window.sentReview=payload
+        return Promise.resolve({status:'ready',pages:[{extraction:{partial:true},fusion:{status:'off'}}]})
+       }
        if(path==='retry-wiki'){
         wikiRefresh.push(payload)
         return wikiRefresh.length===1?Promise.reject(new Error('stale revision')):Promise.resolve({ok:true})
@@ -411,7 +420,13 @@ def draft_assistance(browser, app, collect):
        return send(path,payload)
       }
       goDesk(8,{project:'改正'})
+      window.WorkstrandUI=ui
     }""")
+    # A successful action cannot turn a partially extracted edition into a final one.
+    action=dict(project='改正',group='g1',head=0,action='accept')
+    reviewed=p.evaluate('d=>reviewEdition(d)',action)
+    assert p.evaluate('sentReview')==action and reviewed['status']=='partial'
+    assert reviewed['pages'][0]['fusion']['partialExtraction'] is True
     expect(p.get_by_text('来源已经变化，请更新本项目的专题。')).to_be_visible()
     warning=p.get_by_text('本版为草稿，部分日志未完成提取或待办复核。',exact=False)
     expect(warning).to_be_visible()

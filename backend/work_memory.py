@@ -453,6 +453,56 @@ def _protected(row):
     return 'aliasBasis' in row or bool(set(row.get('ranks', {})) - {'glossary'})
 
 
+# Search hints only. Recency or the presence of an update is never itself a veto.
+_CHANGE = re.compile(r'不再|作废|撤[销回]|取消|更正|取代|改[到为至用由在]|替换|恢复|争议|未获批|'
+                     r'\b(?:revised|replaced|revoked|withdrawn|instead|no longer|disputed|superseded)\b', re.I)
+_PAST = re.compile(r'当时|原先|最[初早]|起初|曾经|此前|之前|历史|变化|演变|为什么|为何|'
+                   r'\b(?:initially|originally|previously|history|why|before)\b', re.I)
+_WITHDRAW = re.compile(r'(?:不再(?:使用|采用|执行|选择|前往)?|取消|撤销|停止使用)\s*'
+                       r'([a-z0-9\u3400-\u9fff-]{2,50})(?=[，,。.!！；;\s]|$)',re.I)
+
+
+def _withdraws(body, original):
+    # A change for another labelled unit must not veto this one.
+    labels = {m[0] for m in _EVIDENCE_CODE.finditer(original)}
+    if labels and not labels.intersection(m[0] for m in _EVIDENCE_CODE.finditer(body)):
+        return False
+    for match in _WITHDRAW.finditer(body):
+        if match[1] not in original:
+            continue
+        clause = re.split(r'[，,。.!！；;\n]',body[:match.start()])[-1]
+        if not re.search(r'没[有]?|并未|尚未|是否|如果|计划|拟|建议|考虑|不应|不会|不要|未曾',clause):
+            return True
+    return False
+
+
+def _topic_terms(query, project):
+    # A bigram that straddles the project name is not a second topic.
+    independent = terminology.normal(query).replace(terminology.normal(project),' ')
+    return {t for t in mem.query_tokens(independent)[:64] if len(t)>1}
+
+
+def _current_priority(query, visible, ranks):
+    """Prefer a single named project before top-k, without dropping comparison evidence."""
+    names = _named_anchors(query,{row['p'] for row in visible.values()})
+    if len(names) != 1:
+        return {}
+    project, = names
+    # Exclude the project label itself from evidence for an update.
+    topic = _topic_terms(query,project)
+    current = not _PAST.search(query)
+    priority = {}
+    for key in ranks:
+        row = visible[key]
+        if row['p'] != project:
+            continue
+        label = (row['title'] + '\n' + row['body'])[:2100]
+        match = any(t in label for t in topic if len(t)>1)
+        if match:
+            priority[key] = (2 if current and _CHANGE.search(label) else 1, row['day'] if current else '')
+    return priority
+
+
 class EvidenceSession:
     """Request-local, read-only tools. Only exposed original excerpts can support claims."""
     def __init__(self, s, scope, rev, *, source_days=None):
@@ -635,7 +685,10 @@ class EvidenceSession:
                 methods.append(FILTERED_GLOSSARY)
             elif ranks:
                 methods.append('Glossary leads')
+        priority = _current_priority(query,self.visible,ranks) if not self.scope.project else {}
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
+        if priority:
+            ordered.sort(key=lambda k:priority.get(k,(0,'')),reverse=True)
         result = [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]]
         if (supplement and local_terms and self.scope.project and 0 < len(ordered) < limit
                 and all(set(v) == {'lexical'} for v in ranks.values())):
@@ -741,7 +794,8 @@ class EvidenceSession:
         if QUALIFIED in methods or FILTERED_GLOSSARY in methods:
             self.offer(rows, ' + '.join(methods))
             return
-        if not rows and (role != 'research' or self.scope.project is not None):
+        # A first research miss must not masquerade as a list of relevant records.
+        if not rows and (role != 'research' or (self.scope.project is not None and self.used)):
             rows = sorted(self.visible.values(), key=lambda x:x['day'], reverse=True)[:6]
             methods.append('recent')
         _, step = self._offer(rows, ' + '.join(methods))
@@ -1136,6 +1190,7 @@ class AnswerEvidence:
     def __init__(self, session, question):
         self.session = session
         self.question = terminology.normal(question)
+        self._rivals = {}
         self.property = _property_question(question)
         pool = {k:r for k,r in session.visible.items() if not session.notes[k].get('wiki')}
         projects = {r['p'] for r in pool.values()}
@@ -1201,6 +1256,33 @@ class AnswerEvidence:
                     note=proof['note'],quote=proof['quote'],subject=f['subject'],predicate=predicate,
                     object=f['object'],status=f['status'],identity=identity))
 
+    def rivals(self, key):
+        """Later visible corrections sharing a topic. These are leads, not new facts."""
+        if key in self._rivals:
+            return self._rivals[key]
+        s = self.session
+        row = s.used[key]
+        days = row['day']
+        project = row['p']
+        # Require an anchor from both the question and original beyond a project label.
+        terms = _topic_terms(self.question,project)
+        topic = {t for t in terms if t in row['body'].casefold()}
+        found = []
+        if topic and not _PAST.search(self.question):
+            for other, rival in s.visible.items():
+                if (other==key or rival['p']!=project or rival['day']<days
+                        or s.notes[other].get('wiki')):
+                    continue
+                body = rival['body'][:1500].casefold()
+                if not _CHANGE.search(body) or not any(t in body for t in topic):
+                    continue
+                # A dated change alone does not supersede a statement. Only
+                # explicit withdrawal of that same value blocks a current claim.
+                revoked = rival['day']>days and _withdraws(body,row['body'].casefold())
+                found.append((revoked,rival['day'],other))
+        self._rivals[key] = nlargest(3,found)
+        return self._rivals[key]
+
     def issues(self, key):
         s = self.session
         row = s.used[key]
@@ -1215,7 +1297,8 @@ class AnswerEvidence:
             issues.append('ambiguous')
         if self.lexical_only or (self.matches and key not in self.matches):
             issues.append('unbound')
-        if any(f['status']!='Confirmed' for f in s.effective.get(key,())):
+        if (any(f['status']!='Confirmed' for f in s.effective.get(key,()))
+                or any(revoked for revoked,_,_ in self.rivals(key))):
             issues.append('conflict')
         return issues
 
@@ -1383,7 +1466,7 @@ class AnswerEvidence:
         s = self.session
         issues = self.issues(key)
         project = s.notes[key]['p']
-        rivals = set()
+        rivals = {other for _,_,other in self.rivals(key)}
         for f in s.effective.get(key,()):
             rivals.update(self.conflicts.get((project,f['subject'],f['predicate']),()))
         ids = [key, *sorted(rivals-{key}), *sorted(self.matches-rivals-{key})]

@@ -36,6 +36,9 @@ def exercise(page, fixture):
     assert state['failed'] == 1
     old, = fixture.publish()
     page.goto('http://' + s.HOST)
+    # Navigation must happen after the asynchronous /state bootstrap.
+    # Otherwise a late initial render resets the page to project overview.
+    expect(page.get_by_role('button', name='Pine', exact=True)).to_be_visible()
     page.evaluate("goDesk(8,{project:'Pine'})")
     warning = page.get_by_text('本版为草稿，部分日志未完成提取或待办复核。', exact=False)
     expect(warning).to_be_visible()
