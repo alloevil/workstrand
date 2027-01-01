@@ -294,3 +294,197 @@ class ReviewLoop(unittest.TestCase):
         self.assert_partial(result)
         self.assertEqual(result['audit'][-1]['remaining'], 0)
         self.assertEqual(len(self.turns), 1)
+
+    def test_repair_can_use_independent_original_visible_on_first_read(self):
+        # The new evidence was delivered with the first lookup, but not
+        # cited in its draft. No need to fetch a deliberately clipped copy.
+        first = dict(self.fixture.a,body=QUOTE)
+        second = dict(first,id='c',body=SIGNOFF)
+        s.dispatch('/save',dict(rev=1,rows=[first,second]),http=True)
+        self.repair = [('check_evidence',dict(id='c'))]
+        decision = dict(text=QUOTE,refs=PROOF['refs'])
+        result = self.ask(dict(items=[decision]),GAP,dict(items=[decision,PERSON]),COMPLETE,rev=2)
+        self.assertEqual(len(self.turns),2)
+        self.assertIn('c',{r['id'] for r in self.turns[1][0]['records']})
+        self.assertEqual(result['delivery'],'answered')
+        self.assertEqual(result['items'],[decision,PERSON])
+        self.assertEqual(self.fixture.chat.call_count,4)
+
+    def test_seen_original_does_not_get_a_second_vote_after_rejection(self):
+        first = dict(self.fixture.a,body=QUOTE)
+        second = dict(first,id='c',body=SIGNOFF)
+        s.dispatch('/save',dict(rev=1,rows=[first,second]),http=True)
+        both = dict(items=[dict(text=QUOTE,refs=PROOF['refs']),PERSON])
+        rejected = review((DECISION,[0]),(APPROVER,[1]),count=2)
+        rejected['verdicts'][1]['verdict']='contradicted'
+        result = self.ask(both,rejected,both,COMPLETE,rev=2)
+        self.assert_partial(result)
+        self.assertEqual(self.fixture.chat.call_count,3)
+
+    def test_unchanged_claim_cannot_use_unused_citation_to_fill_a_gap(self):
+        first = dict(self.fixture.a,body=QUOTE)
+        second = dict(first,id='c',body=SIGNOFF)
+        s.dispatch('/save',dict(rev=1,rows=[first,second]),http=True)
+        decision = dict(text=QUOTE,refs=PROOF['refs'])
+        duplicate = dict(text=QUOTE,refs=PERSON['refs'])
+        result = self.ask(dict(items=[decision]),GAP,dict(items=[decision,duplicate]),COMPLETE,rev=2)
+        self.assert_partial(result)
+
+    def _review_parts(self,bodies,parts):
+        rows=[dict(self.fixture.a,id=str(i),body=body,closed=[]) for i,body in enumerate(bodies)]
+        draft=dict(items=[dict(text=r['body'],refs=[dict(id=r['id'],quote=r['body'])]) for r in rows],omitted=0)
+        self.fixture.chat.return_value=s.dump(review(*parts,count=len(rows)))
+        return s.intel.adjudicate(s,draft,rows,{},None,question='？'.join(p for p,_ in parts)+'？')
+
+    def test_calendar_context_stays_with_its_own_question_part(self):
+        for date in ('周六','上半年','五月底'):
+            with self.subTest(date=date):
+                r=self._review_parts(['联测安排在'+date+'。','联测由林夏主持。','运送由曲明负责。'],
+                                     [('联测什么时候举行',[0,1]),('运送由谁负责',[2])])
+                self.assertEqual(r['missing'],[])
+                self.assertEqual(len(r['items']),3)
+
+    def test_calendar_does_not_leak_to_sibling_question(self):
+        r=self._review_parts(['联测安排在周六。','发货尚需财务签字。'],
+                             [('联测何时举行',[0]),('发货何时开始',[1])])
+        self.assertEqual(r['missing'],['发货何时开始'])
+        self.assertEqual(len(r['items']),1)
+
+    def test_shared_index_must_supply_each_requested_value(self):
+        for text,missing in [('联测由方齐负责。',['联测何时举行']),
+                             ('联测周六举行。',['联测由谁负责']),
+                             ('联测周六举行，由方齐负责。',[])]:
+            with self.subTest(text=text):
+                r=self._review_parts([text],[('联测何时举行',[0]),('联测由谁负责',[0])])
+                self.assertEqual(r['missing'],missing)
+                self.assertEqual(len(r['items']),1)
+
+    def test_mapped_date_is_not_shared_across_unrelated_events(self):
+        for other,keep in [('小组校准在培训会结束后开始。',True),('小组校准在南楼进行。',False)]:
+            with self.subTest(note=other):
+                r=self._review_parts([other,'培训会安排在下半年。'],[('培训会和小组校准何时开始',[0,1])])
+                self.assertEqual(not r['missing'],keep)
+                self.assertEqual(len(r['items']),2 if keep else 1)
+
+    def test_same_source_can_explain_a_time_and_an_assignment(self):
+        for phrase in ['联测周六举行，由方齐牵头。','联测周六举行，由方齐主管。']:
+            with self.subTest(text=phrase):
+                r=self._review_parts([phrase],[('联测何时举行',[0]),('联测由谁负责',[0])])
+                self.assertFalse(r['missing'])
+
+    def test_amount_with_magnitude_is_preserved(self):
+        r=self._review_parts(['联测预算为九万。','联测由方齐负责。'],[('联测预算是多少',[0,1])])
+        self.assertFalse(r['missing'])
+        self.assertEqual(len(r['items']),2)
+
+    def test_original_already_seen_must_fill_the_missing_part_itself(self):
+        for version,(part,note,keep) in enumerate([
+                ('星桥复审负责人是谁','星桥复审负责人是李明。',True),
+                ('星桥复审负责人是谁','星桥复审地点由后勤组负责布置。',False),
+                ('星桥复审负责人是谁','星桥复审负责人不是李明。',False),
+                ('星桥复审负责人是谁','其他事项负责人是李明。',False),
+                ('星桥复审由谁牵头','星桥复审地点为南楼。',False),
+                ('星桥复审为何推迟','星桥复审地点为南楼。',False),
+                ('星桥复审需要多少人','星桥复审地点为南楼。',False),
+                ('星桥复审在哪里','星桥复审由方齐负责。',False)],1):
+            with self.subTest(part=part,note=note):
+                first = dict(self.fixture.a,body=QUOTE)
+                second = dict(first,id='c',title='星桥复审',body=note)
+                s.dispatch('/save',dict(rev=version,rows=[first,second]),http=True)
+                self.turns.clear()
+                d = dict(text=QUOTE,refs=PROOF['refs'])
+                extra = dict(text=note,refs=[dict(id='c',quote=note)])
+                initial = review((DECISION,[0]),(part,[]))
+                final = review((DECISION,[0]),(part,[0,1]),count=2)
+                r=self.ask(dict(items=[d]),initial,dict(items=[d,extra]),final,
+                           q=DECISION+'？'+part+'？',rev=version+1)
+                self.assertEqual(r['delivery'],'answered' if keep else 'partial')
+                self.assertEqual(len(r['items']),2 if keep else 1)
+
+    def test_time_or_address_in_separate_index_does_not_name_an_owner(self):
+        for note in ('联测将在西楼举行。','联测定在周一。'):
+            r=self._review_parts(['联测周六举行。',note],
+                                 [('联测何时举行',[0]),('联测由谁负责',[1])])
+            self.assertEqual(r['missing'],['联测由谁负责'])
+            self.assertEqual(len(r['items']),1)
+        r=self._review_parts(['联测周六举行。','联测由徐敏负责。','联测地点为南楼。'],
+                             [('联测何时举行',[0]),('联测负责人是谁',[1,2])])
+        self.assertEqual(len(r['items']),2)
+
+    def test_short_questions_keep_separate_obligations(self):
+        for q,part in [('联测何时开始，负责人呢','负责人呢'),('联测何时何地开始','何地开始')]:
+            with self.subTest(q=q):
+                parts=s.intel.question_parts(q)
+                self.assertEqual(len(parts),2)
+                self.assertEqual(parts[-1],part)
+                r=self._review_parts(['联测定于周二。'],[(p,[0]) for p in parts])
+                self.assertEqual(r['missing'],[part])
+        r=self._review_parts(['联测定于周二在东楼举行。'],[('联测何时',[0]),('何地开始',[0])])
+        self.assertFalse(r['missing'])
+
+    def test_relative_time_belongs_to_named_event_not_an_implied_absolute_date(self):
+        note='联测在校准完成后立即启动。'
+        r=self._review_parts([note],[('联测何时启动',[0])])
+        self.assertEqual(len(r['items']),1)
+        q='联测几号启动'
+        self.assertEqual(self._review_parts([note],[(q,[0])])['missing'],[q])
+
+    def test_seen_followup_requires_same_antecedent(self):
+        self.assertFalse(s.intel._fills_seen_gap('是谁批准的','海岸暂停试用由谢工批准。',[dict(text=QUOTE)]))
+        self.assertTrue(s.intel._fills_seen_gap('是谁批准的',SIGNOFF,[dict(text=QUOTE)]))
+
+    def test_rewritten_attributes_must_be_grounded_in_actual_quote(self):
+        for q,quote,claim in [
+                ('到货时间是什么时候','第二批货定于7月8日送达。','新排期确定了，9月16日到货。'),
+                ('工单编号是什么','复审工单 WX-241，上午提交。','上午复审另补的单号是 WX-671。'),
+                ('调试何时开始','调试安排在星期一。','预计是周四启动试验。'),
+                ('周转箱数量是多少','清点后共17个周转箱。','周转箱合计80个。'),
+                ('联测何时举行','联测定在10:15。','早会后11:30开始联测。'),
+                ('复审负责人是谁','复审由孟秋负责。','张工接手了，复审负责人是陈秋。')]:
+            with self.subTest(q=q):
+                self.assertTrue(s.intel.unsupported_outcome(dict(text=claim,refs=[dict(id='a',quote=quote)]),
+                                                            questions=[q]))
+
+    def test_equivalent_value_spellings_are_allowed(self):
+        for q,quote,claim in [
+                ('到货时间是什么时候','第二批货定于7月8日送达。','07月08号到货。'),
+                ('联测何时举行','联测定在17:30。','5:30 pm 进行联测。'),
+                ('调试何时开始','调试安排在星期天。','计划周日启动调试。'),
+                ('周转箱数量是多少','清点后共17个周转箱。','周转箱合计十七个。'),
+                ('联测何时举行','联测定在09:15。','9:15进行联测。'),
+                ('复审负责人是谁','复审由孟秋负责。','复审负责人是孟秋。')]:
+            with self.subTest(q=q):
+                self.assertFalse(s.intel.unsupported_outcome(dict(text=claim,refs=[dict(id='a',quote=quote)]),
+                                                             questions=[q]))
+
+    def test_context_restoration_cannot_chain_through_another_restored_claim(self):
+        for order in [('联测负责人参加校准。','校准地点在西楼。'),
+                      ('校准地点在西楼。','联测负责人参加校准。')]:
+            r=self._review_parts(['联测定于周三。',*order],[('联测和校准何时开始',[0,1,2])])
+            self.assertNotIn('校准地点在西楼。',[i['text'] for i in r['items']])
+            self.assertEqual(r['missing'],['联测和校准何时开始'])
+
+    def test_compare_whole_identifier_in_a_rewritten_clause(self):
+        for quote,claim in [('北线复核关联表单 NX-20-A，接收人为史工。','复核由史工接收，相关表单为 NX-20-B。'),
+                            ('变更单编码是 W22-X-003，已确认。','今天确认的变更单是 W22-X-103。'),
+                            ('今日记录提交至 R2-004。','另据说明，提交至 R2-44。')]:
+            with self.subTest(quote=quote):
+                self.assertTrue(s.intel.unsupported_outcome(dict(text=claim,refs=[dict(id='a',quote=quote)]),
+                                                            questions=['使用哪个编号']))
+        note='先审核 NX-20-A，复核用 NX-20-B。'
+        item=dict(text='复核表单是 NX-20-B。',refs=[dict(id='a',quote=note)])
+        self.assertFalse(s.intel.unsupported_outcome(item,questions=['复核用哪个编号']))
+
+    def test_owner_can_be_named_before_the_assignment(self):
+        r=self._review_parts(['联测定于周三。','许工负责联测。'],
+                             [('联测何时开始',[0]),('联测由谁负责',[1])])
+        self.assertFalse(r['missing'])
+        self.assertEqual(len(r['items']),2)
+
+    def test_relative_time_alone_remains_a_partial_answer(self):
+        part='联测何时启动'
+        result=self._review_parts(['联测在校准完成后立即启动。'],[(part,[0])])
+        self.assertEqual(result['missing'],[part])
+        self.assertEqual(len(result['items']),1)
+        when='联测周三在校准完成后立即启动。'
+        self.assertEqual(self._review_parts([when],[(part,[0])])['missing'],[])
