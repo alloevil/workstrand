@@ -292,3 +292,15 @@ class QuestionBoundary(unittest.TestCase):
                     self.save('北门仓'+qualifier+'使用飞鱼系统。','北门仓继续执行。'+warehouse+'不再使用飞鱼系统。')
                     z=self.ask('北门仓现在使用哪个系统？','r0',challenge=True)
                     self.assertEqual(not z['items'],blocked)
+
+    def test_cjk_numeric_spacing_and_month_roles(self):
+        for question,quote,accepted in [
+                ('入口在几号门？','当日入口在 9 号门。',True),
+                ('临时车位在几号？','临时车位在 61 号。',True),
+                ('确认何时到货？','预计 6 月底到货。',True),
+                ('When is the audit?','May is the audit month.',True),
+                ('When is the audit?','May is the auditor.',False),
+                ('When is the audit?','The auditor may confirm the month.',False)]:
+            with self.subTest(quote=quote):
+                self.save(quote)
+                self.assertEqual(bool(self.ask(question,'r0',ids=['r0'])['items']),accepted)

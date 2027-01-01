@@ -597,6 +597,7 @@ def _calendar_hint(text):
     return bool(re.fullmatch(r'may[.?!]?',text) or re.search(
         r'\b(?:in|by|during|until|through|before|after|since|from|for|of|to|'
         r'this|next|last|early|mid|late|is|was)[ -]may\b|'
+        r'\bmay (?:is|was|will be) (?:[a-z-]+ ){0,4}month\b|'
         r'(?:于|安排在|改到|推迟到|等到|预计|定在)[\u3400-\u9fff]{1,4}节(?!奏|点|目|省|拍)',text))
 
 
@@ -609,6 +610,9 @@ def _unfilled_slot(questions, text, literal, date_supplied):
     q = questions[0]
     if re.search(r'以及|分别|[,，；;]|\band\b',q):
         return False
+    # Keep English date boundaries (May 12) but restore spacing invariance
+    # for CJK classifiers and dates (9 号, 6 月). Avoid joining two numbers.
+    text = re.sub(r'(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])','',text)
     calendar = _shapes.intent(q)=='calendar'
     if (calendar and not date_supplied and not _calendar_hint(text) and not re.search(
             r'\b(?:noon|midnight|morning|afternoon|evening)\b|本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
