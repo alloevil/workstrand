@@ -474,6 +474,8 @@ def _withdraws(body, original, question):
     # Without a possessive marker, preserve the shared leading subject.
     if not subject and not labels and re.match(r'[\u3400-\u9fff]{2}',original):
         prefix = re.split(r'使用|采用|选用|执行|定为|设为|为|是',original,1)[0]
+        # Temporal/aspect modifiers qualify the verb, not the owner.
+        prefix = re.sub(r'(?:目前|现在|当前|正在|已经?|仍然?|继续)+$', '', prefix)
         if 2<=len(prefix)<=40 and prefix in question:
             subject = prefix
     for match in (*_WITHDRAW.finditer(body), *_REPLACED_VALUE.finditer(body)):

@@ -272,3 +272,23 @@ class QuestionBoundary(unittest.TestCase):
         self.assertFalse(self.ask(q,'r1',ids=['r1'])['items'])
         self.assertFalse(self.ask(q,'r0',challenge=True)['items'])
         self.assertEqual({r['id'] for r in self.checked['records']},{'r0','r2'})
+
+    def test_calendar_distinguishes_modals_from_partial_dates(self):
+        for text,accepted in [
+                ('The review may proceed.',False), ('It may have been moved.',False),
+                ('May we move the review?',False), ('The review starts in May.',True),
+                ('The review is May 12.',True), ('May.',True),
+                ('定于春节交付。',True), ('将于中秋节交付。',True),
+                ('交付节奏已调整。',False), ('已核对交付细节。',False)]:
+            with self.subTest(text=text):
+                self.save(text)
+                q='When is the review?' if text.isascii() else '什么时候交付？'
+                self.assertEqual(bool(self.ask(q,'r0',ids=['r0'])['items']),accepted)
+
+    def test_modified_subject_remains_scoped_to_the_withdrawing_clause(self):
+        for qualifier in ('目前','当前','正在','已','现在'):
+            for warehouse,blocked in [('北门仓',True),('南门仓',False)]:
+                with self.subTest(qualifier=qualifier,warehouse=warehouse):
+                    self.save('北门仓'+qualifier+'使用飞鱼系统。','北门仓继续执行。'+warehouse+'不再使用飞鱼系统。')
+                    z=self.ask('北门仓现在使用哪个系统？','r0',challenge=True)
+                    self.assertEqual(not z['items'],blocked)

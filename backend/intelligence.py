@@ -590,6 +590,16 @@ def _changed_detail(text, quotes, questions):
             and (len(extra)>1 or len(was)==1))
 
 
+def _calendar_hint(text):
+    """Preserve digit boundaries, and do not turn modal 'may' into a month."""
+    if _has_date(text) or re.search(rf'\b(?!may\b){_shapes._MONTH}\b|[上下]半年',text):
+        return True
+    return bool(re.fullmatch(r'may[.?!]?',text) or re.search(
+        r'\b(?:in|by|during|until|through|before|after|since|from|for|of|to|'
+        r'this|next|last|early|mid|late|is|was)[ -]may\b|'
+        r'(?:于|安排在|改到|推迟到|等到|预计|定在)[\u3400-\u9fff]{1,4}节(?!奏|点|目|省|拍)',text))
+
+
 def _unfilled_slot(questions, text, literal, date_supplied):
     """A quotation can be true yet fail to supply a requested value."""
     if not literal or len(questions)!=1 or _UNSET.search(text) or re.search(
@@ -600,8 +610,7 @@ def _unfilled_slot(questions, text, literal, date_supplied):
     if re.search(r'以及|分别|[,，；;]|\band\b',q):
         return False
     calendar = _shapes.intent(q)=='calendar'
-    if (calendar and not date_supplied and not _has_date(text)
-            and not re.search(rf'\b{_shapes._MONTH}\b|[上下]半年',text,re.I) and not re.search(
+    if (calendar and not date_supplied and not _calendar_hint(text) and not re.search(
             r'\b(?:noon|midnight|morning|afternoon|evening)\b|本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
             r'(?:\d+|[一二三四五六七八九十]+)[月号日]|[早午晚]上?|上午|下午',text)):
         return True
@@ -655,7 +664,7 @@ def unsupported_outcome(item,records=None,*,questions=(),date_supplied=False):
     # verdict is legitimate history when its withdrawal is included.
     literal = any(text.rstrip('。.')==compact(ref['quote']).rstrip('。.') for ref in item['refs'])
     if questions and (_changed_detail(item['text'],[ref['quote'] for ref in item['refs']],questions)
-                      or _unfilled_slot(questions,text,literal,date_supplied)):
+                      or _unfilled_slot(questions,_shapes._clean(item['text']),literal,date_supplied)):
         return True
     if len(quotes) == 1 and text.rstrip('。.') == quotes[0].rstrip('。.'):
         return False
