@@ -302,6 +302,12 @@ def replay(scoped, evidence, ref):
                 for event, *_ in group:
                     event['status'] = 'conflict'
         for event, target, quote, manual, when, kind, x, item in pending:
+            # A contrary verdict without a new receipt disputes the last
+            # decision. Preserve its history, but withhold current proof.
+            if (item.get('state'), kind) in (('accepted', 'rejected'), ('rejected', 'accepted')):
+                item['disputed'] = True
+                event['status'] = 'conflict'
+                continue
             if event['status'] == 'conflict':
                 continue
             if item.get('flow', {}).get('actor') and not manual:
@@ -412,6 +418,7 @@ def replay(scoped, evidence, ref):
                 if (prior['p'] != x['p'] or bool(prior.get('demo')) != bool(x.get('demo'))
                         or instant(prior) >= instant(x) or change['version'] != 1 + len(prior.get('versions') or [])
                         or x.get('parent') and x['parent'] != prior['id']
+                        or item.get('state') == 'accepted'
                         or bool(item.get('flow')) != bool(x.get('taskAction'))):
                     continue
                 event = dict(type=kind, source=ref(x, text), target=ref(prior, quote), workId=change['workId'],
@@ -466,7 +473,10 @@ def replay(scoped, evidence, ref):
                             and (not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or who == actor_key(c[2]))
                             and (kind != 'started' or not c[4].get('flow'))
                             and (kind != 'resumed' or c[4].get('flow', {}).get('dependency'))
-                            and (kind not in ('followed', 'received', 'accepted', 'rejected') or c[4].get('flow', {}).get('actor'))
+                            and (kind not in ('followed', 'received', 'accepted', 'rejected')
+                                 or c[4].get('flow', {}).get('actor')
+                                 or kind == 'rejected' and verb.startswith('@') and c[5] == obj
+                                 and c[4].get('state') == 'accepted')
                             and (kind != 'completed' or not c[4].get('flow', {}).get('actor')))
                 if risk or kind in ('supplied', 'missing'):
                     for c in dependencies[obj.removesuffix('不足')]:

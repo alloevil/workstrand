@@ -306,7 +306,8 @@ class Reader:
                   and r.get('ranks') and _valid_ranks(r['ranks'])]
         slots = min(self.remaining, self.attempts)
         local = 2 - sum(tool == 'memory.search' for tool, _ in self.seen)
-        can_explore = (call['tool'] == 'memory.search' and local == 1 and slots > 0 and len(ranked) == 6)
+        can_explore = (call['tool'] == 'memory.search' and local == 1 and slots > 0 and len(ranked) == 6
+                       and not any('answerType' in row['ranks'] for row in ranked))
         if can_explore:
             self._first_batch = frozenset(r['id'] for r in ranked)
         if not self.session.external and not (can_explore or call.get('explore')):
@@ -405,10 +406,10 @@ class Reader:
                     retained = dict(self.session.used[key], ranks=dict(self._confirmed_ranks[key]))
                     retained.pop('aliasBasis',None)
                     self.session.used[key] = retained
-            # Preserve the existing verbatim-only rule for original weak hits.
+            # Preserve verbatim-only weak hits, except value hints which never bind a subject.
             # Never clear an earlier candidate just because it reappears here.
-            if (original and _valid_ranks(row.get('ranks')) and _evidence_lead(row)
-                    and _evidence_lead(self.session.used[key])):
+            if (original and _valid_ranks(row.get('ranks')) and 'answerType' not in row['ranks']
+                    and _evidence_lead(row) and _evidence_lead(self.session.used[key])):
                 continue
             candidates.add(key)
         self._record_candidates(call,candidates)

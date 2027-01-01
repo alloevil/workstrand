@@ -205,7 +205,39 @@ class DeliveryEvaluation(unittest.TestCase):
         self.assertTrue(result['correct'])
         summary=pcc_eval.summary([result])
         self.assertEqual(summary['requests'],0)
-        self.assertEqual(summary['scripted_calls'],4)
+        self.assertEqual(summary['scripted_calls'],5)
+
+    def test_delivery_review_and_retry_share_the_request_ceiling(self):
+        from tests import pcc_eval, review_fixture
+        # Emulate native transport accounting in memory. An extra reader retry
+        # can leave a verified proof but no provider slot for question review.
+        for turns in (2, 3):
+            with self.subTest(reader_turns=turns):
+                attempts = []
+                errors = []
+                respond = pcc_eval.scripted_responder(0)
+
+                def send(instruction, payload):
+                    phase = ('review' if instruction == pcc_eval.intelligence.REVIEW else
+                             'entry' if 'draft' in json.loads(payload) else 'reader')
+                    for _ in range(turns if phase=='reader' else 1):
+                        if len(attempts)>=6:
+                            errors.append('Request budget exhausted')
+                            raise RuntimeError(errors[-1])
+                        attempts.append(phase)
+                    return respond(instruction, payload)
+
+                send.request_count = lambda: len(attempts)
+                send.transport_errors = lambda: list(errors)
+                with patch.object(runtime,'run_hermes',review_fixture.reader):
+                    row = pcc_eval.measure(0,send)
+                self.assertEqual([c['requests'] for c in row['calls']], [1,1,1,3])
+                self.assertEqual(row['requests'],6)
+                self.assertEqual(row['scripted_calls'],0)
+                self.assertEqual(row['correct'],turns==2)
+                self.assertEqual(row['checked'],1)
+                self.assertEqual(row['result']['fallback'],turns==3)
+                self.assertEqual(len(row['transport_errors']),turns-2)
 
     def test_real_gateway_counts_native_turns_and_retries_per_flow(self):
         from contextlib import closing

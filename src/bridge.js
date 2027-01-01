@@ -276,6 +276,14 @@ function sampleWorkspace(){
  return [{id:'trial-wiki',p:source.p,wiki:true,demo:true,title:source.p+word(' · 项目要点',' · Project highlights'),time:'09:00',day:source.day,curated,
   body:window.WorkstrandUI.block(curated)+word('\n\n手写备注：复盘时请保留抽检样本。','\n\nPersonal note: Keep the test samples for review.')},...rows]
 }
+// Keep the API's ready state for completed drafts. The edition view needs
+// a separate warning for a draft built from partially processed records.
+function editionView(result){
+ const pages=result.pages.map(page=>page.extraction?.partial
+  ?{...page,fusion:{...page.fusion,partialExtraction:true}}:page)
+ const partial=result.status==='ready'&&pages[0]?.extraction?.partial
+ return {...result,pages,status:partial?'partial':result.status}
+}
 function sampleEdition(rows){
  const notes=['review1','review2'].map(id=>rows.find(x=>x.id===id))
  if(notes.some(x=>!x||x.versions?.length||x.decisions?.length))return null
@@ -421,9 +429,9 @@ function desk(){
    return reviewChange(id)
   },
   uid,resolvePerson,identityHistory,identityUpdate,
-  editions:async p=>sandbox?sampleEdition(rows):call('editions',{project:p}),
+  editions:async p=>sandbox?sampleEdition(rows):editionView(await call('editions',{project:p})),
   reviewGroup:async d=>{
-   if(!sandbox)return call('edition-review',d)
+   if(!sandbox)return editionView(await call('edition-review',d))
    const prev=sampleReviews[d.group]||[]
    if((prev.at(-1)?.seq||0)!==d.head)throw Error()
    sampleReviews={...sampleReviews,[d.group]:[...prev,{seq:d.head+1,reason:d.reason,action:d.action,at:new Date().toISOString()}]}
@@ -607,6 +615,10 @@ function claimLine(a){
  return warn+a.text+variants
 }
 function fusionLine(f){
+ if(f?.partialExtraction){
+  const {partialExtraction,...fusion}=f
+  return word('本版为草稿，部分日志未完成提取或待办复核。','This draft includes entries with incomplete extraction or task review.')+(fusion.status?fusionLine(fusion):'')
+ }
  if(!f||f.status==='skipped'||f.status==='off')return ''
  if(f.status==='partitioned')return (f.bridgeCalls?word(' · 跨分区候选对 ',' · Cross-window pairs ')+f.bridgePairs+word(' · 归组 ',' · Groups ')+f.bridgeHits:'')+(f.bridgeFailed?word(' · 跨分区复核未完成',' · Cross-window check incomplete'):'')+(f.vectorFallback?word(' · 向量不可用，使用文本召回',' · Text fallback'):'')+word(' · 分区比对 ',' · Compared in partitions ')+f.covered+'/'+f.total+word(' 项，未覆盖项保留原文',' claims. Unchecked items retained')+fusionLine({...f,status:'done'})
  if(f.status==='done')return word(' · 跨批归组 ',' · Grouped ')+f.merged+word(' · 疑似冲突组 ',' · Possible conflicts ')+f.conflicts+(f.blocked?word(' · 本地规则拦截归组 ',' · Groups blocked locally ')+f.blocked:'')

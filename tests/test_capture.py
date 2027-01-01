@@ -381,7 +381,11 @@ class CaptureTest(unittest.TestCase):
         report = suite.summary(rows)
         self.assertEqual(report['correct_answers'],12)
         self.assertEqual(report['requests'],0)
-        self.assertEqual(report['scripted_calls'],48)
+        self.assertEqual(report['scripted_calls'],60)
+        self.assertEqual(report['fallbacks'],0)
+        for row in rows:
+            self.assertEqual([call['phase'] for call in row['calls']], ['entry']*3+['answer','review'])
+            self.assertEqual(row['result']['coverage'],'reported')
         self.assertEqual(report['false_accepted'],0)
         self.assertEqual(report['true_rejected'],0)
         def bad(*_):
@@ -426,6 +430,94 @@ class CaptureTest(unittest.TestCase):
                      entry(3,'已退回墨川团队的验证报告。','other.recorded','验证报告'),
                      entry(3,'假设已退回墨川团队的验证报告。','other.recorded')]:
             self.assertEqual(item['organised']['event']['type'],'other')
+
+    @staticmethod
+    def _delivery_history():
+        from tests.pcc_eval import note
+
+        def entry(i, text, stage):
+            event = dict(type='delivery', stage=stage, span=[0, len(text)])
+            return note(dict(raw=text, project='Oak', template='交付', fields={}, evidence=text,
+                             facts=[], sources=[], event=event), i)
+
+        return [entry(1, '青屿承诺周五提供接口清单。', 'promised'),
+                entry(2, '已收到青屿的接口清单。', 'received'),
+                entry(3, '已验收通过青屿的接口清单。', 'accepted'),
+                entry(4, '已退回青屿的接口清单。', 'rejected')]
+
+    def test_opposite_delivery_outcome_withholds_current_proof_only(self):
+        from backend import claims, memory_engine as mem
+        from tests.pcc_eval import frame
+
+        first, receipt, passed, returned = self._delivery_history()
+        quote = first['title'][:-1]
+        original = [first, receipt, passed]
+        rows = [*original, returned]
+
+        def project(notes, day='2025-12-31'):
+            return mem.projected(notes, today=day)
+        def accepted(records):
+            return claims.render(frame(quote, 'accepted'), list(records.values()), 'zh')
+
+        past = project(rows, passed['day'])
+        proof = accepted(past)
+        self.assertTrue(proof)
+        current = project(rows[::-1])
+        self.assertIsNone(accepted(current))
+        self.assertFalse(claims.matches(proof, list(current.values()), 'zh'))
+        self.assertNotIn(quote, current['n1']['closed'])
+        self.assertNotIn('workStates', current['n1'])
+        self.assertEqual(current['n4']['eventStates'][returned['title'][:-1]], 'conflict')
+        self.assertEqual(accepted(project(rows, passed['day'])), proof)
+        self.assertEqual(accepted(project(original)), proof)
+        for change in [dict(ignoredEvents=[returned['title'][:-1]]), dict(p='Other'),
+                       dict(title='误报，未退回。'), dict(parent='not-the-promise')]:
+            self.assertEqual(accepted(project([*original, dict(returned, **change)])), proof)
+        # A later batch of the very same material has its own delivery history.
+        again = [*original, dict(first, id='n4', day='2025-12-04'),
+                 dict(receipt, id='n5', day='2025-12-05'),
+                 dict(returned, id='n6', day='2025-12-06')]
+        separate = project(again)
+        self.assertEqual(accepted(separate), proof)
+        self.assertEqual(separate['n4']['workStates'][quote]['state'], 'rejected')
+        contrary = [first, receipt, dict(returned, day='2025-12-03'), dict(passed, day='2025-12-04')]
+        self.assertNotIn('workStates', project(contrary)['n1'])
+        redelivered = [*contrary, dict(receipt, id='n5', day='2025-12-05'),
+                       dict(passed, id='n6', day='2025-12-06')]
+        self.assertTrue(accepted(project(redelivered)))
+        code = """
+        const {replayEvents}=require('./src/ontology')
+        const groups=JSON.parse(require('fs').readFileSync(0,'utf8'))
+        console.log(JSON.stringify(groups.map(rows=>{
+          const view=replayEvents(rows,'2025-12-31')
+          const task=view.extract(rows[0]).items.find(item=>item.k==='todo')
+          return [view.events.at(-1).status,Boolean(task.disputed)]
+        })))
+        """
+        web = subprocess.check_output(['node', '-e', code], input=json.dumps([rows, contrary, again, redelivered]).encode(),
+                                      cwd=Path(__file__).resolve().parents[1])
+        self.assertEqual(json.loads(web), [['conflict', True], ['conflict', True], ['applied', False], ['applied', False]])
+
+    def test_accepted_delivery_never_becomes_a_personal_task(self):
+        from backend import task_judgment
+        rows = self._delivery_history()[:3]
+        item, = analyze(rows, 'Oak', '2025-12-31')['tasks']
+        change = dict(workId=item['workId'], version=1, action='reopened', quote='需返工')
+        stale = dict(id='other', p='Oak', title='需返工', body='', day='2025-12-09',
+                     knowledge=dict(taskUpdates=[change]))
+        self.assertEqual(task_judgment.personal_tasks(rows), [])
+        current, = analyze([*rows, stale], 'Oak', '2025-12-31')['tasks']
+        self.assertEqual(current['state'], 'accepted')
+        self.assertTrue(current['done'])
+        code = """
+        const {replayEvents}=require('./src/ontology')
+        const rows=JSON.parse(require('fs').readFileSync(0,'utf8'))
+        const item=replayEvents(rows,'2025-12-31').extract(rows[0]).items.find(o=>o.k==='todo')
+        console.log(JSON.stringify([item.state,item.done]))
+        """
+        web = subprocess.check_output(['node', '-e', code], input=json.dumps([*rows, stale]).encode(),
+                                      cwd=Path(__file__).resolve().parents[1])
+        self.assertEqual(json.loads(web), ['accepted', True])
 
     def test_semantic_delivery_boundaries(self):
         from backend import claims, memory_engine as mem

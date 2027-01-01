@@ -7,6 +7,45 @@ from backend import intelligence, memory_engine, work_memory
 from tests import retrieval_eval as bench
 
 
+class CitedSubject(TestCase):
+    def test_reordered_causes_and_denials_require_the_same_object(self):
+        fixtures = [
+            ('朝霞队集训是否开始？', '晚霞队集训尚未开始。', '集训未开始。', True),
+            ('朝霞队集训是否开始？', '朝霞队集训尚未开始。', '集训未开始。', False),
+            ('朝霞队集训是否开始？', '该队集训尚未开始。', '集训未开始。', False),
+            ('8号球场是否发生积水？', '八号球场未发生积水。', '8号球场未发生积水。', False),
+            ('08号球场是否发生积水？', '八号球场未发生积水。', '08号球场未发生积水。', True),
+            ('山泉水瓶推迟装箱是什么原因？', '推迟装箱山泉油瓶，因为外箱未到。', '外箱未到', True),
+            ('山泉水瓶推迟装箱是什么原因？', '推迟装箱山泉水瓶，因为外箱未到。', '外箱未到', False),
+            ('山泉水瓶推迟装箱因为什么？', '推迟装箱山泉油瓶，因为纸箱到货晚。', '纸箱到货晚', True),
+            ('主楼电梯为何停运？', '副楼电梯的停运原因是零件磨损。', '主楼电梯因零件磨损而停运。', True),
+            ('主楼电梯为何停运？', '主楼电梯的停运原因是零件磨损。', '零件磨损', False),
+            ('上游码头为什么推迟装船？', '下游码头正常装船，并未延期。', '上游码头没有推迟装船。', True),
+            ('上游码头为什么推迟装船？', '上游码头正常装船，并未延期。', '上游码头没有推迟装船。', False),
+            ('上游码头为什么推迟装船？', '下游码头正常装船，上游码头未延期。', '上游码头没有推迟装船。', False),
+            ('上游码头为什么推迟装船？', '其他码头正常装船，并未延期。', '是否推迟未知。', False),
+            ('北港灯架拆除的原因是什么？', '拆除北港支架是因为基座开裂。', '基座开裂', True),
+            ('北港灯架拆除的原因是什么？', '拆除北港灯架是因为基座开裂。', '基座开裂', False),
+            ('蓝区阀门为何停用？', '由于漏气，绿区阀门停用。', '蓝区阀门因漏气停用。', True),
+            ('蓝区阀门为何停用？', '由于漏气，蓝区阀门停用。', '漏气', False),
+            ('蓝区阀门为何停用？', '由于漏气，该阀门停用。', '漏气', False),
+            ('蓝区阀门为何停用？', '蓝区阀门和绿区阀门因漏气停用。', '漏气', False),
+            ('北场为什么积水？', '南场没有发生积水。', '北场未发生积水。', True),
+            ('北场为什么积水？', '北场没有发生积水。', '北场未发生积水。', False),
+            ('北场为什么积水？', '该场没有发生积水。', '北场未发生积水。', False),
+            ('北港灯架拆除的原因是什么？', '北港支架因老化更换。', '老化', False),
+            ('北港灯架为何拆除？', '北港支架（又名北港灯架）因为老化拆除。', '老化', False),
+        ]
+        for q, source, text, swapped in fixtures:
+            row = dict(title='', body=source, p='港区')
+            s = SimpleNamespace(visible={}, notes={}, used={'r':row}, resolve=lambda _: [],
+                                scope=SimpleNamespace(project='港区'), effective={})
+            evidence = work_memory.AnswerEvidence(s, q)
+            item = dict(text=text, refs=[dict(id='r',quote=source)])
+            with self.subTest(question=q, source=source):
+                self.assertEqual(evidence.substituted_subject(item), swapped)
+
+
 class WeakLeadEvidence(TestCase):
     report = '用户反馈控制板损坏。'
     weak = ({'related': 1}, {'relation': 1}, {'entity': 1}, {'relation': 1, 'entity': 2},
@@ -180,6 +219,140 @@ def replay(query, texts, historical=False, **options):
     cases=[dict(base,id='positive',gold=['0']),dict(base,id='negative',q='unknown-xz',gold=[])]
     with patch.multiple(bench,rows=rows,cases=cases):
         return bench.repository(historical=historical,**options)['details'][0]
+
+
+class CrossLanguageLeads(TestCase):
+    """Incomplete subject translations can only help the reader find candidates."""
+
+    duration = 'How long must impellers soak?'
+    pressure = '黄铜套管需要多大的装配压力？'
+    span = '叶轮浸泡时长为52分钟。'
+    metric = 'The brass bushing requires an assembly pressure of 26 MPa.'
+
+    def setUp(self):
+        from tests import test_refactor
+        fx = self.fx = test_refactor.Refactor()
+        self.addCleanup(fx.doCleanups)
+        fx.setUp()
+        fx.config.update(MODEL_NAME='fixture', MODEL_URL='mock')
+        base = dict(fx.state()['rows'][0], title='')
+        self.fx.save([dict(base,id=k,body=t) for k,t in [
+            ('span',self.span), ('metric',self.metric),
+            ('fragment','黄铜套管设计已批准。'), ('rate','每隔三分钟一次。'),
+            ('unrelated','Assembly temperature is 36 °C.'),
+            ('separate','Measure the pressure. Assembly requires 22 bolts.'),
+            ('long','x'*1700+' lasting 3 hours.'),
+            ('other','无人值守。')]] + [dict(base,id='away',p='海风',body=self.span)])
+
+    def reader(self, question, scope=None, external=False):
+        from backend import tools
+        import server
+        scope = dict(project='星桥') if scope is None else scope
+        session = work_memory.EvidenceSession(server, work_memory.Scope.parse(scope), self.fx.state()['rev'])
+        if external:
+            session.external=dict(id='external:sag')
+        return tools.Reader(session, question=question)
+
+    def test_recurrence_in_another_language_is_only_a_hint(self):
+        q = 'How often is the compost bin turned?'
+        reader = self.reader(q)
+        page = reader.respond('look_up',dict(query=q))
+        ranks = {r['id']:r['ranks'] for r in page['records']}
+        self.assertIn('rate',ranks)
+        self.assertEqual(set(ranks['rate']),{'answerType'})
+        self.assertNotIn('rate',reader.session.query_confirmed)
+        self.assertNotIn('span',ranks)
+        for other in (self.reader(q,{}),self.reader(q,external=True)):
+            self.assertFalse(any('answerType' in r['ranks']
+                                 for r in other.respond('look_up',dict(query=q))['records']))
+
+    def test_sparse_original_finds_values_as_hints_only(self):
+        for clock in ({},dict(validOn='2026-04-08')):
+            for question,key,rewrite in [(self.duration,'span','叶轮浸泡'),(self.pressure,'metric','bushing')]:
+                with self.subTest(question=question,clock=clock):
+                    reader = self.reader(question,dict(project='星桥',**clock))
+                    session = reader.session
+                    page = reader.respond('look_up',dict(query=question))
+                    ids = [r['id'] for r in page['records']]
+                    self.assertEqual(ids, (['fragment'] if key=='metric' else [])+[key])
+                    self.assertIn('answer type',page['caution'])
+                    for result in (page, reader.respond('open_record',dict(id=key)),
+                                   reader.respond('check_evidence',dict(id=key)),
+                                   reader.respond('look_up',dict(query=rewrite))):
+                        row = next(r for r in result['records'] if r['id']==key)
+                        self.assertEqual(row['ranks'],dict(answerType=1))
+                        self.assertNotIn('citation',row)
+                    self.assertIn(key,session.query_candidates)
+                    self.assertNotIn(key,session.query_confirmed)
+                    if key=='metric':
+                        self.assertIn('fragment',session.query_confirmed)
+                        self.assertIn('lexical',session.used['fragment']['ranks'])
+
+    def test_value_hints_are_scoped_to_the_original_question(self):
+        def ids(reader):
+            return [r['id'] for r in reader.respond('look_up',dict(query=self.duration))['records']]
+        self.assertFalse(ids(self.reader(self.duration,{})))
+        self.assertFalse(ids(self.reader('How long is a tour?')))
+        self.assertFalse(ids(self.reader(self.duration,external=True)))
+        self.fx.config['LOCAL_TERMS']=False
+        self.assertFalse(ids(self.reader(self.duration)))
+
+    def test_embedding_and_registered_terms_keep_their_existing_ranks(self):
+        self.fx.config.update(EMBED_URL='fixture', EMBED_NAME='fixture')
+        def vectors(texts,opt,*,purpose='passage'):
+            return [[1.,0.] if t == self.duration or self.span in t else [0.,1.] for t in texts]
+        reader = self.reader(self.duration)
+        reader.semantic = True
+        with patch.object(memory_engine,'embed',side_effect=vectors):
+            page = reader.respond('look_up',dict(query=self.duration))
+        row, = page['records']
+        self.assertEqual((row['id'],row['ranks']),('span',{'vector':1}))
+        self.assertNotIn('span',reader.session.query_confirmed)
+        reader = self.reader('pressure')
+        page = reader.respond('look_up',dict(query='pressure'))
+        self.assertTrue(any('terminology' in r['ranks'] for r in page['records']))
+        self.assertIn('metric',reader.session.query_confirmed)
+
+    def test_value_hints_do_not_unlock_exploration_or_displace_direct_hits(self):
+        rows=self.fx.state()['rows']
+        base=next(r for r in rows if r['id']=='span')
+        direct=[dict(base,id='hit%d'%i,body='Impellers are ready.') for i in range(6)]
+        for count in (5,6):
+            self.fx.save(rows + direct[:count])
+            reader=self.reader(self.duration)
+            page=reader.respond('look_up',dict(query=self.duration))
+            self.assertEqual(len(page['records']),6)
+            self.assertEqual('span' in [r['id'] for r in page['records']],count==5)
+            self.assertEqual(reader.session.query_confirmed,{d['id'] for d in direct[:count]})
+            self.assertEqual(page.get('searchReceipt',{}).get('canExplore',False),count==6)
+            if count==5:
+                denied=reader.respond('look_up_more',dict(query='impeller'))
+                self.assertEqual(denied['status'],'invalid')
+
+    def test_reviewer_and_interruption_cannot_promote_a_value_hint(self):
+        from backend import runtime_agent
+        import server
+        vote=dict(verdicts=[dict(index=0,verdict='supported')], coverage=[dict(part=self.duration,indices=[0])])
+        for interrupted in (False,True):
+            observed=[]
+            def answer(s, instruction, payload, schemas, invoke):
+                records=invoke('look_up',dict(query=self.duration))
+                observed.extend(r['id'] for r in records)
+                if interrupted:
+                    raise runtime_agent.ReaderInterrupted('stopped')
+                return memory_engine.wire(dict(items=[dict(text=self.span,refs=[dict(id='span',line=1)])]))
+            with self.subTest(interrupted=interrupted), patch.object(runtime_agent,'run_hermes',answer), \
+                    patch.object(server,'chat',return_value=memory_engine.wire(vote)):
+                result=server.dispatch('/agent',dict(q=self.duration,rev=self.fx.state()['rev'],project='星桥',use=True))
+                self.assertEqual(result['items'],[])
+                self.assertEqual(observed,['span'])
+                self.assertEqual(result['fallback'], interrupted)
+                if interrupted:
+                    self.assertFalse(any('candidateSelection' in c for c in result['candidates']))
+                else:
+                    card=next(r for r in result['candidates'] if r['id']=='span')
+                    self.assertNotIn('candidateSelection',card)
+                    self.assertIn('query_provenance',card['issues'])
 
 
 class Retrieval(TestCase):

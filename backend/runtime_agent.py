@@ -1,11 +1,12 @@
 """Hermes is the only model runtime. Hermes receives scoped evidence on demand over private pipes."""
 import json, os, subprocess, sys, tempfile, threading
 from pathlib import Path
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 import time
 
 _deadline = ContextVar('hermes_deadline', default=None)
+_question = ContextVar('hermes_question', default=None)
 
 
 class ReaderInterrupted(ValueError):
@@ -26,11 +27,17 @@ def remaining(s):
 
 
 @contextmanager
-def answer_budget(s):
-    """Reader and verifier share a request-local deadline."""
+def answer_budget(s, *, session=None):
+    """Reuse SDK imports only within a single local question and its checks."""
     token = _deadline.set(time.monotonic() + remaining(s))
     try:
-        yield
+        with ExitStack() as stack:
+            worker = _QuestionWorker(session, stack) if session and not session.external else None
+            bound = _question.set(worker)
+            try:
+                yield
+            finally:
+                _question.reset(bound)
     finally:
         _deadline.reset(token)
 
@@ -142,6 +149,61 @@ def _slots_after(slots, reply, allow_repeats):
     return min(slots, reply.get('remaining', slots))
 
 
+@contextmanager
+def _launch(cmd, server, *, shared=False):
+    with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+            cmd, cwd=tmp, env=worker_env(tmp), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, encoding='utf-8') as proc:
+        try:
+            yield proc
+            # EOF ends the worker loop. The Windows venv launcher needs to
+            # let the interpreter close its log locks before home cleanup.
+            if proc.poll() is None:
+                try:
+                    if shared:
+                        proc.stdin.close()
+                    proc.wait(timeout=min(3, remaining(server)))
+                except (subprocess.TimeoutExpired, BrokenPipeError, TimeoutError):
+                    pass
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+class _QuestionWorker:
+    """One private interpreter. Never reuse a conversation or a tool grant."""
+
+    def __init__(self, session, stack):
+        self.session = session
+        self.stack = stack
+        self.reader = self.process = None
+        self.turn = 0
+
+    def acquire(self, server, cmd, payload, reader, invoke):
+        if server is not self.session.server:
+            return None
+        if reader is None:
+            from .intelligence import REVIEW
+            if (invoke is not None or payload['tools'] or not self.turn
+                    or payload['instruction'] != REVIEW):
+                return None
+        elif reader.session is not self.session or not reader.answer_turn:
+            return None
+
+        identity = (cmd[0],payload['baseUrl'],payload['model'],payload['key'])
+        if self.process is None:
+            self.reader = reader
+            self.identity = identity
+            self.process = self.stack.enter_context(_launch(cmd, server, shared=True))
+        # The only legal continuation is read → review → read → review.
+        expected = None if self.turn % 2 else self.reader
+        if self.turn >= 4 or reader is not expected or identity != self.identity:
+            raise ReaderInterrupted('Worker scope changed')
+        self.turn += 1
+        payload['turn'] = self.turn
+        return self.process
+
+
 def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
     """Transport only. The agent picks actions. Only the parent can query the database."""
     from .work_memory import ReadLimitError
@@ -174,9 +236,12 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
     allowed = {tool['name'] for tool in tools}
     cmd = [s.opt('HERMES_PYTHON') or sys.executable, '-I', '-X', 'utf8', str(ROOT/'runtime_agent.py')]
     remaining(s)
-    with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
-            cmd, cwd=tmp, env=worker_env(tmp), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, encoding='utf-8') as proc:
+    with ExitStack() as stack:
+        worker = _question.get()
+        proc = worker.acquire(s,cmd,payload,reader,invoke) if worker else None
+        if proc is None:
+            proc = stack.enter_context(_launch(cmd,s))
+        tag = '_' + str(payload['turn']) if 'turn' in payload else ''
         expired=threading.Event()
         def stop_worker():
             expired.set()
@@ -195,7 +260,7 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
                 if expired.is_set():
                     raise TimeoutError('Hermes deadline exceeded')
                 remaining(s)
-                if line.startswith('WS_RESULT='):
+                if line.startswith('WS_RESULT'+tag+'='):
                     try:
                         answer = json.loads(line.split('=',1)[1])
                     except json.JSONDecodeError:
@@ -203,7 +268,7 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
                     if not isinstance(answer, str) or not answer.strip():
                         raise ReaderInterrupted('Missing answer')
                     return answer
-                if line.startswith('WS_CALL='):
+                if line.startswith('WS_CALL'+tag+'='):
                     req = json.loads(line.split('=',1)[1])
                     if req['name'] not in allowed:
                         raise ValueError('Tool outside task')
@@ -238,21 +303,38 @@ def run_hermes(s, instruction, message, tools, invoke, *, read_limit=None):
                         for row in answer.get('records', ()):
                             if not row.get('truncated'):
                                 delivered[row['id']] = row
+                elif line.startswith(('WS_RESULT','WS_CALL')):
+                    raise ReaderInterrupted('Unexpected worker turn')
         finally:
             timeout.cancel()
-            if proc.poll() is None:
-                proc.kill()
+            timeout.join()
 
 
 def hermes():
-    p = json.loads(sys.stdin.readline())
     channel = sys.stdout
     sys.stdout = sys.stderr
+    for turn in range(1,5):
+        line = sys.stdin.readline()
+        if not line:
+            return
+        payload = json.loads(line)
+        shared = 'turn' in payload
+        if shared and (payload['turn'] != turn or bool(payload['tools']) != bool(turn % 2)):
+            raise ValueError('Invalid worker phase')
+        tag = '_' + str(turn) if shared else ''
+        answer = _conversation(payload, channel, tag)
+        print('WS_RESULT'+tag+'='+json.dumps(answer), file=channel, flush=True)
+        if not shared:
+            return
+
+
+def _conversation(p, channel, tag):
     from run_agent import AIAgent
     from tools.registry import registry
     from toolsets import create_custom_toolset
 
     lock = threading.Lock()
+    active = True
     slots = p['readLimit']
     attempts = p.get('attemptLimit', slots)
     allow_repeats = attempts > slots
@@ -262,12 +344,14 @@ def hermes():
         def call(args, **kwargs):
             nonlocal slots, attempts, overflow
             with lock:
+                if not active:
+                    raise ValueError('Tool grant expired')
                 if slots <= 0 or attempts <= 0:
                     if overflow:
                         return json.dumps(_limit_packet())
                     overflow = True
                 attempts -= 1
-                print('WS_CALL='+json.dumps(dict(name=name,args=args)), file=channel, flush=True)
+                print('WS_CALL'+tag+'='+json.dumps(dict(name=name,args=args)), file=channel, flush=True)
                 reply = sys.stdin.readline().strip()
                 if not overflow:
                     slots = _slots_after(slots, json.loads(reply), True) if allow_repeats else slots - 1
@@ -281,20 +365,29 @@ def hermes():
                 reader.tools = []
 
     names = [schema['name'] for schema in p['tools']]
-    create_custom_toolset('workstrand_reader','Workstrand scoped reader',tools=names)
+    role = 'workstrand_reader' if names else 'workstrand_review'
+    create_custom_toolset(role,'Workstrand scoped tools',tools=names)
     for schema in p['tools']:
         name = schema['name']
-        registry.register(name=name, toolset='workstrand_reader', schema=schema, handler=bind(name))
+        registry.register(name=name, toolset=role, schema=schema, handler=bind(name))
     reader = AIAgent(base_url=p['baseUrl'], api_key=p['key'], model=p['model'], provider='custom',
-                     api_mode='chat_completions', enabled_toolsets=['workstrand_reader'],
+                     api_mode='chat_completions', enabled_toolsets=[role],
                      ephemeral_system_prompt=p['instruction'], step_callback=before_step,
                      skip_memory=True, skip_context_files=True, quiet_mode=True, tool_delay=0,
                      max_iterations=attempts+1)
-    if {t['function']['name'] for t in reader.tools} != set(names):
-        raise ValueError('Unexpected tool set')
-    message = p['message']
-    result = reader.run_conversation(message if isinstance(message,str) else json.dumps(message,ensure_ascii=False))
-    print('WS_RESULT='+json.dumps(result['final_response']), file=channel, flush=True)
+    try:
+        if {t['function']['name'] for t in reader.tools} != set(names):
+            raise ValueError('Unexpected tool set')
+        message = p['message']
+        result = reader.run_conversation(message if isinstance(message,str) else json.dumps(message,ensure_ascii=False))
+        return result['final_response']
+    finally:
+        with lock:
+            active = False
+        if tag:
+            reader.close()
+            for name in names:
+                registry.deregister(name)
 
 
 if __name__=='__main__':

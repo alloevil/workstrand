@@ -96,6 +96,34 @@ class JournalIndexCase(JournalFixture):
     def sequence(self):
         return [op for op, _, _ in self.cli.commands]
 
+    def test_cli_extended_paths_must_match_the_exact_owned_folder(self):
+        from pathlib import PureWindowsPath
+        index = journal_sync.Index(lambda: ['sag'])
+        for plain,extended in [(r'C:\测试\工作目录',r'\\?\C:\测试\工作目录'),
+                               (r'\\server\share\目录',r'\\?\UNC\server\share\目录')]:
+            index.root = PureWindowsPath(plain)
+            with self.subTest(path=plain):
+                self.assertTrue(index._matches(extended))
+                self.assertTrue(index._matches(plain))
+                self.assertFalse(index._matches(extended + '2'))
+                self.assertFalse(index._matches(extended + r'\sub'))
+                self.assertFalse(index._matches(extended + r'\..\目录'))
+                self.assertFalse(index._matches(r'\\.\C:\测试\工作目录'))
+                self.assertFalse(index._matches(None))
+
+    def test_index_uses_one_isolated_service_directory_for_all_operations(self):
+        self.save([dict(note(), body='isolated snapshot')])
+        for directory in (str(s.DATA / '隔离 service'), 'relative-sag-root'):
+            s.subprocess.run.reset_mock()
+            self.cli.commands.clear()
+            with patch.dict(journal_sync.os.environ, SAG_DATA_DIR=directory, MODEL_KEY='synthetic-secret'):
+                self.assertIn('local excerpt', str(self.ask()))
+            self.assertEqual(self.sequence(), ['check','add','check','query','check','remove','check'])
+            for call in s.subprocess.run.call_args_list:
+                env = call.kwargs['env']
+                self.assertEqual(env.get('SAG_DATA_DIR'),str(Path(directory).absolute()))
+                self.assertNotIn('MODEL_KEY',env)
+
     def test_each_question_registers_only_its_current_projection(self):
         for mirror in ('0', '1'):
             self.config['SAG_JOURNAL_MIRROR'] = mirror

@@ -175,8 +175,10 @@ def validate_candidate_request(d):
     token = d['candidateSelection']
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{32}', token):
         raise ValueError('Invalid candidate selection')
+    # The empty string is the exact project of unassigned notes. Only None
+    # would widen Scope.permitted(), so require an explicit string here.
     if (type(d.get('rev')) is not int or not isinstance(d.get('project'), str)
-            or not d['project'].strip() or not isinstance(d.get('ids'), list)
+            or d['project'].isspace() or not isinstance(d.get('ids'), list)
             or len(d['ids']) != 1 or not isinstance(d['ids'][0], str) or not d['ids'][0]
             or d.get('use') is not True or d.get('previous') != []
             or any(d.get(key) is True for key in
@@ -340,7 +342,7 @@ def task_sources(rows, allowed):
     return sorted((allowed[k] for k in ids),key=lambda r:(r['day'],r['id']),reverse=True)[:6]
 
 
-def wiki_sources(s, query, rows, allowed, include_editions):
+def wiki_sources(s, query, rows, allowed, include_editions, *, days=None):
     """Use an AI edition as a locator only. Return original scoped sources."""
     docs = {x['id']:x for x in rows if x.get('wiki')}
     found = []
@@ -370,7 +372,8 @@ def wiki_sources(s, query, rows, allowed, include_editions):
         from .intelligence import groups, signature
         terms = set(mem.query_tokens(query)[:64])
         with s.db() as c:
-            for project, records in groups(rows).items():
+            # Reproduce the edition signature on the question's frozen calendar.
+            for project, records in groups(rows, s.opt, days=days).items():
                 page = c.execute('SELECT sig,payload FROM editions WHERE p=? ORDER BY seq DESC LIMIT 1',
                                  (project,)).fetchone()
                 if not page or page[0] != signature(s,records):
@@ -645,6 +648,16 @@ class EvidenceSession:
                 if key:
                     result.append(dict(self.visible[key], ranks={'glossary': 1}))
                     methods.append('Glossary leads')
+        # A sparse original question cannot request look_up_more. Fill
+        # empty slots only, after every direct channel and alias check.
+        if (supplement and local_terms and limit == 6 and len(result) < limit
+                and not self.used and self.scope.ids is None and hasattr(self,'query_candidates')
+                and terminology.normal(query) == self.answer_evidence.question
+                and all(set(row['ranks']) == {'lexical'} for row in result)
+                and FILTERED_GLOSSARY not in methods):
+            result = self._with_answer_types(query, result, None)
+            if any('answerType' in row['ranks'] for row in result):
+                methods.append('Answer type candidates')
         return result,methods
 
     def offer(self, rows, step, expanded=False):
@@ -748,8 +761,10 @@ class EvidenceSession:
             return page
         if str(getattr(self.server, 'opt', {}.get)('LOCAL_TERMS')).casefold() in ('0', 'false', 'off'):
             return page
+        initial = first_batch is None
         kind = answer_types.intent(question)
-        if not kind:
+        metric = answer_types.measurement_hint(question) if kind in ('','count') else None
+        if not metric and (not kind or initial and kind not in ('duration','frequency')):
             return page
 
         def strength(row):
@@ -759,15 +774,15 @@ class EvidenceSession:
             text = shown['title'] + '\n' + shown['body']
             if shown.get('truncated') or '[excluded]' in text:
                 return 0
-            return answer_types.score(kind, text)
+            return metric(text) if metric else answer_types.score(kind, text)
 
         # Retain the best ordinary result and all value-bearing hits in order.
         # A unit alone is not evidence about the subject of the question.
-        reserved = {r['id'] for i,r in enumerate(page) if i == 0 or strength(r)}
+        reserved = {r['id'] for i,r in enumerate(page) if initial or i == 0 or strength(r)}
         limit = min(3, 6 - len(reserved))
         if not limit:
             return page
-        skip = first_batch | set(self.used) | {r['id'] for r in page}
+        skip = (first_batch or set()) | set(self.used) | {r['id'] for r in page}
         terms = set(mem.query_tokens(question)) - set(mem.tokens(self.scope.project)) - answer_types.FUNCTION_WORDS
 
         def matches():
@@ -824,7 +839,8 @@ class EvidenceSession:
         return self.offer(task_sources(self.rows, self.allowed), 'tasks')
 
     def wiki(self, query):
-        sources = wiki_sources(self.server, query, self.rows, self.allowed, self.scope.full_project)
+        sources = wiki_sources(self.server, query, self.rows, self.allowed, self.scope.full_project,
+                               days=self.days)
         return self.offer(sources, 'wiki')
 
     @property
@@ -887,6 +903,229 @@ def _literal_answers(fact):
                     subject+' is in the '+value+' phase')
 
 
+def _implicit_subject(value):
+    return value.startswith(('该','此','本','上述','其','它','前者','后者'))
+
+
+def _property_pairs(predicate, clause):
+    patterns = ([(r'(.+?)改?由(.{1,160}?)负责',False),
+                 (r'(.+?)的?负责人(?:是|为|:)(.+)',False),
+                 (r'(.+?)(?:负责| owns | is responsible for )(.+)',True)]
+                if predicate=='owner' else
+                [(r'(.+?)(?:处于|进入|位于)(.{1,160}?)阶段',False),
+                 (r'(.+?)的?阶段(?:是|为|:)(.+)',False),
+                 (r'(.+?) is in the (.{1,160}?) phase',False)])
+    for pattern, reverse in patterns:
+        match = re.fullmatch(pattern,clause)
+        if match:
+            subject,value = (match[2],match[1]) if reverse else match.groups()
+            yield subject.strip(),value.strip()
+
+
+def _ordinal_id(value):
+    """Compare common Chinese ordinals without collapsing identifiers like 02."""
+    digits = '零一二三四五六七八九'
+    if value == '〇号':
+        return '0号'
+    if re.fullmatch(r'[零一二三四五六七八九]号',value):
+        return str(digits.index(value[0]))+'号'
+    pair = re.fullmatch(r'([二三四五六七八九]?)十([一二三四五六七八九]?)号',value)
+    if pair:
+        return str(digits.index(pair[1] or '一')*10 + digits.index(pair[2] or '零'))+'号'
+    return value
+
+
+def _different_qualifier(asked, cited):
+    """Compare only explicit qualifiers in the same grammatical slot."""
+    if (asked == cited or _implicit_subject(cited) or _implicit_subject(asked)
+            or re.search(r'和|与|及|或|分别|比较|简称|又称|别名',asked+cited)):
+        return False
+    code = re.compile(r'([\u3400-\u9fff]{2,})([a-z](?:-?[0-9]+)?)')
+    a,b = code.fullmatch(asked),code.fullmatch(cited)
+    if a and b:
+        return a[1] == b[1] and a[2] != b[2]
+    return (len(asked) == len(cited) >= 3 and asked[-1] == cited[-1]
+            and (asked[-2] == cited[-2] or asked[:2] == cited[:2])
+            and bool(re.fullmatch(r'[\u3400-\u9fff]+',asked+cited))
+            and sum(x != y for x,y in zip(asked,cited)) == 1)
+
+
+_EVIDENCE_WORD = re.compile(r'[a-z]+(?:-?\d+)?|\d+(?:\.\d+)?|[\u3400-\u9fff]|[^\s]')
+_EVIDENCE_CODE = re.compile(r'([a-z]+)-?\d+')
+
+
+def _copied_argument_changed(question, claim, source):
+    """Detect a label copied from the question into another object's assertion.
+
+    Compare a single clause only. Partial lexical overlap alone is never
+    sufficient. Explicit IDs also apply to terse answers without a subject.
+    """
+    if (not question or not source or max(len(claim),len(source),len(question)) > 512
+            or re.search(r'[;,。!、\n]|分别|比较|兼称|简称|别名|又称|又名|\b(?:aka|versus|and|or)\b',question+source)
+            or _implicit_subject(source)):
+        return False
+    words = _EVIDENCE_WORD.findall
+    q, a, c = words(question), words(claim), words(source)
+    def codes(parts):
+        return {part for part in parts if _EVIDENCE_CODE.fullmatch(part)}
+    asked, cited = codes(q), codes(c)
+    if len(asked) == len(cited) == 1 and asked != cited:
+        # Same identifier family, different code. Do not treat a numeric
+        # value, a date or a bare letter as a project identifier.
+        x, y = next(iter(asked)), next(iter(cited))
+        if _EVIDENCE_CODE.fullmatch(x)[1] == _EVIDENCE_CODE.fullmatch(y)[1]:
+            return True
+    if claim in source or not a or not c:
+        return False
+    # Modifier + head noun occurs in both the question and the claim, but
+    # the cited measurement names another modifier for the same head noun.
+    if (len(a) > 2 and len(c) > 2 and a[1] == c[1] and a[0] != c[0]
+            and all(re.fullmatch('[a-z]{2,}',v) for v in (a[0],c[0],a[1]))
+            and a[0] not in ('the','our','my','an','this','that','these','those')
+            and c[0] not in ('the','our','my','an','this','that','these','those')
+            and a[0] not in c and c[0] not in q
+            and any(q[i:i+2] == a[:2] for i in range(len(q)-1))
+            and any(v.isdecimal() and v in c for v in a)):
+        return True
+    # A single changed argument in an otherwise verbatim assertion.
+    if len(a) != len(c) or len(c) < 4:
+        return False
+    changed = [i for i,(left,right) in enumerate(zip(a,c)) if left != right]
+    if not changed or len(changed) > 2:
+        return False
+    start, end = changed[0], changed[-1]+1
+    if end - start != len(changed):
+        return False
+    new, old = ''.join(a[start:end]), ''.join(c[start:end])
+    # An exact equipment code is not an anchor for a different activity.
+    # This includes a translated question, where the two activity labels
+    # might not occur in the question in the language of the originals.
+    binds_measure = (bool(asked & cited) and start > 0 and end < len(a)
+                     and any(v.isdecimal() for v in a[end:])
+                     and not re.search(r'[\u3400-\u9fff]',question))
+    if (new not in question and not binds_measure) or new in source or old in question:
+        return False
+    if start and a[start-1] == '第' and end < len(a):
+        return _ordinal_id(new+'号') != _ordinal_id(old+'号')
+    if new.isascii() and new.isalpha() and old.isascii() and old.isalpha():
+        # A changed single-letter label or a replaced object noun.
+        if new in {'a','the','an','our','this','that','these','those'} and len(old) > 1:
+            return False
+        return start == 0 or end == len(a) or len(new) == len(old) == 1
+    if not re.fullmatch(r'[\u3400-\u9fff]+',new+old):
+        return False
+    if len(new) == 1 and end < len(a):
+        return new + a[end] in question and (start == 0 or a[start-1]+new in question)
+    # An identifier alone cannot justify changing a measured activity.
+    return bool(binds_measure or (asked & cited and end < len(a) and new+a[end] in question
+                and any(v.isdecimal() for v in a[end:])))
+
+
+def _other_denial_subject(question, claim, sources):
+    """Bind an explicit non-occurrence to the event the question names."""
+    def canonical(text):
+        return re.sub(r'[0-9零〇一二三四五六七八九十百]+号',lambda m: _ordinal_id(m[0]),text)
+    question = canonical(question.rstrip('?。').removeprefix('请问'))
+    claim = canonical(claim)
+    sources = [canonical(source) for source in sources]
+    if not sources or re.search(r'[,;?、。]|和|与|及|或|分别|比较', question):
+        return False
+    denial = re.compile(r'([\w-]*?)(?:尚|还|仍|暂)?(?:没有|未)(发生|开始|启动|进行)([\w-]*)')
+    stated = denial.fullmatch(claim)
+    if not stated:
+        # A why-question can have a false premise. A denial must still
+        # refer to the same object and activity as the question.
+        parts = re.fullmatch(r'([\u3400-\u9fff]{3,48})(?:为什么|为何)([\u3400-\u9fff]{2,32})',question)
+        if not parts or not claim.startswith(parts[1]) or not claim.endswith(parts[2][-2:]):
+            return False
+        actor, activity = parts[1], parts[2][-2:]
+        if not re.search(r'未|没有|没',claim[len(actor):]):
+            return False
+
+        def other(source):
+            if actor in source or not _different_qualifier(actor,source[:len(actor)]):
+                return False
+            rest = source[len(actor):].rstrip('。.')
+            return (activity in rest and bool(re.search(r'未|没有|没',rest))
+                    and not re.search(r'[;。!?、]|简称|又称|别名|和|与|及|分别',rest))
+
+        return all(other(source) for source in sources)
+    # Both “X 未开始复检” and “X 复检未开始” identify X 复检.
+    focus = re.sub(r'为什么|为何|是否|有没有|已经?|'+stated[2], '', question)
+    actor = stated[1]
+    if not actor and '是否' in question and focus.endswith(stated[3]):
+        actor = focus.removesuffix(stated[3])
+    if not actor or _implicit_subject(actor) or actor + stated[3] not in focus:
+        return False
+    cited = [m for source in sources if (m := denial.fullmatch(source.rstrip('。.')))
+             and m[2] == stated[2]]
+    # A short reply may name only the activity. Compare the full
+    # question in that case, or the shared activity masks the swap.
+    if not stated[3] and actor != focus and focus.endswith(actor):
+        return bool(cited) and all(_different_qualifier(focus,m[1]+m[3]) for m in cited)
+    return bool(cited) and all(m[1] and not _implicit_subject(m[1]) and m[1] not in focus
+                               and actor not in m[1] for m in cited)
+
+
+def _other_cause_subject(question, source):
+    """Match the activity separately from its subject in one Chinese why-question."""
+    question = question.strip().rstrip('?。').removeprefix('请问')
+    subject = re.split(r'为什么|为何', question, maxsplit=1)
+    if len(subject) == 2 and subject[0] and subject[0] in source:
+        return False
+    focus, why = re.subn(r'是?因为什么$|为什么|为何|是?什么原因$|的?(?:原因|理由)(?:是什么呢?|是啥|有哪些)?$', '', question)
+    if why != 1:
+        return False
+    # Omitted subjects, comparisons and multiple clauses cannot establish
+    # substitution. Preserve them for ordinary evidence review.
+    source = source.rstrip('。.')
+    cause = re.match(r'([^,;。!?、\n]+?),?(?:的?原因|是?因为?|由于)',source)
+    effect = re.fullmatch(r'(?:因为|由于)[^,]+,(?:所以|因此)?([^,]+)',source)
+    if (not cause and not effect) or re.search(r'[;。!?\n]',source):
+        return False
+    focus = re.sub(r'^(?:决定|选择|要|把|将)+', '', focus)
+    topic = cause[1] if cause else effect[1]
+    if len(subject) == 2 and subject[1] and topic.endswith('的'+subject[1]):
+        topic = topic.removesuffix('的'+subject[1]) + subject[1]
+    if (re.search(r'和|与|及|或|分别|比较|未|没|不|并|简称|又称',focus+topic)
+            or _implicit_subject(topic) or topic in focus or focus in topic):
+        return False
+    if not re.fullmatch(r'[\u3400-\u9fff]+',focus+topic):
+        # A different equipment code between the exact same noun and
+        # action is explicit. Never infer identifiers from dates or counts.
+        coded = re.compile(r'([\u3400-\u9fff]+)([a-z](?:-?[0-9]+)?)([\u3400-\u9fff]+)')
+        asked, cited = coded.fullmatch(focus), coded.fullmatch(topic)
+        return bool(asked and cited and asked[1] == cited[1] and asked[3] == cited[3]
+                    and asked[2] != cited[2])
+
+    def splits(size):
+        yield focus[:size], focus[size:]
+        yield focus[-size:], focus[:-size]
+
+    # An isolated subject gives its own boundary. The effect after the
+    # reason must also be explicitly present in the question.
+    if len(topic) < len(focus):
+        return any(len(action) >= 2 and source.endswith(action) and subject not in source
+                   and subject[-1] == topic[-1] and subject != topic
+                   for subject,action in splits(len(topic)))
+    if len(topic) != len(focus) or len(topic) > 96:
+        return False
+    # Require a changed qualifier on the same head noun, and the
+    # same activity. Each reordered phrase needs at least two characters.
+    for n in range(2,len(topic)-1):
+        for subject,verb in splits(n):
+            if subject in source:
+                continue
+            # The cited action may precede the object ("拆除支架").
+            if topic.startswith(verb) and _different_qualifier(subject, topic[len(verb):]):
+                return True
+            noun, action = topic[:n], topic[n:]
+            if (subject[-1] == noun[-1] and noun not in focus
+                    and (verb == action or verb in action[2:] + action[:-2])):
+                return True
+    return False
+
+
 class AnswerEvidence:
     """Evaluate the server-held question over the entire authorized projection.
 
@@ -896,6 +1135,7 @@ class AnswerEvidence:
     """
     def __init__(self, session, question):
         self.session = session
+        self.question = terminology.normal(question)
         self.property = _property_question(question)
         pool = {k:r for k,r in session.visible.items() if not session.notes[k].get('wiki')}
         projects = {r['p'] for r in pool.values()}
@@ -987,6 +1227,27 @@ class AnswerEvidence:
             name, = targets
         return project,name,predicate
 
+    def _requested_slot(self, project, requested, predicate):
+        """Bind a direct question only to a unique registered subject in this project."""
+        exact = self._property_slot(project, requested, predicate)
+        if exact in self.property_slots:
+            return exact
+        # Qualifiers may also be part of real names. Only remove a complete
+        # project prefix or a present-time modifier at the edge of the name.
+        names = {requested}
+        if project:
+            prefix = terminology.normal(project)
+            for suffix in ('的', '项目的'):
+                names.add(requested.removeprefix(prefix + suffix).strip())
+        if not self.session.scope.historical:
+            for name in tuple(names):
+                for modifier in ('现在', '目前', '当前'):
+                    names.add(name.removeprefix(modifier).strip())
+                    names.add(name.removesuffix(modifier).strip())
+        matches = {self._property_slot(project, name, predicate) for name in names if name}
+        matches.intersection_update(self.property_slots)
+        return matches.pop() if len(matches)==1 else exact
+
     def _contradicts_property(self, target, slot, ref):
         """Even a citation containing the registered quote can contradict it."""
         project,_,predicate = target
@@ -998,23 +1259,13 @@ class AnswerEvidence:
             if len(lines)==1:
                 quote = lines[0]
         values = {terminology.normal(f['object']) for f in slot}
-        patterns = ([(r'(.+?)改?由(.{1,160}?)负责',False),
-                     (r'(.+?)的?负责人(?:是|为|:)(.+)',False),
-                     (r'(.+?)(?:负责| owns | is responsible for )(.+)',True)]
-                    if predicate=='owner' else
-                    [(r'(.+?)(?:处于|进入|位于)(.{1,160}?)阶段',False),
-                     (r'(.+?)的?阶段(?:是|为|:)(.+)',False),
-                     (r'(.+?) is in the (.{1,160}?) phase',False)])
         for clause in re.split(r'[。;,!\n]|\.(?=\s|$)',terminology.normal(quote)):
-            for pattern,reverse in patterns:
-                match = re.fullmatch(pattern,clause.strip())
-                if match:
-                    subject,value = (match[2],match[1]) if reverse else match.groups()
-                    subject = subject.strip().removeprefix(terminology.normal(project)+'的')
-                    if (self._property_slot(project,subject,predicate)==target
-                            and re.fullmatch(r'[\w·-]+(?: +[\w·-]+)*',value.strip())
-                            and value.strip() not in values):
-                        return True
+            for subject,value in _property_pairs(predicate,clause.strip()):
+                subject = subject.removeprefix(terminology.normal(project)+'的')
+                if (self._property_slot(project,subject,predicate)==target
+                        and re.fullmatch(r'[\w·-]+(?: +[\w·-]+)*',value)
+                        and value not in values):
+                    return True
         return False
 
     def property_mismatch(self, item):
@@ -1027,9 +1278,7 @@ class AnswerEvidence:
         for ref in item['refs']:
             key = ref['id']
             project = self.session.notes[key]['p']
-            # Resolve an explicit project prefix and registered aliases locally.
-            subject = requested.removeprefix(terminology.normal(project)+'的')
-            target = self._property_slot(project,subject,predicate)
+            target = self._requested_slot(project, requested, predicate)
             if target not in self.property_slots:
                 # Without a registration, keep ordinary review but do not
                 # substitute a different registered subject or property.
@@ -1052,6 +1301,63 @@ class AnswerEvidence:
                        for ref in refs for f in slot):
                 return True
         return False
+
+    def _citation_clause(self, ref):
+        row = self.session.used[ref['id']]
+        quote = ref['quote'].strip().rstrip('。.')
+        clauses = [part for field in ('title','body')
+                   for part in re.split(r'[。！？!?；;\n]|\[excluded\]|[,，](?!原因|因为|由于)',row[field]) if quote in part]
+        return terminology.normal(clauses[0] if len(clauses)==1 else ref['quote']).strip()
+
+    def substituted_subject(self, item):
+        """A copied clause or a bare value still needs the right object."""
+        if self.targets or 'proof' in item:
+            # Registered aliases have their own binding.
+            return False
+        claim = terminology.normal(item['text']).strip().rstrip('。.')
+        if ('未' in claim or '没' in claim) and _other_denial_subject(
+                self.question, claim, (self._citation_clause(ref) for ref in item['refs'])):
+            return True
+        if len(item['refs']) != 1:
+            # An auxiliary citation cannot legitimise a reason copied only
+            # from the wrong subject. Keep genuine corroboration in either order.
+            if not re.search(r'为什么|为何|原因|理由', self.question):
+                return False
+            reason = re.split(r'原因(?:是|为|:)|因为?|由于', claim, maxsplit=1)[-1].strip()
+            split = re.split(r'为什么|为何', self.question.rstrip('?。'), maxsplit=1)
+            if len(split) == 2 and split[1]:
+                reason = reason.removesuffix(split[1])
+            cited = [ref for ref in item['refs'] if reason and reason in terminology.normal(ref['quote'])]
+            return bool(cited) and all(_other_cause_subject(self.question, self._citation_clause(ref))
+                                       for ref in cited)
+
+        source = self._citation_clause(item['refs'][0])
+        clause = source.rstrip('。.')
+        if _copied_argument_changed(self.question, claim, clause):
+            return True
+        if self.property:
+            predicate, asked = self.property
+            for name, value in _property_pairs(predicate, clause):
+                if value in claim and _different_qualifier(asked, name):
+                    return True
+        completed = re.fullmatch(r'(.+?)是否(?:已经|已)?(完成|关闭|结束|通过)[?。]?',self.question)
+        if completed:
+            stated = re.fullmatch(r'(.+?)(?:已经|已|尚未|未)'+completed[2],clause)
+            if stated and _different_qualifier(completed[1],stated[1]):
+                return True
+
+        # Only compare explicit identifiers on the same noun. A short
+        # answer need not repeat the subject; a missing subject is no veto.
+        for pattern in (r'([0-9零〇一二三四五六七八九十百]+号|[东西南北左右]侧)([\u3400-\u9fff]{2})',
+                        r'\bthe ([a-z0-9-]+) ([a-z0-9-]+)\b'):
+            cited = re.match(pattern, source)
+            if not cited:
+                continue
+            asked = {_ordinal_id(name) for name,noun in re.findall(pattern,self.question) if noun==cited[2]}
+            stated = {_ordinal_id(name) for name,noun in re.findall(pattern,source) if noun==cited[2]}
+            if len(asked)==len(stated)==1 and asked.isdisjoint(stated):
+                return True
+        return _other_cause_subject(self.question, source)
 
     def different_subject(self, ref):
         """A matching record can contain a decision about a different resource."""

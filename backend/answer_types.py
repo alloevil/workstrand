@@ -3,6 +3,8 @@
 import re
 from unicodedata import normalize
 
+from . import lexicon
+
 
 # Topic overlap is a tie-breaker, never a reason to trust a candidate.
 FUNCTION_WORDS = frozenset((
@@ -106,6 +108,29 @@ def intent(question: str) -> str:
     """Return the requested answer shape, or an empty string for no hint."""
     question = _clean(question)
     return next((kind for kind, pattern in _QUESTIONS if pattern.search(question)), "")
+
+
+def measurement_hint(question):
+    """Rank a measured value and a known attribute in the same visible clause."""
+    if not re.search(r'多少|多大|多高|多厚|\b(?:what|how much|how high)\b', _clean(question)):
+        return None
+    topics = lexicon.topics(question)
+    attributes = {key for key in topics if key[0] == 'attribute'}
+    if len(attributes) != 1:
+        return None
+
+    def rank(text):
+        best = 0
+        for clause in re.split(r'[。;；，,!?！？\n]|\.(?=\s|$)', text):
+            value = _clean(clause)
+            if _UNSETTLED.search(value) or not re.search(
+                    r'(?<![a-z0-9_.-])\d+(?:\.\d+)?\s*[a-z°%μ\u3400-\u9fff]', _IDENTIFIER.sub(' ',value)):
+                continue
+            matches = lexicon.topics(value) & topics
+            if attributes <= matches:
+                best = max(best, len(matches))
+        return best
+    return rank
 
 
 def score(kind: str, text: str) -> int:

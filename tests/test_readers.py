@@ -14,6 +14,138 @@ from tests.test_upgrade import entry
 class ReaderTransport(unittest.TestCase):
     """The private protocol must enforce its own limit even if a callback misreports slots."""
 
+    def test_question_reuses_only_its_own_worker(self):
+        # Simulate a tool call and an answer followed by a tool-free review.
+        # Old one-shot workers still return valid results, but start twice.
+        from unittest.mock import MagicMock
+        packets, homes = [], []
+        def spawn(*args, **kw):
+            worker = MagicMock()
+            homes.append(kw['cwd'])
+            worker.__enter__.return_value = worker
+            worker.poll.return_value = None
+            replies = []
+            class Input(StringIO):
+                def flush(self):
+                    if self.closed or not self.getvalue().strip():
+                        return
+                    packet = json.loads(self.getvalue().splitlines()[-1])
+                    if 'instruction' not in packet:
+                        return
+                    packets.append(packet)
+                    tag = '_' + str(packet['turn']) if 'turn' in packet else ''
+                    if packet['tools']:
+                        replies.append('WS_CALL'+tag+'={"name":"look_up","args":{"query":"文章"}}\n')
+                        data = dict(items=[dict(text='常见问题页',refs=[dict(id='n1',quote='常见问题页')])])
+                    else:
+                        data = dict(verdicts=[dict(index=0,verdict='supported')],
+                                    coverage=[dict(part='文章',indices=[0])])
+                    replies.append('WS_RESULT'+tag+'='+json.dumps(json.dumps(data))+'\n')
+            worker.stdin = Input()
+            worker.stdout.readline.side_effect = lambda *_: replies.pop(0)
+            return worker
+        cfg = dict(MODEL_NAME='fixture', MODEL_URL='http://localhost/v1/chat/completions')
+        with tempfile.TemporaryDirectory() as root, patch.object(s,'DATA',Path(root)), \
+                patch.object(s,'opt',cfg.get), patch.object(s,'AUTO',False), \
+                patch.object(s,'MODE','sqlite'), patch.object(runtime_agent.subprocess,'Popen',side_effect=spawn):
+            s.setup()
+            s.update(dict(rev=0, rows=[entry(1)]))
+            for _ in range(2):
+                response=s.dispatch('/agent', dict(q='文章', use=True, project='FAQ'))
+                self.assertEqual(response['delivery'],'answered',response)
+                self.assertFalse(Path(homes[-1]).exists())
+        self.assertEqual(len(homes), 2)
+        self.assertNotEqual(*homes)
+        self.assertEqual([p['turn'] for p in packets], [1,2,1,2])
+        self.assertEqual([p['readLimit'] for p in packets], [6,0,6,0])
+        self.assertEqual([bool(p['tools']) for p in packets], [True,False,True,False])
+
+    def test_shared_interpreter_discards_agents_handlers_and_history(self):
+        registered, old_handlers, instances, closed = {}, [], [], []
+        def register(name, handler, **_):
+            registered[name] = handler
+            old_handlers.append(handler)
+        registry = SimpleNamespace(register=register, deregister=registered.pop)
+        modules = {'tools.registry':SimpleNamespace(registry=registry),
+                   'toolsets':SimpleNamespace(create_custom_toolset=lambda *a,**k:None)}
+
+        class Agent:
+            def __init__(self, **options):
+                self.tools=[dict(function=dict(name=name)) for name in registered]
+                self.instruction=options['ephemeral_system_prompt']
+                instances.append(self)
+            def run_conversation(self, text):
+                return dict(final_response=self.instruction + ':' + text)
+            def close(self):
+                closed.append(self)
+
+        modules['run_agent'] = SimpleNamespace(AIAgent=Agent)
+        phases = [dict(readLimit=i%2, tools=[dict(name='tasks')] if i%2 else [],
+                       turn=i, instruction=str(i), message='msg'+str(i),
+                       model='fixture', key='test', baseUrl='http://localhost') for i in range(1,5)]
+        with patch.dict(sys.modules,modules), patch.object(sys,'stdout',StringIO()) as channel, \
+                patch.object(sys,'stdin',StringIO(''.join(json.dumps(p)+'\n' for p in phases))):
+            runtime_agent.hermes()
+            for expired in old_handlers:
+                with self.assertRaisesRegex(ValueError,'expired'):
+                    expired({})
+        self.assertEqual(registered,{})
+        self.assertEqual(len(set(instances)),4)
+        self.assertEqual(closed,instances)
+        self.assertEqual([len(i.tools) for i in instances],[1,0,1,0])
+        self.assertEqual(channel.getvalue().splitlines(),
+                         [f'WS_RESULT_{i}="{i}:msg{i}"' for i in range(1,5)])
+
+    def test_review_cannot_consume_stale_frames_or_use_prior_tools(self):
+        from backend.intelligence import REVIEW
+        cfg=dict(MODEL_NAME='fixture',MODEL_URL='http://localhost/v1/chat/completions')
+        session=SimpleNamespace(server=s,external=None)
+        reader=tools.Reader(session)
+        reader.answer_turn=True
+        reader.attempts=4
+        for extra,error in [('WS_RESULT_1="stale"',runtime_agent.ReaderInterrupted),
+                            ('WS_CALL_2={"name":"tasks","args":{}}',ValueError),
+                            ('changed endpoint',runtime_agent.ReaderInterrupted)]:
+            with self.subTest(frame=extra), patch.object(s,'opt',cfg.get), \
+                    patch.object(runtime_agent.subprocess,'Popen') as start, \
+                    runtime_agent.answer_budget(s, session=session):
+                process=start.return_value.__enter__.return_value
+                process.stdin=StringIO()
+                process.stdout=StringIO('WS_RESULT_1="ok"\n'+extra+'\n')
+                result=runtime_agent.run_hermes(s,'read',{},[dict(name='tasks')],reader.invoke)
+                self.assertEqual(result,'ok')
+                if extra=='changed endpoint':
+                    cfg['MODEL_NAME']='different'
+                with self.assertRaises(error):
+                    runtime_agent.run_hermes(s,REVIEW,'{}',[],None)
+                start.assert_called_once()
+                if extra=='changed endpoint':
+                    self.assertEqual(len(process.stdin.getvalue().splitlines()),1)
+
+    def test_completed_worker_releases_its_home_before_cleanup(self):
+        # A Windows venv launcher can still own a live interpreter after printing
+        # the answer. Killing the launcher first leaves the Hermes log locked.
+        for stuck in (False, True):
+            with self.subTest(stuck=stuck), \
+                    patch.object(runtime_agent, 'config', return_value=dict(readLimit=2)), \
+                    patch.object(runtime_agent.subprocess, 'Popen') as spawn:
+                worker = spawn.return_value.__enter__.return_value
+                worker.stdin = StringIO()
+                worker.stdout = StringIO('WS_RESULT="done"\n')
+                worker.poll.return_value = None
+
+                def finish(*, timeout):
+                    self.assertGreater(timeout, 0)
+                    self.assertLessEqual(timeout, 3)
+                    if stuck:
+                        raise runtime_agent.subprocess.TimeoutExpired('worker', timeout)
+                    worker.poll.return_value = 0
+
+                worker.wait.side_effect = finish
+                self.assertEqual(runtime_agent.run_hermes(s, 'review', {}, [], None), 'done')
+                worker.wait.assert_called_once()
+                self.assertEqual(worker.kill.call_count, int(stuck))
+
     def test_bound_capability_controls_the_parent_pipe(self):
         schema = next(t for t in tools.schemas() if t['name'] == 'tasks')
         call = 'WS_CALL={"name":"tasks","args":{}}\n'

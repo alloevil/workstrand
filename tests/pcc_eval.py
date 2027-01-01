@@ -105,9 +105,13 @@ def measure(index, send):
     wrong = [k for k in ('accepted','received','rejected') if k!=gold and check(k)]
     checked = [i for i in result['items'] if 'proof' in i]
     labels = ['note.unspecified' if k=='unspecified' else 'delivery.'+k for k in stages.split()]
+    # A failed question review may preserve a valid proof for partial display.
+    # Keep verifying the proof against the gold label, and score only complete answers.
+    correct = bool(expected and result['items']==[expected] and not result['fallback']
+                   and result['delivery']=='answered' and result.get('coverage')=='reported')
     return dict(case=index+1, gold=gold, predicted=predicted, labels=labels, errors=errors,
                 status=records[0].get('workStates',{}).get(quote,{}).get('state'),
-                supported=bool(expected), false_admits=wrong, correct=bool(expected and result['items']==[expected]),
+                supported=bool(expected), false_admits=wrong, correct=correct,
                 checked=len(checked), incorrect_checked=sum(i!=expected for i in checked),
                 result=result, calls=trace, requests=count()-start if count else 0,
                 scripted_calls=0 if count else len(trace),
@@ -147,20 +151,31 @@ def run(remote, directory):
     return report
 
 
-def scripted(index):
+def scripted_responder(index):
     _, first, _, _, stages, gold = CASES[index]
     stages = iter(stages.split())
     def respond(instruction, payload):
         data = json.loads(payload)
+        if instruction == intelligence.REVIEW:
+            claim, = data['claims']
+            expected = frame(first.rstrip('。.'),gold)
+            supported = claim['proof']['frame']==expected['frame'] and claim['refs']==expected['refs']
+            vote = dict(index=claim['index'], verdict='supported' if supported else 'insufficient')
+            parts = [dict(part=p, indices=[claim['index']] if supported else []) for p in data['questionParts']]
+            return mem.wire(dict(verdicts=[vote], coverage=parts))
         if 'draft' in data:
             stage = next(stages)
             kind = 'note' if stage=='unspecified' else 'delivery'
             return mem.wire(dict(items=[dict(text=data['draft'], event_type=kind, stage=stage, evidence=data['draft'])]))
         return mem.wire(dict(items=[frame(first.rstrip('。.'),gold)]))
+    return respond
+
+
+def scripted(index):
     from unittest.mock import patch
     from tests.review_fixture import reader
     with patch('backend.runtime_agent.run_hermes',reader):
-        return measure(index, respond)
+        return measure(index, scripted_responder(index))
 
 
 if __name__=='__main__':

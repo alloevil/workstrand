@@ -155,7 +155,7 @@ def setup():
             c.execute('PRAGMA user_version=2')
         from backend import deepfusion
         deepfusion.setup(c)
-        intel.queue(SELF,c,rows)
+        intel.queue(SELF,c,rows,restore=True)
     JOURNAL.sync()
     SIGNAL.set()
     WIKI.set()
@@ -225,11 +225,49 @@ def changed_plans(source, before, after, pool):
     ids={k.partition(':')[0] for k in old.keys()|new.keys() if old.get(k)!=new.get(k)}
     return [(pool[uid],source) for uid in ids if uid in pool and pool[uid]['p']==source['p']]
 
-def queue_rechecks(c, triggers):
+def retired_plans(c, retired):
+    """Locate surviving tasks affected by an edit, project move or deletion."""
+    snapshot=state(c)
+    current={x['id']:x for x in snapshot['rows'] or []}
+    removed={}
+    triggers=[]
+    retry=set()
+    for prior in retired:
+        if not task_judgment.ordinary(prior):
+            continue
+        # A subsequent judgment may have relied on a now-removed completion.
+        triggers.extend(changed_plans(prior,prior['knowledge'],{},current))
+        for task in task_judgment.personal_tasks([prior]):
+            key=(prior['p'],task['quote'])
+            removed[key]=min(prior,removed.get(key,prior),key=task_judgment.instant)
+    if removed:
+        # Only a matching surviving quote can become unambiguous. Removing
+        # an unrelated task must not resubmit other records to the model.
+        projects={p for p,_ in removed}
+        for row in current.values():
+            if row['p'] not in projects or not task_judgment.ordinary(row):
+                continue
+            for task in task_judgment.personal_tasks([row]):
+                prior=removed.get((row['p'],task['quote']))
+                if prior and prior['id']!=row['id']:
+                    triggers.append((row,max(row,prior,key=task_judgment.instant)))
+        # Previously skipped reviews can now fit the same candidate budget.
+        for uid in snapshot['taskLimitIds']:
+            source=current[uid]
+            if any(old['p']==source['p'] and task_judgment.instant(old)<task_judgment.instant(source)
+                   and (not source.get('parent') or source['parent']==old['id']) for old in removed.values()):
+                retry.add(uid)
+    return triggers,retry
+
+def queue_rechecks(c, triggers, *, retired=()):
     """Only prior automatic extractions are eligible. Imported knowledge stays idle."""
     starts = {}
     introduced = {}
     limit = extract_limit()
+    retry=set()
+    if retired:
+        extra,retry=retired_plans(c,retired)
+        triggers.extend(extra)
     for plan, after in triggers:
         if not task_judgment.ordinary(plan):
             continue
@@ -244,7 +282,7 @@ def queue_rechecks(c, triggers):
             if record_size(plan)<=limit and (not after or record_size(after)<=limit):
                 project = starts.setdefault(plan['p'], {})
                 project[plan['id']] = min(at,project.get(plan['id'],at))
-    if not starts and not introduced:
+    if not starts and not introduced and not retry:
         return
     pending, rows = [], None
     for key, raw, status, ai in c.execute("""SELECT id,raw,status,ai FROM notes
@@ -254,8 +292,8 @@ def queue_rechecks(c, triggers):
             continue
         project = starts.get(x['p'],{})
         when = task_judgment.instant(x)
-        enqueue = status=='ok' and record_size(x)<=limit and any(
-            at < when and (not x.get('parent') or x['parent']==uid) for uid,at in project.items())
+        enqueue = status=='ok' and record_size(x)<=limit and (key in retry or any(
+            at < when and (not x.get('parent') or x['parent']==uid) for uid,at in project.items()))
         original = ai
         # Revoke ambiguous matches locally, even if the queued review never runs.
         # The work ID suffix is only a prefilter. Check actual eligible quotes.
@@ -299,22 +337,19 @@ def update(d,retry=False):
             old={k:(h,s,a) for k,h,s,a in c.execute('SELECT id,digest,status,ai FROM notes')}
             c.execute('DELETE FROM notes')
             triggers=[]
+            retired=[]
             rechecking=recheck_tasks()
             limit=extract_limit()
             for pos,x in enumerate(d['rows']):
                 if not re.fullmatch('[a-zA-Z0-9-]+',x['id']):
                     raise ValueError()
                 h=hashlib.sha256(dump([x['title'],x['body'],x['p'],x['day'],bool(x.get('demo'))]).encode()).hexdigest()
-                digest,status,ai=old.get(x['id'],(None,None,None))
+                digest,status,ai=old.pop(x['id'],(None,None,None))
                 known=x.pop('knowledge',None)
                 if digest!=h:
                     if digest is not None:
-                        original=previous[x['id']]
-                        if (rechecking and status=='ok' and ai and original['p']==x['p'] and record_size(x)<=limit
-                                and task_judgment.ordinary(x)):
-                            # Removing a competing plan can make a previously ambiguous match unique.
-                            triggers.append((original,original))
-                            triggers.extend(changed_plans(original,original['knowledge'],{},previous))
+                        if rechecking and status=='ok' and ai:
+                            retired.append(previous[x['id']])
                         x.pop('taskMode',None)
                         x.pop('taskAction',None)
                     ai=dump(known) if known and not digest else None
@@ -328,7 +363,8 @@ def update(d,retry=False):
                     triggers.append((dict(x,knowledge=json.loads(ai)),None))
                 c.execute('INSERT INTO notes VALUES(?,?,?,?,?,?)',(x['id'],pos,dump(x),h,status,ai))
             if rechecking:
-                queue_rechecks(c,triggers)
+                retired.extend(previous[uid] for uid,(_,status,ai) in old.items() if status=='ok' and ai)
+                queue_rechecks(c,triggers,retired=retired)
             c.execute('UPDATE app SET rev=rev+1')
         result=state(c)
         if not retry:
@@ -489,7 +525,8 @@ def worker(stop=None):
                         queue_rechecks(c,triggers)
                     if intel.enabled(SELF,'AUTO_WIKI'):
                         intel.queue(SELF,c,state(c)['rows'] or [])
-            if changed.rowcount and status=='ok':
+            # Failed extractions also release queued drafts to use the original.
+            if changed.rowcount:
                 WIKI.set()
 
 def sag(q, *, content=False, session=None, index=False, retry=None):
