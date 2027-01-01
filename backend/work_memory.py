@@ -504,9 +504,15 @@ def _scalar_slots(body, question):
         if not pair:
             continue
         label,value,unit = pair.groups()
-        label = label.split('确认')[-1].strip()
+        source,_,label = label.rpartition('确认')
+        label = label.strip()
+        # A named qualifier may identify the object rather than the reporter.
+        # Never merge an explicitly requested object with an unnamed one.
+        subject = source.strip() if source.strip() in question else ''
         if len(label)>=3 and label in question:
-            slots.setdefault((label,unit),set()).add(Decimal(value))
+            if unit == '摄氏度':
+                unit = '°c'
+            slots.setdefault((subject,label,unit),set()).add(Decimal(value))
     return {k:next(iter(values)) for k,values in slots.items() if len(values)==1}
 
 

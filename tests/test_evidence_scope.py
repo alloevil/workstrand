@@ -258,3 +258,17 @@ class QuestionBoundary(unittest.TestCase):
                 self.save('本批新增了39个中转站。')
                 z=self.ask('本批新增了多少个中转站？','r0',claim=claim)
                 self.assertEqual(bool(z['items']),accepted)
+
+    def test_matching_measurements_keep_named_subject_and_temperature_units(self):
+        q='北门库的温控上限是多少？'
+        self.save('北门库确认温控上限为7摄氏度。','南门库确认温控上限为5摄氏度。',
+                  '北门库确认温控上限为5℃。')
+        for r in self.rows[:3]:
+            r['day']='2025-02-01'
+        s.dispatch('/save',dict(rev=self.rev,rows=self.rows),http=True)
+        self.rev+=1
+        single=self.ask(q,'r0',ids=['r0','r1'])
+        self.assertTrue(single['items'])
+        self.assertFalse(self.ask(q,'r1',ids=['r1'])['items'])
+        self.assertFalse(self.ask(q,'r0',challenge=True)['items'])
+        self.assertEqual({r['id'] for r in self.checked['records']},{'r0','r2'})

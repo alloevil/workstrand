@@ -449,6 +449,11 @@ def _measurement_mismatch(questions, text, contexts):
         # several objects have identical values.
         if label in evidence:
             return label
+        # A named reporter may be part of the requested measurement.
+        # Preserve both sides of the relation; do not match a different reporter.
+        subject, sep, metric = label.partition('的')
+        if sep and subject and metric and subject+'确认'+metric in evidence:
+            return subject+'确认'+metric
         choices = [name for name in evidence if len(label) >= 2 and name.endswith(label)]
         return choices[0] if len(choices) == 1 else None
 
