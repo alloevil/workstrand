@@ -595,9 +595,10 @@ def _unfilled_slot(questions, text, literal, date_supplied):
     if re.search(r'以及|分别|[,，；;]|\band\b',q):
         return False
     calendar = _shapes.intent(q)=='calendar'
-    if calendar and not date_supplied and not _has_date(text) and not re.search(
+    if (calendar and not date_supplied and not _has_date(text)
+            and not re.search(rf'\b{_shapes._MONTH}\b|[上下]半年',text,re.I) and not re.search(
             r'\b(?:noon|midnight|morning|afternoon|evening)\b|本月|上月|下月|月底|月初|月中|上旬|中旬|下旬|季度|年底|年初|[周日天]后|'
-            r'(?:\d+|[一二三四五六七八九十]+)[月号日]|[早午晚]上?|上午|下午',text):
+            r'(?:\d+|[一二三四五六七八九十]+)[月号日]|[早午晚]上?|上午|下午',text)):
         return True
     if re.search(r'金额|多少钱|多少元|\bhow much (?:did|was|is|were)\b',q,re.I) and not re.search(_shapes._NUM,text):
         return True

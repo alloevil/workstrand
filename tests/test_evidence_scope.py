@@ -224,3 +224,37 @@ class QuestionBoundary(unittest.TestCase):
         with patch.object(s,'chat',review):
             outcome=s.intel.adjudicate(s,dict(items=items,omitted=0),records,{},None,question=q)
         self.assertEqual(outcome['items'],items)
+
+    def test_do_not_read_a_negated_or_different_withdrawal_as_a_revocation(self):
+        q='山川仓目前使用哪个系统？'
+        for note,blocked in [
+                ('山川仓未取消飞鱼系统。',False),
+                ('山川仓没有取消飞鱼系统。',False),
+                ('山川仓继续执行。海岸仓不再使用飞鱼系统。',False),
+                ('山川仓不再使用飞鱼系统。',True),
+                ('如果预算收紧，山川仓不再使用飞鱼系统。',False)]:
+            with self.subTest(note=note):
+                self.save('山川仓使用飞鱼系统。',note)
+                self.assertEqual(not self.ask(q,'r0')['items'],blocked)
+
+    def test_calendar_admits_partial_dates(self):
+        for q,statement in [('何时交付？','将于下半年交付。'),
+                            ('When is the review?', 'The review takes place in July.'),
+                            ('测试何时安排？','测试安排在第二季度。')]:
+            with self.subTest(statement=statement):
+                self.save(statement)
+                self.assertTrue(self.ask(q,'r0',ids=['r0'])['items'])
+
+    def test_context_does_not_drop_unlabelled_promises_or_acknowledgements(self):
+        self.save('我明天发出门票报价单。','待办：提交海报初稿','海报初稿改由陈同提交。',
+                  '门票报价单已收到。')
+        z=s.dispatch('/agent',dict(rev=self.rev,project=self.project,q='飞鲸还有哪些待办？'))
+        self.assertEqual({r['id'] for r in z['records']},{'r0','r1','r2','r3'})
+
+    def test_inserted_and_deleted_digits_are_not_paraphrases(self):
+        for claim,accepted in [('本批新增了390个中转站。',False),('本批新增了39个中转站。',True),
+                               ('本批新增了39.0个中转站。',True), ('本批新增了3个中转站。',False)]:
+            with self.subTest(claim=claim):
+                self.save('本批新增了39个中转站。')
+                z=self.ask('本批新增了多少个中转站？','r0',claim=claim)
+                self.assertEqual(bool(z['items']),accepted)

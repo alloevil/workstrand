@@ -471,6 +471,11 @@ def _withdraws(body, original, question):
     labels = {m[0] for m in _EVIDENCE_CODE.finditer(original)}
     name, sep, _ = original.partition('的')
     subject = name if sep and 2<=len(name)<=40 and name in question else ''
+    # Without a possessive marker, preserve the shared leading subject.
+    if not subject and not labels and re.match(r'[\u3400-\u9fff]{2}',original):
+        prefix = re.split(r'使用|采用|选用|执行|定为|设为|为|是',original,1)[0]
+        if 2<=len(prefix)<=40 and prefix in question:
+            subject = prefix
     for match in (*_WITHDRAW.finditer(body), *_REPLACED_VALUE.finditer(body)):
         if not re.search(r'(?<![a-z0-9])'+re.escape(match[1])+r'(?![a-z0-9])',original):
             continue
@@ -484,7 +489,7 @@ def _withdraws(body, original, question):
         if subject:
             clause = clause.replace(subject,'')
         if (re.search(r'如果|若|假如|倘若|除非|一旦|只要|假设',sentence)
-                or re.search(r'没[有]?|并未|尚未|是否|计划|拟|建议|考虑|不应|不会|不要|未曾|可能|打算',clause)):
+                or re.search(r'没[有]?|未|是否|计划|拟|建议|考虑|不应|不会|不要|未曾|可能|打算',clause)):
             continue
         return True
     return False
@@ -503,6 +508,9 @@ def _scalar_slots(body, question):
         if len(label)>=3 and label in question:
             slots.setdefault((label,unit),set()).add(Decimal(value))
     return {k:next(iter(values)) for k,values in slots.items() if len(values)==1}
+
+
+_WORK_QUERY = re.compile(r'待办|未完成|\b(?:todos?|tasks?|to-do)\b',re.I)
 
 
 def _topic_terms(query, project):
@@ -822,7 +830,7 @@ class EvidenceSession:
     def _work_context(self, rows, query):
         """Join quoted tasks to later visible mentions, never infer a transition."""
         if (not self.scope.project or self.scope.ids or self.external
-                or not re.search(r'待办|未完成|\b(?:todos?|tasks?|to-do)\b',query,re.I)):
+                or not _WORK_QUERY.search(query)):
             return rows
         from .capture import evidence
         anchors = []
@@ -857,11 +865,16 @@ class EvidenceSession:
         direct = {row['id']:row for row in rows}
         leads = [direct.get(k) or dict(self.visible[k],ranks={'related':n})
                  for n,(_,_,k) in enumerate(matches,1)]
-        return [*seeds.values(),*leads][:6]
+        # A context expansion must not discard already discovered, distinct
+        # promises when the full list still fits the original evidence budget.
+        combined = {r['id']:r for r in [*seeds.values(),*leads]}
+        if len(combined.keys() | direct.keys())<=6:
+            combined.update(direct)
+        return list(combined.values())[:6]
 
     def seed(self, query, role, semantic):
         rows, methods = self.search(query, semantic, 6)
-        if role == 'research' and rows and not self.scope.ids:
+        if role == 'research' and rows and not self.scope.ids and not _WORK_QUERY.search(query):
             # A project is a scope, not the answer to a specific question.
             # Keep non-lexical leads and bare project browsing intact.
             names = _named_anchors(query,{r['p'] for r in self.visible.values()})
