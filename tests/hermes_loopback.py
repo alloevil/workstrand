@@ -2,42 +2,30 @@
 import os,sys,tempfile,json,threading
 from contextlib import ExitStack
 from pathlib import Path
-from http.server import ThreadingHTTPServer,BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer
+from tests.loopback_http import LocalModel
 from unittest.mock import patch
 import server as s
 from tests.test_upgrade import entry
 from backend import runtime_agent, memory_engine as mem
 calls=[]
-class Endpoint(BaseHTTPRequestHandler):
-    def log_message(self,*a):pass
-    def do_POST(self):
-        req=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if self.path!='/v1/chat/completions':
-            print('Other route',self.path.split('?')[0][:55],list(req.keys())[:4],flush=True)
-            return self.send_error(404)
+scripted = {}
+class Endpoint(LocalModel):
+    def respond(self, req):
         calls.append(req)
         msg={'role':'assistant','content':None}
         idx=len(calls)-1
         review=any('verdicts' in str(m.get('content')) for m in req['messages'] if m['role'] in ('system','developer')) or any(
             '"claims"' in str(m.get('content')) for m in req['messages'] if m['role']=='user')
-        if review:
+        if idx in scripted:
+            msg.update(content=mem.wire(scripted[idx]))
+        elif review:
             msg.update(content=mem.wire(dict(verdicts=[dict(index=0,verdict='supported')])))
         elif idx<len(plan):
             msg['tool_calls']=[dict(index=i,id=f'foo_{idx}_{i}',type='function',function=dict(name=nm,arguments=mem.wire(args))) for i,(nm,args) in enumerate(plan[idx])]
         else:
             msg.update(content=mem.wire(dict(items=[dict(text='试点',refs=[dict(id='n1',quote='常见问题页')])])))
-        finish='tool_calls' if 'tool_calls' in msg else 'stop'
-        def chunk(**kw):
-            return mem.wire(dict(id='chatcmpl-test',model='test',created=123,object='chat.completion.chunk' if req.get('stream') else 'chat.completion',choices=[dict(index=0,**kw)]))
-        if req.get('stream'):
-            body=('data: '+chunk(delta=msg,finish_reason=None)+'\n\ndata: '+chunk(delta={},finish_reason=finish)+'\n\ndata: [DONE]\n\n').encode()
-        else:
-            body=chunk(message=msg,finish_reason=finish).encode()
-        self.send_response(200)
-        self.send_header('Content-Type','text/event-stream' if req.get('stream') else 'application/json')
-        self.send_header('Content-Length',str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        return msg
 # Answer evidence needs a direct title hit on the complete original question.
 lookup=('look_up',dict(query='文章'))
 resolve=('entity_resolve',dict(query='FAQ'))
@@ -56,7 +44,7 @@ def detect(*args,**kwargs):
 with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0),Endpoint) as http,ExitStack() as stack:
     threading.Thread(target=http.serve_forever,daemon=True).start()
     stack.callback(http.shutdown)
-    cfg=dict(MODEL_URL='http://127.0.0.1:%d/v1/chat/completions'%http.server_port,MODEL_NAME='test',MODEL_KEY='fixture',AGENT_RUNTIME='hermes',HERMES_PYTHON=os.environ['HERMES_PYTHON'])
+    cfg=dict(MODEL_URL='http://127.0.0.1:%d/v1/chat/completions'%http.server_port,MODEL_NAME='test',MODEL_KEY='fixture',AGENT_RUNTIME='hermes',HERMES_PYTHON=os.getenv('HERMES_PYTHON',sys.executable))
     for key,value in [('DATA',Path(folder)),('AUTO',False),('MODE','sqlite'),('cfg',cfg),('opt',cfg.get)]:
         stack.enter_context(patch.object(s,key,value))
     stack.enter_context(patch.object(runtime_agent,'run_hermes',detect))
@@ -179,3 +167,45 @@ with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0
     assert [row['id'] for row in recovered['candidates']] == ['n1']
     assert 'absentneedle' not in str(calls[-1]) and 'DO_NOT_SEND' not in str(calls)
     print('empty local lookup, one SAG repair and candidate-only recovery passed', flush=True)
+
+    # Run a multi-part question through the actual Hermes subprocesses. The
+    # second part needs a source beyond the first lookup's clipped excerpt.
+    calls.clear()
+    readers.clear()
+    decision, approver = '星桥做了什么决定', '是谁批准的'
+    question = f'{decision}？{approver}？'
+    quote, signature = '星桥决定暂停试用。', '星桥暂停试用由许工批准。'
+    note = dict(entry(3), p='星桥', title='星桥试用决定', body=quote,
+                decisions=[dict(quote=quote, state='confirmed', version=1)])
+    appendix = dict(entry(4), p='星桥', title='星桥试用决定的批准记录',
+                    body='附录。' * 550 + '\n' + signature)
+    s.update(dict(rev=1, rows=[note, appendix, dict(entry(2), p='Outside', body='DO_NOT_SEND')]))
+    proof = dict(frame=dict(op='decision'), refs=[dict(id='n3', quote=quote)])
+    person = dict(text=signature, refs=[dict(id='n4', quote=signature)])
+    plan = [[('look_up', dict(query=question))], [], [], [('open_record', dict(id='n4'))]]
+    scripted = {
+        1: dict(items=[proof]),
+        2: dict(verdicts=[dict(index=0, verdict='supported')],
+                coverage=[dict(part=decision, indices=[0]), dict(part=approver, indices=[])]),
+        4: dict(items=[proof, person]),
+        5: dict(verdicts=[dict(index=i, verdict='supported') for i in range(2)],
+                coverage=[dict(part=decision, indices=[0]), dict(part=approver, indices=[1])]),
+    }
+    # The reader, repair, and both tool-free reviews share a single SDK startup.
+    with patch.object(runtime_agent, '_launch', wraps=runtime_agent._launch) as launch:
+        answer = s.dispatch('/agent', dict(project='星桥', rev=2, q=question, use=True))
+    launch.assert_called_once()
+    assert len(calls) == 6 and len(readers) == 2 and readers[0] is readers[1]
+    assert not calls[2].get('tools') and not calls[5].get('tools')
+    assert 'DO_NOT_SEND' not in str(calls) and signature not in str(calls[:4])
+    message = next(m['content'] for m in calls[3]['messages'] if m['role'] == 'user')
+    feedback, _ = json.JSONDecoder().raw_decode(message[message.index('{'):])
+    assert feedback['missing'] == [approver] and feedback['remaining'] == 5
+    assert feedback['question'] == question
+    expanded, = [json.loads(m['content']) for m in calls[4]['messages'] if m['role'] == 'tool']
+    assert signature in expanded['records'][0]['body'] and signature in str(calls[5])
+    assert [a['remaining'] for a in answer['audit']] == [5, 4]
+    assert answer['delivery'] == 'answered' and not answer['fallback']
+    assert answer['coverage'] == 'reported' and answer['missing'] == []
+    assert len(answer['items']) == 2 and 'proof' in answer['items'][0] and person in answer['items']
+    print('review gap, scoped expansion and final verification passed', flush=True)

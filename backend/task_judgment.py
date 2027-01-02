@@ -63,7 +63,7 @@ def personal_tasks(prior, parent=None):
     for (uid, quote), item in states.items():
         x = pool[uid]
         if (parent and parent != uid or ':todo:' not in item['workId']
-                or item.get('flow') or quote in (x.get('closed') or [])
+                or item.get('flow') or item.get('state') == 'accepted' or quote in (x.get('closed') or [])
                 or any(c['quote'] == quote for c in x.get('checks') or [])):
             continue
         tasks.append(dict(workId=item['workId'], quote=quote, day=x['day'],

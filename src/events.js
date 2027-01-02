@@ -194,6 +194,12 @@ function makeEventEngine(spec){
     }
    }
    for(const {event,source,target,manual,when,type,x,item} of pending){
+    // Do not silently reverse an acceptance or a return without a new receipt.
+    if((item.state==='accepted'&&type==='rejected')||(item.state==='rejected'&&type==='accepted')){
+     item.disputed=true
+     event.status='conflict'
+     continue
+    }
     if(event.status==='conflict')continue
     if(item.flow?.actor&&!manual){
      const inspecting=item.state==='received'
@@ -205,6 +211,7 @@ function makeEventEngine(spec){
      continue
     }
     event.status='applied'
+    delete item.disputed
     // An empty override deliberately clears the original deadline.
     if(type==='reopened'||type==='returned')item.when=''
     if(when){
@@ -299,7 +306,7 @@ function makeEventEngine(spec){
      if(!match||!x.p||x.ignoredEvents?.includes(v))continue
      const {source:target,item,manual}=match, prior=target.x
      if(prior.p!==x.p||!!prior.demo!==!!x.demo||instant(prior)>=instant(x)||version!==target.version
-       ||(x.parent&&x.parent!==prior.id)||!!item.flow!==!!x.taskAction)continue
+       ||(x.parent&&x.parent!==prior.id)||item.state==='accepted'||!!item.flow!==!!x.taskAction)continue
      const source=ref(x,v),event={type,source,target,workId,status:'unmatched',origin:x.taskAction?'user':'model'}
      events.push(event)
      if(!contenders.has(item))contenders.set(item,[])
@@ -330,7 +337,8 @@ function makeEventEngine(spec){
       &&(!x.parent||x.parent===c.source.x.id)&&(!verb||who===actorKey(x,c.verb))
       &&(type!=='started'||!c.item.flow)
       &&(type!=='resumed'||c.item.flow?.dependency)
-      &&(!['followed','received','accepted','rejected'].includes(type)||c.item.flow?.actor)
+      &&(!['followed','received','accepted','rejected'].includes(type)||c.item.flow?.actor
+        ||type==='rejected'&&verb?.startsWith('@')&&c.object===object&&c.item.state==='accepted')
       &&(!c.item.flow?.actor||type!=='completed')
      // Availability is only a hint, even if an open risk has the same name.
      if(risk||type==='supplied'||type==='missing'){

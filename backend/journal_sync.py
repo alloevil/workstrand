@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
 from tempfile import mkdtemp
@@ -34,6 +34,10 @@ class Index:
                  'APPDATA', 'LOCALAPPDATA', 'LANG', 'LC_ALL', 'TMP', 'TEMP', 'TMPDIR',
                  'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE')
         self.env = {k: os.environ[k] for k in names if k in os.environ}
+        # SAG chooses its service by data directory. Resolve it before
+        # switching to the disposable journal folder and pin it for cleanup.
+        if data_dir := os.environ.get('SAG_DATA_DIR'):
+            self.env['SAG_DATA_DIR'] = os.path.abspath(data_dir)
         # Reserve three bounded service calls for cleanup even after a timeout.
         self.deadline = monotonic() + 60
         self._uncovered()
@@ -57,7 +61,15 @@ class Index:
             self.directory.verify()
 
     def _matches(self, path):
-        return isinstance(path, str) and Path(path) == self.root
+        if not isinstance(path, str):
+            return False
+        if isinstance(self.root, PureWindowsPath):
+            # Rust canonicalizes Windows paths using the extended-length
+            # prefix. Compare only spellings of the exact directory we own.
+            root = str(self.root)
+            extended = '\\\\?\\' + ('UNC\\' + root[2:] if root.startswith('\\\\') else root)
+            return PureWindowsPath(path) in (self.root, PureWindowsPath(extended))
+        return Path(path) == self.root
 
     def _manage(self, action, *, cleanup=False):
         args = [action, str(self.root), '--json']

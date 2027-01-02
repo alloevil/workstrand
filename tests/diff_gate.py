@@ -400,18 +400,36 @@ def draft_assistance(browser, app, collect):
     p.evaluate("""()=>{
       const send=call
       window.wikiRefresh=[]
+      const ui=window.WorkstrandUI
+      window.WorkstrandUI={...ui,mount(node,api){
+       window.reviewEdition=api.reviewGroup
+       return ui.mount(node,api)
+      }}
       call=(path,payload)=>{
+       if(path==='edition-review'){
+        window.sentReview=payload
+        return Promise.resolve({status:'ready',pages:[{extraction:{partial:true},fusion:{status:'off'}}]})
+       }
        if(path==='retry-wiki'){
         wikiRefresh.push(payload)
         return wikiRefresh.length===1?Promise.reject(new Error('stale revision')):Promise.resolve({ok:true})
        }
        if(path==='editions')return Promise.resolve({status:wikiRefresh.length===2?'ready':'stale',
-        pages:[{...activeThread[0],id:1,current:wikiRefresh.length===2,at:today}]})
+        pages:[{...activeThread[0],id:1,current:wikiRefresh.length===2,at:today,
+                extraction:{partial:wikiRefresh.length<2},fusion:{status:'off'}}]})
        return send(path,payload)
       }
       goDesk(8,{project:'改正'})
+      window.WorkstrandUI=ui
     }""")
+    # A successful action cannot turn a partially extracted edition into a final one.
+    action=dict(project='改正',group='g1',head=0,action='accept')
+    reviewed=p.evaluate('d=>reviewEdition(d)',action)
+    assert p.evaluate('sentReview')==action and reviewed['status']=='partial'
+    assert reviewed['pages'][0]['fusion']['partialExtraction'] is True
     expect(p.get_by_text('来源已经变化，请更新本项目的专题。')).to_be_visible()
+    warning=p.get_by_text('本版为草稿，部分日志未完成提取或待办复核。',exact=False)
+    expect(warning).to_be_visible()
     assert p.evaluate('wikiRefresh.length')==0
     p.get_by_role('button',name='仅更新本项目').click()
     expect(p.locator('#toast')).to_contain_text('未提交更新，请刷新后重试。')
@@ -419,6 +437,7 @@ def draft_assistance(browser, app, collect):
     p.get_by_role('button',name='仅更新本项目').click()
     expect(p.get_by_role('button',name='仅更新本项目')).to_have_count(0)
     assert p.evaluate('wikiRefresh') == [dict(project='改正',rev=p.evaluate('rev'))]*2
+    expect(warning).to_have_count(0)
     expect(p.locator('.claimStatus summary')).to_contain_text('人工确认')
     p.get_by_text('另存为手写 Wiki',exact=True).click()
     expect(p.locator('#modal')).to_be_visible()
@@ -770,6 +789,10 @@ def exercise(browser,app,collect):
       if(chain().state!=='rescheduled'||chain(received).state!=='received'||chain(accepted).done||
          !chain(received,accepted).done||chain({...received,p:'other'},accepted).done||
          chain(delivery('3','已收到青屿的图纸','accepted'),accepted).done)return false
+      const rejected=delivery('5','已退回青屿的图纸','rejected')
+      const contested=replayEvents([initialCommit,revised,received,accepted,rejected],'2026-12-14')
+      if(!contested.extract(initialCommit).items[0].disputed||contested.events.at(-1).status!=='conflict')return false
+      if(chain(received,accepted,{...rejected,p:'other'}).disputed)return false
       const initial=view(a,b).extract(a).items[0]
       if(initial.done||view({...a,taskMode:'legacy'},b).events.length)return false
       const change={workId:initial.workId,action:'completed',version:1,quote:b.title}

@@ -353,6 +353,12 @@ def candidates(query, visible, *, supplemental=True, protected=()):
     return hits if hits or not supplemental else _secondary.candidates(query, visible)
 
 
+def topics(text):
+    """Unique registered concepts only. Never infer identities from modifiers."""
+    return {key for key, _ in _primary._scan(text)
+            if key and key[0] in ('attribute', 'action', 'object')}
+
+
 def _pair(text):
     """Require two explicit concepts. No skipped links or inferred verb tenses."""
     if not text or len(text) > 80:

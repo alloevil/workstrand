@@ -19,10 +19,14 @@ _context_date = _compile(spec['contextDate'])
 _flows = [(mode, _compile(pattern), order.split('-')) for mode, pattern, order in spec['flow']]
 
 
+def _flow_text(text):
+    return re.sub(r'^#[^\s，,。]+\s+', '', text).rstrip('。.！!').strip()
+
+
 def flow(text):
     if len(text) > 240 or conditional.search(text) or qualifier(text) or text.endswith(('?', '？')):
         return None
-    plain = re.sub(r'^#[^\s，,。]+\s+', '', text).rstrip('。.！!').strip()
+    plain = _flow_text(text)
     for mode, pattern, order in _flows:
         match = pattern.match(plain)
         if match:
@@ -42,6 +46,8 @@ _qualifiers = [(kind, _compile(pattern)) for kind, pattern in spec['qualificatio
 _followup, _cause = _compile(spec['followup']), _compile(spec['cause'])
 _change_cue = _compile(spec['changeCue'])
 _rules = [(kind, _compile(expr), order.split('-')) for kind, expr, order in spec['rules']]
+_ordinary_updates = ('conditional', 'unverified', 'resolved', 'supplied', 'missing')
+_ordinary_rules = [pattern for kind, pattern, _ in _rules if kind in _ordinary_updates]
 _prefix, _lead, _article = (_compile(spec[name]) for name in ('prefix', 'lead', 'article'))
 _before = _compile(r'^<date>(?:之前|前)?\s*')
 _after = _compile(r'\s+(?:(?:by|on) )?<date>$')
@@ -106,10 +112,11 @@ def qualifier(text):
 
 
 def correction(text):
-    if match := _receipt_correction.match(_clean(text)):
+    normalized = _clean(text)
+    if match := _receipt_correction.match(normalized):
         return 'rejected', (match[1] or match[2]).strip(), '', ''
     for rule in _corrections:
-        m = rule.match(_clean(text))
+        m = rule.match(normalized)
         if m:
             return ('corrected', *_subject(m[1], m[2]), '')
 
@@ -134,6 +141,22 @@ def qualification(text, heading=None):
                                    for i, s in enumerate(chunks)):
         return 'context'
     return None
+
+
+def may_change_projection(text):
+    """Conservative test for a plain, non-legacy sentence or clause.
+
+    A qualification requires a change cue, a flow or a contextual date.
+    Include every other rule replay accepts without an explicit action.
+    Do not require actors, dates or guards to pass this preliminary check.
+    """
+    if conditional.search(text) or _change_cue.search(text):
+        return True
+    plain = _flow_text(text)
+    if any(pattern.match(plain) for _, pattern, _ in _flows):
+        return True
+    normalized = _clean(text)
+    return bool(_context_date.match(normalized) or any(p.match(normalized) for p in _ordinary_rules))
 
 
 def parse(text):
@@ -302,6 +325,12 @@ def replay(scoped, evidence, ref):
                 for event, *_ in group:
                     event['status'] = 'conflict'
         for event, target, quote, manual, when, kind, x, item in pending:
+            # A contrary verdict without a new receipt disputes the last
+            # decision. Preserve its history, but withhold current proof.
+            if (item.get('state'), kind) in (('accepted', 'rejected'), ('rejected', 'accepted')):
+                item['disputed'] = True
+                event['status'] = 'conflict'
+                continue
             if event['status'] == 'conflict':
                 continue
             if item.get('flow', {}).get('actor') and not manual:
@@ -412,6 +441,7 @@ def replay(scoped, evidence, ref):
                 if (prior['p'] != x['p'] or bool(prior.get('demo')) != bool(x.get('demo'))
                         or instant(prior) >= instant(x) or change['version'] != 1 + len(prior.get('versions') or [])
                         or x.get('parent') and x['parent'] != prior['id']
+                        or item.get('state') == 'accepted'
                         or bool(item.get('flow')) != bool(x.get('taskAction'))):
                     continue
                 event = dict(type=kind, source=ref(x, text), target=ref(prior, quote), workId=change['workId'],
@@ -421,7 +451,7 @@ def replay(scoped, evidence, ref):
                 contenders[prior['id'], quote].append((event, kind, when))
                 pending.append((event, prior, quote, manual, when, kind, x, item))
             for text, (kind, obj, verb, token, *reason) in updates.items():
-                if x.get('taskMode') != 'legacy' and grounded[x['id']] != text and kind not in ('conditional','unverified','resolved','supplied','missing'):
+                if x.get('taskMode') != 'legacy' and grounded[x['id']] != text and kind not in _ordinary_updates:
                     continue
                 event = dict(type=kind, source=ref(x, text), status='unmatched')
                 if reason:
@@ -466,7 +496,10 @@ def replay(scoped, evidence, ref):
                             and (not x.get('parent') or x['parent'] == c[0]['id']) and (not verb or who == actor_key(c[2]))
                             and (kind != 'started' or not c[4].get('flow'))
                             and (kind != 'resumed' or c[4].get('flow', {}).get('dependency'))
-                            and (kind not in ('followed', 'received', 'accepted', 'rejected') or c[4].get('flow', {}).get('actor'))
+                            and (kind not in ('followed', 'received', 'accepted', 'rejected')
+                                 or c[4].get('flow', {}).get('actor')
+                                 or kind == 'rejected' and verb.startswith('@') and c[5] == obj
+                                 and c[4].get('state') == 'accepted')
                             and (kind != 'completed' or not c[4].get('flow', {}).get('actor')))
                 if risk or kind in ('supplied', 'missing'):
                     for c in dependencies[obj.removesuffix('不足')]:

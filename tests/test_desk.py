@@ -1631,7 +1631,9 @@ class WorkMemory(unittest.TestCase):
                 with self.subTest(scope=scope,timeout=timeout):
                     self.moves = [('look_up',dict(query=question))]
                     self.chat.side_effect = [s.dump(dict(items=[free,proof])),
-                                             TimeoutError() if timeout else s.dump(self.supported)]
+                                             TimeoutError() if timeout else s.dump(dict(
+                                                 verdicts=[dict(index=i,verdict='supported') for i in range(2)],
+                                                 coverage=[dict(part=question,indices=[0,1])]))]
                     result = s.dispatch('/agent',dict(self.ask,q=question,**scope))
                     self.assertEqual(result['omitted'],1)
                     self.assertEqual(result['fallback'],timeout)
@@ -2044,6 +2046,32 @@ class WorkMemory(unittest.TestCase):
                     self.assertEqual(result['rejections'].get('fact_mismatch'),1)
                     self.assertEqual(result['delivery'],'rejected')
 
+    def test_direct_property_allows_only_bound_project_and_present_qualifiers(self):
+        owner = '冷却器由许工负责。'
+        stage = '冷却器处于装配阶段。'
+        row = dict(self.a, body=owner+'\n'+stage)
+        s.update(dict(rev=0, rows=[row]))
+        changes = [dict(subject='冷却器',predicate=kind,object=value,quote=quote,valid_from=row['day'])
+                   for kind,value,quote in [('owner','许工',owner),('phase','装配',stage)]]
+        s.dispatch('/facts',dict(id='a',project=row['p'],rev=1,confirm=True,changes=changes))
+        for question,line,value,accepted in [
+                ('星桥项目的冷却器现在由谁负责？',1,'许工',True),
+                ('冷却器目前的负责人是谁？',1,'许工',True),
+                ('当前冷却器处于什么阶段？',2,'装配',True),
+                ('星桥项目的冷却器现在由谁负责？',1,'俞工',False),
+                ('星桥项目的加热器现在由谁负责？',1,'许工',False),
+                ('海风项目的冷却器现在由谁负责？',1,'许工',False),
+                ('冷却器之前由谁负责？',1,'许工',False),
+                ('星桥项目的冷却器本周由谁负责？',1,'许工',False),
+                ('冷却器目前的负责人是谁？',2,'装配',False)]:
+            with self.subTest(question=question,value=value):
+                item=dict(text=value,refs=[dict(id='a',line=line)])
+                vote=dict(self.supported,coverage=[dict(part=question,indices=[0])])
+                self.reply(dict(tool='open_record',id='a'),dict(items=[item]),vote)
+                result=s.dispatch('/agent',dict(self.ask,q=question,rev=2,ids=['a']))
+                self.assertEqual(result['delivery'],'answered' if accepted else 'rejected')
+                self.assertEqual(bool(result['items']),accepted)
+
     def test_direct_property_excludes_multiple_subjects_and_open_ended_questions(self):
         from backend.work_memory import _property_question
         for q in ['Who owns Intake and Output?', '谁负责现场，以及进展如何？', '项目负责人变更原因是什么？']:
@@ -2294,10 +2322,13 @@ class WorkMemory(unittest.TestCase):
                      semantic=False, sag=False, sagContext=False, sagIndex=False,
                      previous=[], candidateSelection=token)
         wm.validate_request(valid, require_rev=True)
+        wm.validate_request(dict(valid, project=''), require_rev=True)
         invalid = [
             dict(valid, candidateSelection='short'),
             dict(valid, rev=True),
-            dict(valid, project=''),
+            dict(valid, project='  '),
+            dict(valid, project=None),
+            {key:value for key,value in valid.items() if key != 'project'},
             dict(valid, ids=[]),
             dict(valid, ids=['a', 'b']),
             dict(valid, use=False),
@@ -3573,7 +3604,8 @@ class WorkMemory(unittest.TestCase):
         self.reply(dict(tool='look_up',query='松木方案'),dict(items=[frame]))
         with patch.object(s,'MODE','sag-fast'), patch.object(s,'sag',return_value='松木方案'):
             card, = s.dispatch('/agent',dict(request,q=question))['candidates']
-        self.reply(dict(items=[frame]))
+        self.reply(dict(items=[frame]),
+                   dict(self.supported,coverage=[dict(part=question,indices=[0])]))
         selected = s.dispatch('/agent', dict(self.ask, q=question, project=other['p'], ids=['b'], previous=[],
                                              candidateSelection=card['candidateSelection']))
         self.assertEqual(selected['delivery'], 'answered')
