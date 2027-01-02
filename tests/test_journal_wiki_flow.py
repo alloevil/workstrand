@@ -116,6 +116,26 @@ class JournalWikiFlow(unittest.TestCase):
 
 
 
+
+    def test_a_withdrawn_heading_limits_the_saved_extraction_after_edits(self):
+        body='确定由林工负责准备验收。'
+        def response(server,instruction,payload,tools,invoke):
+            return s.dump(dict(summary=body,decision=[body],people=['林工']))
+        with patch.object(runtime_agent,'run_hermes',side_effect=response):
+            for title,expected in [('已撤销的通知',[]),('验收通知',[body]),('调度草案',[])]:
+                with self.subTest(title=title):
+                    self.save([dict(self.plan,title=title,body=body)])
+                    self.drain()
+                    with s.db() as c:
+                        row,=s.state(c)['rows']
+                        stored=json.loads(c.execute('SELECT ai FROM notes WHERE id=?',(row['id'],)).fetchone()[0])
+                    self.assertEqual(row['body'],body)
+                    for knowledge in (stored,row['knowledge']):
+                        self.assertEqual(knowledge['decision'],expected)
+                        self.assertEqual(knowledge['people'],['林工'])
+                        if not expected:
+                            self.assertIn(title,knowledge['summary'])
+
     def test_automatic_wiki_submits_the_complete_context_for_review(self):
         conclusion='确定由何工负责发布。'
         for source in ['若财务确认，'+conclusion,conclusion+'随后撤销。']:
