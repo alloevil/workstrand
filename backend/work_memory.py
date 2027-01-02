@@ -1436,6 +1436,7 @@ class AnswerEvidence:
         found = []
         slots = _scalar_slots(row['body'],self.question) if topic else {}
         if topic and not _PAST.search(self.question):
+            owner = answer_types.owner_statement(self.question,row['body'])
             for other, rival in s.visible.items():
                 if (other==key or rival['p']!=project or rival['day']<days
                         or s.notes[other].get('wiki')):
@@ -1453,6 +1454,12 @@ class AnswerEvidence:
                 # A dated change alone does not supersede a statement. Only
                 # explicit withdrawal of that same value blocks a current claim.
                 revoked = rival['day']>days and _withdraws(body,row['body'].casefold(),self.question)
+                if owner and rival['day']>days and not rival.get('truncated'):
+                    # Only an explicit change of this same role can veto a
+                    # previous assignment. A later mention is just a lead.
+                    change = answer_types.owner_statement(self.question,rival['body'])
+                    if change and change[1] and change[0]!=owner[0]:
+                        revoked = True
                 found.append((revoked,rival['day'],other))
         self._rivals[key] = nlargest(3,found)
         return self._rivals[key]

@@ -44,6 +44,40 @@ class QuestionBoundary(unittest.TestCase):
         self.assertTrue(any(r['id']==key for r in z['records']))
         return z
 
+
+    def test_reassignment_is_not_an_extra_positive_vote_for_the_old_owner(self):
+        q='调试由谁负责？'
+        old='调试由许庭负责。'
+        new='调试改由孟乔负责。'
+        self.save(old,new)
+        for checked in (False,True):
+            res=self.ask(q,'r0',challenge=checked)
+            self.assertFalse(res['items'])
+            if checked:
+                self.assertIn('conflict',self.checked['issues'])
+        self.assertTrue(self.ask(q,'r1')['items'])
+        for bounds in [dict(ids=['r0']),dict(validOn='2025-02-01')]:
+            self.assertTrue(self.ask(q,'r0',**bounds)['items'])
+        self.assertTrue(self.ask('调试最初由谁负责？','r0')['items'])
+        for other in ['如果验收通过，调试改由孟乔负责。','联调改由孟乔负责。',
+                      '调试改由许庭负责。','调试改由孟乔负责，前提是主任批准。',
+                      '调试负责人未改为孟乔。','调试负责人改为孟乔？']:
+            with self.subTest(other=other):
+                self.save(old,other)
+                self.assertTrue(self.ask(q,'r0')['items'])
+        self.save(old,new,'调试改由许庭负责。')
+        self.assertTrue(self.ask(q,'r2')['items'])
+
+    def test_correction_must_share_the_requested_subject_and_relation(self):
+        q='开箱负责人是谁？'
+        self.save('开箱负责人是许庭。','更正：开箱负责人是方云。')
+        self.assertFalse(self.ask(q,'r0')['items'])
+        self.assertTrue(self.ask(q,'r1')['items'])
+        self.save('开箱负责人是许庭。','开箱时间改为周五。')
+        self.assertTrue(self.ask(q,'r0')['items'])
+        self.save('开箱负责人是许庭。','开箱负责人改为许庭。')
+        self.assertTrue(self.ask(q,'r0')['items'])
+
     def test_withdrawn_destination_cannot_be_promoted_to_current(self):
         for check in (True,False):
             z = self.ask(self.question,'r0',challenge=check)

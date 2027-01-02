@@ -115,6 +115,31 @@ class JournalWikiFlow(unittest.TestCase):
                     self.assertCountEqual([i['text'] for i in page['items']],expected)
 
 
+
+    def test_automatic_wiki_submits_the_complete_context_for_review(self):
+        conclusion='确定由何工负责发布。'
+        for source in ['若财务确认，'+conclusion,conclusion+'随后撤销。']:
+            note=dict(self.plan,title='发布日程',body=source)
+            submitted=[]
+            def respond(server,instruction,payload,tools,invoke):
+                if tools:
+                    return s.dump(dict(items=[dict(text=conclusion,refs=[dict(id=note['id'],quote=conclusion)])]))
+                data=json.loads(payload)
+                if 'claims' in data:
+                    submitted.append(data['claims'])
+                    return self.respond(server,instruction,payload,tools,invoke)
+                return s.dump(dict(summary=conclusion,decision=[conclusion]))
+            with self.subTest(source=source),patch.object(runtime_agent,'run_hermes',side_effect=respond):
+                self.save([dict(note)])
+                self.drain()
+                self.assertTrue(s.intel.wiki_once(s))
+                self.assertEqual(len(submitted),1)
+                self.assertEqual(submitted[0][0]['text'],source)
+                ref=dict(id=note['id'],quote=source)
+                self.assertEqual(submitted[0][0]['refs'],[ref])
+                result=s.dispatch('/editions',dict(project='Pine'))
+                self.assertEqual(result['pages'][0]['items'][0]['text'],source)
+
     def test_a_rescinded_decision_cannot_be_revived_by_trimming_the_record(self):
         decision='确定由何工负责复核。'
         withdrawn='由于人员调整，撤销上述决定。'

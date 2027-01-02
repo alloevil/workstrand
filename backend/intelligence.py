@@ -1388,7 +1388,12 @@ def summarize(s,records,role,scope,lang,cache=False,*,increment=False):
             check_draft()
             generated=generate(s,instruction,payload)
             check_draft()
-            block=review(s,generated,batch,lang)
+            if increment and role=='knowledge':
+                draft = verify(generated,batch,lang)
+                qualifications.restore_literal(draft,{r['id']:r for r in batch})
+                block = adjudicate(s,draft,batch,None,None)
+            else:
+                block=review(s,generated,batch,lang)
             check_draft()
             # Paragraphs and long-note chunks may omit a leading premise.
             # Only the full authorized original can rule out that loss.
@@ -1468,7 +1473,7 @@ def _group_day(rows,today):
             # Distinguish those editions locally without sending history to the model.
             # Invalidate pre-guard editions only for affected inputs.
             if any(qualifications.constraints(record['title']+'\n'+record['body'])):
-                record['_scopeVersion'] = 1
+                record['_scopeVersion'] = 2
             if x.get('versions'):
                 record['_revision']=1+len(x['versions'])
             if x.get('factLog'):

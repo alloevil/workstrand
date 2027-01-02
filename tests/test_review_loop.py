@@ -632,6 +632,40 @@ class ReviewLoop(unittest.TestCase):
             self.assertFalse(result['missing'])
         self.assertTrue(self._review_parts(['复核由何平负责。'],[('谁负责整理回执',[0])])['missing'])
 
+
+    def test_only_unambiguous_whole_evidence_can_restore_wiki_context(self):
+        from backend import qualifications
+        literal='决定交付。'
+        body='若复验通过，'+literal
+        def reviewed(row,claim=literal):
+            raw=dict(items=[dict(text=claim,refs=[dict(id='x',quote=literal)])],omitted=0)
+            qualifications.restore_literal(raw,{'x':row})
+            return raw['items'][0]['text']
+        source=dict(title='',body=body)
+        for row in [dict(source,truncated=True),dict(source,title=literal),
+                    dict(source,body=body+'[excluded]'),dict(source,body='附录'*230+body),
+                    dict(source,body=body+'甲。乙。')]:
+            self.assertEqual(reviewed(row),literal)
+        self.assertEqual(reviewed(source,'尚未确认交付。'),'尚未确认交付。')
+        self.assertEqual(reviewed(source),body)
+
+    def test_repeated_or_hidden_text_cannot_transfer_qualifications(self):
+        from backend import qualifications
+        record='审阅完毕。若复核通过，审阅完毕。若签字，结束。'
+        spans,_=qualifications.constraints(record)
+        self.assertTrue(qualifications.touches(record,'审阅完毕',spans))
+        self.assertFalse(qualifications.touches(record,'不存在',spans))
+        self.assertFalse(qualifications.touches(record,'',spans))
+        self.assertFalse(qualifications.conditional('评估等级的截止日期改成后天'))
+        self.assertTrue(qualifications.conditional('等项目上线后，提交报告'))
+        self.assertIsNone(shapes.owner_statement('验收由谁负责','验收负责人是待定。'))
+        first='完成测试。'
+        second='复测已完成。'
+        record=first+'[excluded]上述决定已撤回。'+'若批准，'+second+'备注'*300
+        knowledge=dict(summary='截短',taskUpdates=[dict(quote=q) for q in (first,second)])
+        qualifications.filter_extraction(record,knowledge)
+        self.assertEqual(knowledge,dict(summary='完成测试',taskUpdates=[dict(quote=first)]))
+
     def test_independent_original_survives_unrelated_conditions(self):
         for note,part in [
             ('若延误，联系园区。已确定由叶工负责搬迁。','谁负责搬迁'),

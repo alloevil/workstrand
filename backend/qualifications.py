@@ -32,7 +32,10 @@ _RETRACT = re.compile(
 
 
 def conditional(text):
-    return bool(events.conditional.search(text.strip()) or _EXTRA.search(text))
+    # A calendar token cannot terminate a waiting clause. In particular,
+    # the first half of a relative day must not bind to an earlier 等.
+    cue = text.strip().replace('后天','__')
+    return bool(events.conditional.search(cue) or _EXTRA.search(cue))
 
 
 def sentences(text):
@@ -127,6 +130,29 @@ def drops_context(item, records):
             target = claim if claim and claim in quote else quote
             if touches(value, target, withdrawn) and not has_retraction(claim):
                 return True
-            if touches(value, target, conditions) and not (claim in quote and conditional(claim)):
+            if touches(value, target, conditions) and not (claim in quote and constraints(claim)[0]):
                 return True
     return False
+
+
+def restore_literal(draft, records):
+    """For an otherwise empty automatic page, review the intact source.
+
+    Only expand a solitary clipped literal in a short visible field. Never
+    rewrite a synthesis, add sources or bypass the ordinary verdict.
+    """
+    if len(draft['items']) != 1 or draft['omitted']:
+        return
+    item, = draft['items']
+    if 'proof' in item or len(item['refs']) != 1:
+        return
+    ref, = item['refs']
+    if item['text'] != ref['quote'] or not drops_context(item, records):
+        return
+    row = records[ref['id']]
+    fields = [v.strip() for v in (row['title'], row['body']) if ref['quote'] in v]
+    if len(fields) != 1 or row.get('truncated'):
+        return
+    original, = fields
+    if len(original) <= 450 and '[excluded]' not in original and len(sentences(original)) <= 2:
+        item['text'] = ref['quote'] = original
