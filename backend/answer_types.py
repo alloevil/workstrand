@@ -175,7 +175,7 @@ _EVENT = r'[\w·-]{2,48}?'
 _WHEN = re.compile(rf'({_EVENT})(?:的?(?:时间|日期))?(?:是|在)?(?:何时|什么时候|哪天|何日|几号)(\w{{0,8}})')
 _OWNER = re.compile(rf'({_EVENT})(?:由?谁负责|的?负责人(?:是?谁|呢))|谁负责({_EVENT})')
 _ASSIGNMENT = re.compile(
-    rf'({_EVENT})(?:(?:改)?由[\w·-]{{2,16}}(?:负责|主管|牵头)|的?负责人[是为:][\w·-]{{2,16}})|'
+    rf'({_EVENT})(?:(?:改|恢复)?由[\w·-]{{2,16}}(?:负责|主管|牵头)|的?负责人[是为:][\w·-]{{2,16}})|'
     rf'[\w·-]{{2,16}}负责(?:[在于](?:当天|次日|{_DATE.pattern}))?({_EVENT})'
 )
 _SCHEDULE = re.compile(
@@ -188,6 +188,7 @@ _QUALIFIED = re.compile(r'[?若拟未否或不]|如果|可能|预计|原定|取�
 
 def _request(part):
     part = _clean(part).rstrip('?.。').removeprefix('请问')
+    part = re.sub(r'^(?:现在|目前|当前)(?=谁负责)', '', part)
     if re.search(r'[和与及或]|分别|何地|最终|实际|原定|最初|最早|当时', part):
         return None
     if m := _WHEN.fullmatch(part):
@@ -239,12 +240,12 @@ def _unresolved(sentence):
 
 _DIRECT_OWNER = re.compile(
     rf'(?P<correction>更正:)?(?P<subject>{_EVENT})'
-    r'(?:(?P<verb>改由|由)(?P<actor>[\w·-]{2,16})负责|'
+    r'(?:(?P<verb>改由|恢复由|由)(?P<actor>[\w·-]{2,16})负责|'
     r'的?负责人(?P<link>改为|是|为|:)(?P<name>[\w·-]{2,16}))'
 )
 
 
-def owner_statement(question, body):
+def owner_statement(question, body, title=''):
     """Read only one complete, affirmative assignment for the requested role.
 
     This can invalidate stale evidence. It cannot create a new fact or
@@ -254,13 +255,19 @@ def owner_statement(question, body):
     if not request or request[0] != 'owner':
         return None
     text = _clean(body).rstrip('。.').strip()
-    match = _DIRECT_OWNER.fullmatch(text)
+    if (qualifications.disclaimed(title) or _unresolved(title) or _UNSETTLED.search(title)
+            or '?' in text):
+        return None
+    clause, _, rest = text.partition(',')
+    if rest and (_QUALIFIED.search(rest) or _UNSETTLED.match(rest.lstrip()) or '负责' in rest):
+        return None
+    match = _DIRECT_OWNER.fullmatch(clause)
     if not match or match['subject'] != request[1] or _unresolved(text):
         return None
     actor = match['actor'] or match['name']
     if _UNSETTLED.search(actor) or _QUALIFIED.search(actor):
         return None
-    return actor, bool(match['correction'] or match['verb']=='改由' or match['link']=='改为')
+    return actor, bool(match['correction'] or match['verb'] in ('改由','恢复由') or match['link']=='改为')
 
 
 def uncertain_answer(part, quote):

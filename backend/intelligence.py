@@ -137,9 +137,11 @@ proof 只证明引文和登记状态，仍须逐项核对问题。确认一项�
 严禁将项目名当作日志作者，不要将补录等实际动作改成核对是否已做。"""
 
 
-def review(s, raw, records, lang='zh', *, originals=None, rejections=None, scope=None):
+def review(s, raw, records, lang='zh', *, originals=None, rejections=None, scope=None, restore=False):
     """Only free-form interpretations need the separate model review."""
     result = verify(raw, records, lang, originals=originals,rejections=rejections)
+    if restore:
+        qualifications.restore_literal(result,{r['id']:r for r in records})
     return adjudicate(s, result, records, rejections, scope)
 
 
@@ -1388,10 +1390,10 @@ def summarize(s,records,role,scope,lang,cache=False,*,increment=False):
             check_draft()
             generated=generate(s,instruction,payload)
             check_draft()
-            if increment and role=='knowledge':
-                draft = verify(generated,batch,lang)
-                qualifications.restore_literal(draft,{r['id']:r for r in batch})
-                block = adjudicate(s,draft,batch,None,None)
+            if increment and role=='knowledge' and any(
+                    any(qualifications.constraints(r['body'])) or any(qualifications.constraints(r['title']))
+                    for r in batch):
+                block=review(s,generated,batch,lang,restore=True)
             else:
                 block=review(s,generated,batch,lang)
             check_draft()
@@ -1472,8 +1474,9 @@ def _group_day(rows,today):
             # A revert can reproduce the same text with a different source version.
             # Distinguish those editions locally without sending history to the model.
             # Invalidate pre-guard editions only for affected inputs.
-            if any(qualifications.constraints(record['title']+'\n'+record['body'])):
-                record['_scopeVersion'] = 2
+            if (qualifications.disclaimed(record['title']) or
+                    any(qualifications.constraints(record['title']+'\n'+record['body']))):
+                record['_scopeVersion'] = 3
             if x.get('versions'):
                 record['_revision']=1+len(x['versions'])
             if x.get('factLog'):

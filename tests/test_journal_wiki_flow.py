@@ -140,6 +140,20 @@ class JournalWikiFlow(unittest.TestCase):
                 result=s.dispatch('/editions',dict(project='Pine'))
                 self.assertEqual(result['pages'][0]['items'][0]['text'],source)
 
+
+    def test_missing_premise_is_restored_before_review_even_with_a_longer_reference(self):
+        original='运输由管工负责，前提是财务签字。'
+        for excerpt in ['运输由管工负责',original]:
+            with self.subTest(excerpt=excerpt):
+                draft=dict(items=[dict(text='运输由管工负责。',refs=[dict(id='x',quote=excerpt)])],omitted=0)
+                from backend import qualifications
+                qualifications.restore_literal(draft,{'x':dict(title='',body=original)})
+                self.assertEqual(draft['items'][0],dict(text=original,refs=[dict(id='x',quote=original)]))
+        # A generated sentence using a different subject still cannot be substituted.
+        draft=dict(items=[dict(text='复核由管工负责。',refs=[dict(id='x',quote=original)])],omitted=0)
+        qualifications.restore_literal(draft,{'x':dict(title='',body=original)})
+        self.assertEqual(draft['items'][0]['text'],'复核由管工负责。')
+
     def test_a_rescinded_decision_cannot_be_revived_by_trimming_the_record(self):
         decision='确定由何工负责复核。'
         withdrawn='由于人员调整，撤销上述决定。'

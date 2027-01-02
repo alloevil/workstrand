@@ -38,6 +38,13 @@ def conditional(text):
     return bool(events.conditional.search(cue) or _EXTRA.search(cue))
 
 
+def disclaimed(title):
+    # A short draft or invalidation heading constrains the note below.
+    return bool(len(title)<=100 and re.search(
+        r'备选|草案|候选方案|未获(?:批|准)|已撤[销回]|已作废|(?:安排|调整|改派|通知)作废|'
+        r'\b(?:draft|withdrawn|revoked)\b', title, re.I))
+
+
 def sentences(text):
     return [part.strip() for part in _BOUNDARY.split(text) if part.strip()]
 
@@ -94,6 +101,9 @@ def touches(text, quote, spans):
 def filter_extraction(record, knowledge):
     """Filter model output only. Preserve independent facts, risks and names."""
     conditions, withdrawn = constraints(record)
+    title, sep, body = record.partition('\n')
+    if sep and body and disclaimed(title):
+        withdrawn.append((len(title)+1,len(record)))
     spans = sorted(conditions + withdrawn)
     if not spans:
         return
@@ -123,6 +133,8 @@ def drops_context(item, records):
     for ref in item['refs']:
         quote = ref['quote']
         row = records.get(ref['id'], {})
+        if quote in row.get('body','') and disclaimed(row.get('title','')):
+            return True
         for value in (row.get('title',''), row.get('body','')):
             if quote not in value:
                 continue
@@ -147,7 +159,8 @@ def restore_literal(draft, records):
     if 'proof' in item or len(item['refs']) != 1:
         return
     ref, = item['refs']
-    if item['text'] != ref['quote'] or not drops_context(item, records):
+    excerpt = item['text'].strip().rstrip('。.')
+    if not excerpt or excerpt not in ref['quote'] or not drops_context(item, records):
         return
     row = records[ref['id']]
     fields = [v.strip() for v in (row['title'], row['body']) if ref['quote'] in v]

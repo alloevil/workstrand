@@ -1436,7 +1436,7 @@ class AnswerEvidence:
         found = []
         slots = _scalar_slots(row['body'],self.question) if topic else {}
         if topic and not _PAST.search(self.question):
-            owner = answer_types.owner_statement(self.question,row['body'])
+            owner = answer_types.owner_statement(self.question,row['body'],row['title'])
             for other, rival in s.visible.items():
                 if (other==key or rival['p']!=project or rival['day']<days
                         or s.notes[other].get('wiki')):
@@ -1457,7 +1457,7 @@ class AnswerEvidence:
                 if owner and rival['day']>days and not rival.get('truncated'):
                     # Only an explicit change of this same role can veto a
                     # previous assignment. A later mention is just a lead.
-                    change = answer_types.owner_statement(self.question,rival['body'])
+                    change = answer_types.owner_statement(self.question,rival['body'],rival['title'])
                     if change and change[1] and change[0]!=owner[0]:
                         revoked = True
                 found.append((revoked,rival['day'],other))

@@ -45,6 +45,29 @@ class QuestionBoundary(unittest.TestCase):
         return z
 
 
+
+    def test_unapproved_or_withdrawn_heading_cannot_reassign_a_role(self):
+        old='联测由易青负责。'
+        new='联测改由罗嘉负责。'
+        q='联测负责人是谁？'
+        for title in ['草案，未获批准','已撤销的旧安排','备选方案，待定','以下调整作废']:
+            with self.subTest(title=title):
+                self.save(old,new)
+                self.rows[1]['title']=title
+                self.rev=s.dispatch('/save',dict(rev=self.rev,rows=self.rows),http=True)['rev']
+                self.assertTrue(self.ask(q,'r0',challenge=True)['items'])
+                self.assertNotIn('conflict',self.checked['issues'])
+                self.assertFalse(self.ask(q,'r1')['items'])
+
+    def test_current_owner_is_checked_across_explicit_reassignments(self):
+        self.save('联测由易青负责。','联测改由罗嘉负责，明天交初稿。','联测恢复由易青负责。')
+        for q in ['联测由谁负责？','现在谁负责联测？']:
+            with self.subTest(q=q):
+                self.assertFalse(self.ask(q,'r0',validOn='2025-02-02')['items'])
+                self.assertTrue(self.ask(q,'r1',validOn='2025-02-02')['items'])
+                self.assertFalse(self.ask(q,'r1')['items'])
+                self.assertTrue(self.ask(q,'r2')['items'])
+
     def test_reassignment_is_not_an_extra_positive_vote_for_the_old_owner(self):
         q='调试由谁负责？'
         old='调试由许庭负责。'
