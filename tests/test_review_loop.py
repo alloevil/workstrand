@@ -607,6 +607,142 @@ class ReviewLoop(unittest.TestCase):
         self.assertEqual(run(['什么时候','谁负责']),[[1],[0]])
 
 
+
+    def test_premise_content_and_retraction_cannot_be_swapped(self):
+        decision='决定将货物送往福城'
+        raw='若商检通过，'+decision
+        def kept(body,claim,excerpt):
+            row=dict(self.fixture.a,body=body,title='')
+            draft=dict(items=[dict(text=claim,refs=[dict(id=row['id'],quote=excerpt)])])
+            self.fixture.chat.return_value=s.dump(dict(verdicts=[dict(index=0,verdict='supported')]))
+            return s.intel.review(s,s.dump(draft),[row])['items']
+        self.assertFalse(kept(raw,raw.replace('商检','复核'),raw))
+        for source in ['以联调通过为前提，'+decision, '待测试完成后，'+decision,
+                       decision+'。该安排须经主任签字方可生效。',decision+'。This decision was revoked.']:
+            with self.subTest(source=source):
+                self.assertFalse(kept(source,decision,decision))
+        self.assertTrue(kept('若超时，记录异常，另'+decision,decision,decision))
+        self.assertTrue(kept(decision+'。运输通道被取消。',decision,decision))
+
+
+    def test_a_time_qualifier_does_not_change_the_assignment_subject(self):
+        for raw in ['北楼定于周四，已明确由何平负责在当天整理回执。',
+                    '确定由卫临负责在5月4日整理回执。','周四安排何平负责整理回执。']:
+            result=self._review_parts([raw],[('谁负责整理回执',[0])])
+            self.assertFalse(result['missing'])
+        self.assertTrue(self._review_parts(['复核由何平负责。'],[('谁负责整理回执',[0])])['missing'])
+
+    def test_independent_original_survives_unrelated_conditions(self):
+        for note,part in [
+            ('若延误，联系园区。已确定由叶工负责搬迁。','谁负责搬迁'),
+            ('若未到货，开票改期。确认交接定于周五。','交接是什么时间'),
+            ('若取消派车，等待通知。搬迁由安工负责。','搬迁目前由谁负责'),
+            ('Installation is on Tuesday. If late, notify us.','When is installation'),
+            ('如未批准，周会取消。另，资料由黄工负责。','资料由谁负责')]:
+            with self.subTest(part=part):
+                self.assertFalse(self._review_parts([note],[(part,[0])])['missing'])
+        for raw in ['若批准，搬迁由安工负责。会签由尤工负责。',
+                    '若批准，交接定于周四。开箱定于周六。']:
+            part='搬迁由谁负责' if '搬迁' in raw else '交接何时举行'
+            self.assertEqual(self._review_parts([raw],[(part,[0])])['missing'],[part])
+
+    def test_unconditional_excerpt_of_a_mixed_quote_is_supported(self):
+        body='若无回执，计划延期。定稿已提交。'
+        record=dict(self.fixture.a,body=body)
+        claim='定稿已提交。'
+        item=dict(text=claim,refs=[dict(id=record['id'],quote=body)])
+        self.fixture.chat.return_value=s.dump(dict(verdicts=[dict(index=0,verdict='supported')]))
+        self.assertTrue(s.intel.review(s,s.dump(dict(items=[item])),[record])['items'])
+        item['text']='计划延期。'
+        self.assertFalse(s.intel.review(s,s.dump(dict(items=[item])),[record])['items'])
+
+    def test_one_explicit_subject_cannot_take_another_subjects_value(self):
+        for part,wrong in [('交接何时举行','签约定于周五。'),('例会由谁负责','评审由乔松负责。')]:
+            self.assertEqual(self._review_parts([wrong],[(part,[0])])['missing'],[part])
+
+    def test_conditions_are_not_resolved_by_a_second_clause(self):
+        owner='验货由叶工负责。'
+        date='开箱定于周五。'
+        parts=[('验货由谁负责',[0]),('开箱何时举行',[1])]
+        for raw in ('若法务批准，'+owner, '验货由叶工负责，前提是法务签字。',
+                    '如果审批通过，项目才启动，'+owner,'若法务批准，验货由叶工负责，开箱由赵工负责。'):
+            with self.subTest(raw=raw):
+                result=self._review_parts([raw,date],parts)
+                self.assertEqual(result['missing'],[parts[0][0]])
+                self.assertEqual([i['text'] for i in result['items']],[date])
+        for raw in ('若停运，取消发货。'+owner, owner+'如果过期，记录异常。', '如果停运，取消发货；'+owner):
+            self.assertFalse(self._review_parts([raw,date],parts)['missing'],raw)
+
+    def test_original_qualifier_survives_excerpts_and_wiki_review(self):
+        def check(record,quote,claim):
+            row=dict(self.fixture.a,body=record,title='')
+            raw=s.dump(dict(items=[dict(text=claim,refs=[dict(id=row['id'],quote=quote)])]))
+            self.fixture.chat.return_value=s.dump(dict(verdicts=[dict(index=0,verdict='supported')]))
+            return s.intel.review(s,raw,[row])['items']
+
+        for source,excerpt in [('如果复核通过，确定切换数据源。','确定切换数据源'),
+                               ('确定切换数据源，前提是复核通过。','确定切换数据源'),
+                               ('If approved, Kim owns delivery.','Kim owns delivery'),
+                               ('Kim owns delivery only if approved.','Kim owns delivery')]:
+            with self.subTest(source=source):
+                self.assertFalse(check(source,excerpt,excerpt))
+                self.assertFalse(check(source,source,excerpt))
+                self.assertTrue(check(source,source,source))
+                self.assertTrue(check(source+'墨竹已经上线。','墨竹已经上线','墨竹已经上线'))
+        self.assertFalse(check('若获批，林工负责上线。','林工负责上线','林工负责上线'))
+        self.assertTrue(check('林工负责上线。','林工负责上线','林工负责上线'))
+
+    def test_pending_dates_do_not_complete_the_current_question(self):
+        for raw in ['若放行，交接定于周五。','交接原定周五，后来取消。','交接周五启动不了。','交接定于周五，已撤销。']:
+            with self.subTest(raw=raw):
+                r=self._review_parts([raw],[('交接何时启动',[0])])
+                self.assertEqual(r['missing'],['交接何时启动'])
+        self.assertFalse(self._review_parts(['若放行，交接定于周五。'],[('若放行，交接何时启动',[0])])['missing'])
+        self.assertFalse(self._review_parts(['若放行，交接定于周五。后来确认交接周三启动。'],
+                                            [('交接何时启动',[0])])['missing'])
+
+    def test_one_explicit_answer_survives_a_bad_review_permutation(self):
+        for first,second,other in [
+                ('采购会何时举行','复核会由谁负责','归档会由白工负责。'),
+                ('采购会何时举行','复核会何时举行','归档会定于周四。'),
+                ('采购会何时举行','采购会由谁负责','采购会地点为二楼。')]:
+            notes=['采购会定于周三。',other]
+            for order in (0,1):
+                with self.subTest(second=second,order=order):
+                    answer=self._review_parts(notes[::1-2*order],[(first,[1-order]),(second,[order])])
+                    self.assertEqual(answer['missing'],[second])
+                    self.assertEqual([r['text'] for r in answer['items']],notes[:1])
+
+    def test_preserve_a_valid_original_when_the_crossed_alternative_is_partial(self):
+        date='采购会定于周三在南楼举行。'
+        parts=[('采购会何时举行',[0]),('复核会何时举行',[1])]
+        answer=self._review_parts([date,'采购会定于周三。'],parts)
+        self.assertEqual(answer['missing'],['复核会何时举行'])
+        self.assertEqual([r['text'] for r in answer['items']],[date])
+
+    def test_a_stack_of_copies_does_not_hide_a_revision_in_the_same_snapshot(self):
+        original='坞桥验收负责人是金柏。'
+        rows=[dict(self.fixture.a,id=f's{i}',title='',body=original) for i in range(12)]
+        old=s.dispatch('/save',dict(rev=1,rows=rows),http=True)['rev']
+        with s.db() as db:
+            known=db.execute('SELECT MAX(ts) FROM journal').fetchone()[0]
+        rows+=[dict(rows[0],id='correction',day='2025-04-02',body='更正，坞桥验收负责人改为孟青。'),
+               dict(rows[0],id='handoff',day='2025-04-03',body='今天起坞桥验收改由齐枫负责。'),
+               dict(rows[0],id='other',p='柳州',body='坞桥验收负责人改为石静。')]
+        rev=s.dispatch('/save',dict(rev=old,rows=rows),http=True)['rev']
+        def first(**limits):
+            scope=work_memory.Scope.parse(dict(project=self.fixture.a['p'],**limits))
+            session=work_memory.EvidenceSession(s,scope,rev)
+            hits,_=session.search('坞桥验收负责人是谁？',False,6)
+            return {row['id'] for row in hits}
+        for bounds in ({'validOn':'2025-04-03'},{}):
+            hits=first(**bounds)
+            self.assertTrue({'correction','handoff'}<=hits)
+            self.assertNotIn('other',hits)
+        self.assertTrue(first(knownAt=known).isdisjoint({'correction','handoff'}))
+        self.assertNotIn('handoff',first(validOn='2025-04-02'))
+
+
 class PartBinding(unittest.TestCase):
     def test_same_role_different_events(self):
         notes = ['仓库复核由高工负责。', '仓库复核资料由林工负责。', '合同复核由许工负责。']

@@ -2,7 +2,7 @@
 import sys
 from backend import memory_engine as mem
 from backend import intelligence as intel
-from backend import task_judgment, entry, work_memory, facts, tools, journal_sync
+from backend import task_judgment, entry, work_memory, facts, tools, journal_sync, qualifications
 SELF=sys.modules[__name__]
 from datetime import date
 import hashlib
@@ -177,6 +177,9 @@ def state(c):
         elif ai:
             x['knowledge']=json.loads(ai)
             if status!='idle':
+                # Project old machine extractions through today's evidence
+                # rules as well. Leave imported and human-edited data alone.
+                qualifications.filter_extraction(x['title']+'\n'+x['body'],x['knowledge'])
                 x['knowledge'].pop('_fullLength',None)
                 if x['knowledge'].pop('_taskLimit',False):
                     task_limited.append(x['id'])
@@ -442,6 +445,7 @@ def extract(x, tasks=()):
             result[field]=[v for v in result[field] if v not in quote and quote not in v]
         if not any(v in quote and kind for v,kind,_ in evidence(dict(x,knowledge=None))):
             result['candidate']=candidate
+    qualifications.filter_extraction(record,result)
     return result
 
 def recheck(source, rows, knowledge, too_long=()):
@@ -471,6 +475,7 @@ def recheck(source, rows, knowledge, too_long=()):
         knowledge['taskUpdates']=updates
     else:
         knowledge.pop('taskUpdates',None)
+    qualifications.filter_extraction(record,knowledge)
 
 def worker(stop=None):
     if not AUTO:

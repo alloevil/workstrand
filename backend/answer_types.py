@@ -3,7 +3,7 @@
 import re
 from unicodedata import normalize
 
-from . import lexicon
+from . import lexicon, qualifications
 
 
 # Topic overlap is a tie-breaker, never a reason to trust a candidate.
@@ -193,7 +193,7 @@ def _request(part):
     if m := _WHEN.fullmatch(part):
         return 'calendar', m[1], m[2].removesuffix('的')
     if m := _OWNER.fullmatch(part):
-        return 'owner', m[1] or m[2], ''
+        return 'owner', (m[1] or m[2]).removesuffix('目前'), ''
     return None
 
 
@@ -205,11 +205,18 @@ def request_subject(part):
 
 def _clause_binding(request, clause):
     kind, subject, action = request
+    clause = re.sub(r'^(?:随后|后来|最终)?(?:已经?|现已)?确认(?=.{2})', '', clause)
     if _QUALIFIED.search(clause) or _UNSETTLED.search(clause):
         return None
     if kind == 'owner':
         if m := _ASSIGNMENT.fullmatch(clause):
-            return (m[1] or m[2]) == subject
+            actual = m[1] or m[2]
+            # A complement ("responsible for ... on Tuesday") or a
+            # qualifier can be part of the capture, not another entity.
+            # Leave overlapping names to review. Never authorize a swap.
+            if actual != subject and (subject in actual or actual in subject):
+                return None
+            return actual == subject
     elif m := _SCHEDULE.fullmatch(clause):
         if action and m[1] == subject + action and not m[2]:
             return True
@@ -228,6 +235,39 @@ def _clause_binding(request, clause):
     return None
 
 
+_VOID = re.compile(r'取消|撤[销回]|作废|不了|未获批准|尚未生效|暂定|原定|'
+                   r'\b(?:cancelled|canceled|revoked|withdrawn|provisional)\b', re.I)
+
+
+def _unresolved(sentence):
+    return qualifications.conditional(sentence) or _VOID.search(sentence)
+
+
+def uncertain_answer(part, quote):
+    """A condition can answer a hypothetical, but not fill an actual date or owner."""
+    if qualifications.conditional(part) or _VOID.search(part):
+        return False
+    request = _request(part)
+    if not request and not (intent(part) in ('calendar','deadline') or
+                            re.search(r'谁.{0,8}负责|负责人.{0,3}谁|\bwho\b',part,re.I)):
+        return False
+    sentences = qualifications.sentences(_clean(quote))
+    if not any(_unresolved(t) for t in sentences):
+        return False
+    # A separate affirmative sentence can establish the requested relation.
+    for sentence in sentences:
+        if _unresolved(sentence):
+            continue
+        if request and any(_clause_binding(request, clause.strip()) is True
+                           for clause in re.split('[,，]',sentence)):
+            return False
+        if not request and intent(part) in ('calendar','deadline') and _DATE.search(sentence):
+            return False
+        if request and request[1] in sentence and request[0]=='calendar' and _DATE.search(sentence):
+            return False
+    return True
+
+
 def binding(part, quote):
     """True for an explicit local binding, False for a mismatch, else None.
 
@@ -237,7 +277,9 @@ def binding(part, quote):
     request = _request(part)
     if request:
         results = {_clause_binding(request, clause.strip())
-                   for clause in re.split(r'[。.,;!\n]', _clean(quote)) if clause.strip()}
+                   for sentence in qualifications.sentences(_clean(quote))
+                   if not _unresolved(sentence)
+                   for clause in sentence.split(',') if clause.strip()}
         if True in results:
             return True
         if False in results:

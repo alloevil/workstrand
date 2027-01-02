@@ -549,6 +549,29 @@ def _current_priority(query, visible, ranks, scoped_project):
     return priority
 
 
+def _diverse_page(ordered, visible, limit):
+    """Spend scarce positions on distinct evidence before repeating a copy.
+
+    Never collapse source IDs or lose editions in the session. Same words
+    with a different day, project or projected state can change the answer.
+    """
+    if len(ordered)<=limit:
+        return ordered
+    first, copies, seen = [], [], set()
+    for key in ordered:
+        row = visible[key]
+        state = {k:v for k,v in row.items() if k not in ('id','title','body','day','p')}
+        stamp = row['p'],row['day'],row['title'],row['body'],mem.wire(state)
+        if stamp in seen:
+            copies.append(key)
+            continue
+        seen.add(stamp)
+        first.append(key)
+        if len(first)==limit:
+            break
+    return first + copies[:limit-len(first)]
+
+
 class EvidenceSession:
     """Request-local, read-only tools. Only exposed original excerpts can support claims."""
     def __init__(self, s, scope, rev, *, source_days=None):
@@ -667,7 +690,7 @@ class EvidenceSession:
                 return kept[:limit], [QUALIFIED]
         ranks = {}
         if self.scope.historical:
-            rows, methods = rank(self.visible.values(), query, limit), ['Journal snapshot']
+            rows, methods = rank(self.visible.values(), query, len(self.visible)), ['Journal snapshot']
             for i,row in enumerate(rows,1):
                 ranks[row['id']]={'lexical':i}
         else:
@@ -735,7 +758,7 @@ class EvidenceSession:
         ordered=sorted(ranks,key=lambda k:(-score(k),k))
         if priority:
             ordered.sort(key=lambda k:priority.get(k,(0,'')),reverse=True)
-        result = [dict(self.visible[k],ranks=ranks[k]) for k in ordered[:limit]]
+        result = [dict(self.visible[k],ranks=ranks[k]) for k in _diverse_page(ordered,self.visible,limit)]
         if (supplement and local_terms and self.scope.project and 0 < len(ordered) < limit
                 and all(set(v) == {'lexical'} for v in ranks.values())):
             terms = set(mem.query_tokens(query)[:64])

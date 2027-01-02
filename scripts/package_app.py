@@ -56,6 +56,7 @@ entries = [
     'backend/terminology.py',
     'backend/alias_search.py',
     'backend/answer_types.py',
+    'backend/qualifications.py',
     'backend/lexicon.py',
     'backend/work_terms.py',
     'backend/intelligence.py',

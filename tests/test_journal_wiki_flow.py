@@ -84,6 +84,71 @@ class JournalWikiFlow(unittest.TestCase):
         self.assertTrue(result['pages'][0]['current'])
         return result['pages']
 
+
+    def test_condition_is_not_a_commitment_even_if_both_models_drop_it(self):
+        decision='确定由乔宁负责发布。'
+        actual='采购方案已经确定。'
+        conditional='若合规通过，'+decision
+        note=dict(self.plan,title='发布安排',body=conditional+actual)
+        def respond(server,instruction,payload,tools,invoke):
+            if tools:
+                row,=payload['records']
+                return s.dump(dict(items=[dict(text=q,refs=[dict(id=row['id'],quote=q)])
+                                          for q in [decision,actual]]))
+            if 'claims' in json.loads(payload):
+                return self.respond(server,instruction,payload,tools,invoke)
+            return s.dump(dict(summary=decision,decision=[decision,actual],people=['乔宁']))
+
+        with patch.object(runtime_agent,'run_hermes',side_effect=respond):
+            for body,expected in [(conditional+actual,[actual]),(decision+actual,[decision,actual]),
+                                  (conditional+actual,[actual])]:
+                with self.subTest(body=body):
+                    self.save([dict(note,body=body)])
+                    snapshot=self.drain()
+                    with s.db() as c:
+                        saved=s.state(c)['rows'][0]
+                    self.assertEqual(saved['body'],body)
+                    self.assertCountEqual(saved['knowledge']['decision'],expected)
+                    if body.startswith('若'):
+                        self.assertNotEqual(saved['knowledge']['summary'],decision)
+                    page=self.publish()[0]
+                    self.assertCountEqual([i['text'] for i in page['items']],expected)
+
+
+    def test_a_rescinded_decision_cannot_be_revived_by_trimming_the_record(self):
+        decision='确定由何工负责复核。'
+        withdrawn='由于人员调整，撤销上述决定。'
+        other='财务方案确定。'
+        for body,expected in [
+            (decision+withdrawn+other,[other]),
+            (decision+'后来撤销。'+other,[other]),
+            (decision+'因为排期变化，决定已取消。'+other,[other]),
+            (decision+'人员名单已取消，负责人和日期不再有效。'+other,[other]),
+            (decision+'撤销上述决定，待重新安排。'+other,[other]),
+            (decision+'如有冲突，撤销上述决定。'+other,[decision,other]),
+            (decision+'运输安排已经取消。'+other,[decision,other]),
+            (decision+'未撤销上述决定。'+other,[decision,other])]:
+            with self.subTest(body=body):
+                note=dict(self.plan,title='',body=body)
+                with patch.object(s,'chat',return_value=s.dump(dict(summary=decision,decision=[decision,other]))):
+                    k=s.extract(note)
+                self.assertEqual(k['decision'],expected)
+                for claim in [decision,other]:
+                    item=dict(text=claim,refs=[dict(id=note['id'],quote=claim)])
+                    verdict=s.dump(dict(verdicts=[dict(index=0,verdict='supported')]))
+                    with patch.object(s,'chat',return_value=verdict):
+                        result=s.intel.review(s,s.dump(dict(items=[item])),[note])
+                    self.assertEqual(bool(result['items']),claim in expected)
+
+    def test_task_update_cannot_quote_only_a_conditional_consequence(self):
+        action='已提交审图报告'
+        with patch.object(s,'chat',return_value=s.dump(dict(
+                summary=action,taskUpdates=[dict(workId='p',action='completed',quote=action)]))):
+            tasks=[dict(workId='p',version=1,done=False)]
+            for body in ['如果拿到签字，已提交审图报告。','已提交审图报告，前提是拿到签字。']:
+                self.assertFalse(s.extract(dict(self.plan,title='',body=body),tasks).get('taskUpdates'))
+            self.assertTrue(s.extract(dict(self.plan,title='',body='已提交审图报告。'),tasks)['taskUpdates'])
+
     def test_multiple_reviewed_items_still_reach_wiki_fusion(self):
         self.config['SEMANTIC_FUSION'] = True
         self.save([self.plan,self.first])

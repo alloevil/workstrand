@@ -5,7 +5,7 @@ import json
 import re
 from collections import defaultdict
 from backend import memory_engine as mem
-from backend import answer_types as _shapes
+from backend import answer_types as _shapes, qualifications
 
 ROLES={
     'research':'根据问题检索原文、跨项目比较，找不到说明依据不足。',
@@ -953,6 +953,7 @@ def _align_literals(parts, items, sources, gated, decisions):
     names = {_shapes.request_subject(row['part']) for row in parts} - {None}
     if len(projects)!=1 or not names:
         return
+    aligned = []
     for row in parts:
         part = row['part']
         if not _shapes.request_subject(part):
@@ -961,10 +962,22 @@ def _align_literals(parts, items, sources, gated, decisions):
             part = next(iter(names))+part
         i, = row['indices']
         current = _shapes.binding(part,items[i]['text'])
-        if current is True or _shapes.binding(part,items[1-i]['text']) is not True:
+        if current is True:
             return
-    for row in parts:
-        row['indices'] = [1-row['indices'][0]]
+        aligned.append([1-i] if _shapes.binding(part,items[1-i]['text']) is True else [])
+    if not any(aligned):
+        return
+    if not all(aligned):
+        # A single explicit match cannot displace a plausible original
+        # mapping. Check both original slots before moving either index.
+        original = [row.copy() for row in parts]
+        _checked_parts(original,decisions.copy(),items,sources,{},(),repair=False)
+        if any(row['indices'] for row in original):
+            return
+    # Leave an unproven counterpart empty. The ordinary outcome and
+    # coverage checks still apply to every index that was moved.
+    for row,indices in zip(parts,aligned):
+        row['indices'] = indices
 
 
 def _checked_parts(parts, decisions, items, sources, questions, deferred, *, repair):
@@ -985,7 +998,9 @@ def _checked_parts(parts, decisions, items, sources, questions, deferred, *, rep
                 continue
             item = items[i]
             text = _shapes._clean(item['text'])
-            if ((len(parts)>1 or repair) and 'proof' not in item and len(item['refs'])==1
+            if 'proof' not in item and _shapes.uncertain_answer(part,text):
+                continue
+            if ('proof' not in item and len(item['refs'])==1
                     and item['text']==item['refs'][0]['quote'] and _shapes.binding(part,text) is False):
                 continue
             # Check each binding of a reused answer separately. A date
@@ -1103,7 +1118,7 @@ def adjudicate(s, result, records, rejections, scope, *, question=None, candidat
                 if rejections is not None:
                     rejections['object_binding']=rejections.get('object_binding',0)+1
             elif 'proof' not in item:
-                if interpreted or changed_actor(item,by_id):
+                if interpreted or qualifications.drops_context(item,by_id) or changed_actor(item,by_id):
                     decisions[index]='insufficient'
                 elif unsupported_outcome(item,by_id,questions=questions[index]):
                     if len(questions[index])==1 and (_shapes.intent(questions[index][0])=='calendar'
@@ -1194,7 +1209,7 @@ def batches(rows):
         yield pack
 
 def visible_batches(records):
-    return batches([{k:v for k,v in row.items() if k not in ('_bindings','_revision','_facts','_quotes')} for row in records])
+    return batches([{k:v for k,v in row.items() if k not in ('_bindings','_revision','_facts','_quotes','_scopeVersion')} for row in records])
 
 
 def check_snapshot(page, records):
@@ -1364,7 +1379,8 @@ def summarize(s,records,role,scope,lang,cache=False,*,increment=False):
                 frames = _digest_payload(hit[0])
                 if frames and all(isinstance(i,dict) and 'proof' in i for i in frames['items']):
                     block = frames
-            if block and _invalid_wiki_measurement(block):
+            if block and (_invalid_wiki_measurement(block) or any(
+                    qualifications.drops_context(item,source) for item in block['items'] if 'proof' not in item)):
                 block = None
             if increment and block:
                 meta['delta']['reusedFragments']=meta['delta'].get('reusedFragments',0)+1
@@ -1374,6 +1390,12 @@ def summarize(s,records,role,scope,lang,cache=False,*,increment=False):
             check_draft()
             block=review(s,generated,batch,lang)
             check_draft()
+            # Paragraphs and long-note chunks may omit a leading premise.
+            # Only the full authorized original can rule out that loss.
+            kept = [item for item in block['items'] if 'proof' in item
+                    or not qualifications.drops_context(item,source)]
+            block['omitted'] += len(block['items'])-len(kept)
+            block['items'] = kept
             if cache and block['items']:
                 saved = dict(block, _reviewed=mem.digest([key, block]))
                 with s.db() as c:
@@ -1444,6 +1466,9 @@ def _group_day(rows,today):
             record=fusion.annotated(x,sources,projected)
             # A revert can reproduce the same text with a different source version.
             # Distinguish those editions locally without sending history to the model.
+            # Invalidate pre-guard editions only for affected inputs.
+            if any(qualifications.constraints(record['title']+'\n'+record['body'])):
+                record['_scopeVersion'] = 1
             if x.get('versions'):
                 record['_revision']=1+len(x['versions'])
             if x.get('factLog'):
